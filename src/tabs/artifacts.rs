@@ -74,7 +74,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 .suffix("%"),
                         );
 
-                        if changed && ui.button("↺").on_hover_text("Reset to vanilla").clicked() {
+                        if changed
+                            && ui
+                                .button("Reset")
+                                .on_hover_text("Reset to vanilla")
+                                .clicked()
+                        {
                             resets.push(field_id);
                         } else if !changed {
                             ui.label("");

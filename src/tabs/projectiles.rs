@@ -1,7 +1,7 @@
 use crate::app::ResalinatedApp;
 use eframe::egui;
 use egui::Ui;
-use sas2_parser::loot_catalog::{LootCatalog, LootDef};
+use sas_parser::loot_catalog::{LootCatalog, LootDef};
 use std::collections::HashSet;
 
 /// One entry of a player item list: catalog icon, display name and pierce key.
@@ -63,45 +63,6 @@ fn collect_player_items(catalog: &LootCatalog, search: &str) -> PlayerItems {
         // Consumables with the "+Throwable" flag: bombs and decoctions.
         thrown: collect(catalog, search, |d| d.type_ == 3 && d.flags.contains(&3)),
     }
-}
-
-/// Item tile (icon, name, pierce state).
-fn item_tile(
-    ui: &mut Ui,
-    app: &ResalinatedApp,
-    entry: &ItemEntry,
-    icon_size: f32,
-    enabled: bool,
-) -> egui::Response {
-    let capacity = app.image_editor.capacity as i32;
-    let custom = if capacity > 0 && entry.img >= capacity {
-        app.image_editor
-            .icons
-            .iter()
-            .find(|(i, _)| *i == entry.img - capacity)
-            .map(|(_, h)| h.clone())
-    } else {
-        None
-    };
-
-    let response = if let Some(handle) = custom {
-        ui.add(egui::Button::image(
-            egui::Image::from_texture(&handle).fit_to_exact_size(egui::vec2(icon_size, icon_size)),
-        ))
-    } else if let Some(uv) = app.item_atlas.as_ref().and_then(|a| a.icon_uv_for_img(entry.img)) {
-        let atlas = app.item_atlas.as_ref().unwrap();
-        ui.add(egui::Button::image(
-            egui::Image::from_texture(&atlas.texture)
-                .fit_to_exact_size(egui::vec2(icon_size, icon_size))
-                .uv(uv),
-        ))
-    } else {
-        ui.allocate_response(egui::vec2(icon_size, icon_size), egui::Sense::click())
-    };
-
-    crate::tabs::monster_grid::monster_label(ui, &entry.display, tile_font(ui), enabled);
-    pierce_state(ui, enabled);
-    response
 }
 
 fn tile_font(ui: &Ui) -> f32 {
@@ -205,8 +166,8 @@ fn side_controls(
     actions
 }
 
-/// Click behaviour of a pierce tile: enable-only when "Enable on click" is on, otherwise toggle.
-/// Click behaviour of a pierce tile: toggle when "Toggle on selection" is on, otherwise the click
+/// Click behavior of a pierce tile: enable-only when "Enable on click" is on, otherwise toggle.
+/// Click behavior of a pierce tile: toggle when "Toggle on selection" is on, otherwise the click
 /// only selects the entry and the Enable All / Disable All buttons change the state.
 fn set_pierce(
     set: &mut HashSet<String>,
@@ -258,8 +219,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             .any(|t| t.to_lowercase().contains(&enemy_search))
                 })
                 .map(|m| {
-                    let (group, group_order) =
-                        crate::tabs::hazeburnt_spawns::role_group(m);
+                    let (group, group_order) = crate::tabs::hazeburnt_spawns::role_group(m);
                     MonsterEntry {
                         key: format!("monster:{}", m.name),
                         display: m
@@ -277,8 +237,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .collect()
         })
         .unwrap_or_default();
-
-    let icon_size = ui.style().text_styles[&egui::TextStyle::Body].size * 3.4;
 
     // The control rows sit outside the ScrollArea so they stay in place while the tile grids scroll (same pinned-control layout as the Hazeburnt Spawns tab).
     let player_keys: Vec<String> = player_items
@@ -380,193 +338,170 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
     ui.separator();
 
-    egui::ScrollArea::both()
-        .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            let mut gsel = std::mem::take(&mut app.projectile_grid_sel);
-            gsel.begin(ui);
-            gsel.display_order.clear();
-            // Cell keys are indices into the concatenation of every grid, in draw order.
-            let all_keys: Vec<String> = player_items
-                .magic
-                .iter()
-                .chain(&player_items.ranged)
-                .chain(&player_items.thrown)
-                .map(|e| e.key.clone())
-                .chain(monster_keys.iter().cloned())
-                .collect();
-            gsel.display_order.extend(0..all_keys.len());
-
-            for (title, hint, list) in [
-                (
-                    "Magic (runes)",
-                    "Every rune: the projectiles of the rune being cast pierce.",
-                    &player_items.magic,
-                ),
-                (
-                    "Ranged weapons",
-                    "Bows, crossbows and throwing weapons: the shots of the equipped weapon pierce.",
-                    &player_items.ranged,
-                ),
-                (
-                    "Thrown items",
-                    "Throwable consumables: the projectiles of the item you throw pierce.",
-                    &player_items.thrown,
-                ),
-            ] {
-                let keys: Vec<String> = list.iter().map(|e| e.key.clone()).collect();
-                let base = match title {
-                    t if t.starts_with("Magic") => 0,
-                    t if t.starts_with("Ranged") => player_items.magic.len(),
-                    _ => player_items.magic.len() + player_items.ranged.len(),
-                };
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(format!("{} ({})", title, keys.len()))
-                        .strong()
-                        .size(ui.style().text_styles[&egui::TextStyle::Body].size),
-                )
-                .on_hover_text(hint);
-                ui.horizontal_wrapped(|ui| {
-                    ui.style_mut().interaction.selectable_labels = false;
-                    for (i, entry) in list.iter().enumerate() {
-                        let idx = base + i;
-                        let enabled = app.pierce_player.contains(&entry.key);
-                        let response = ui
-                            .vertical(|ui| item_tile(ui, app, entry, icon_size, enabled))
-                            .inner;
-                        gsel.cell(response.rect, idx);
-                        // Green border: pierce is on for this entry.
-                        crate::tabs::multisel::paint_sel_outline(ui, response.rect, enabled);
-                        let ui_selected = app.projectile_selected_multi.contains(&idx)
-                            || app.projectile_selected_single == Some(idx)
-                            || gsel.is_box_hit(&idx);
-                        crate::tabs::multisel::paint_outline_colored(
-                            ui,
-                            response.rect,
-                            ui_selected.then_some(egui::Color32::from_rgb(230, 150, 60)),
-                        );
-                        let hover = format!(
-                            "{}\n{}\nClick to toggle pierce, right-click or drag to select",
-                            entry.display, entry.key
-                        );
-                        if response.on_hover_text(hover).clicked() {
-                            set_pierce(
-                                &mut app.pierce_player,
-                                &entry.key,
-                                enabled,
-                                app.config.projectile_toggle_on_click,
-                            );
-                        }
-                    }
-                });
-                if list.is_empty() {
-                    ui.label(
-                        egui::RichText::new("no entry matches the search")
-                            .size(tile_font(ui))
-                            .color(egui::Color32::GRAY),
-                    );
-                }
-                ui.add_space(6.0);
-            }
-
-            ui.separator();
-
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(format!("Monsters ({})", monster_keys.len()))
-                    .strong()
-                    .size(ui.style().text_styles[&egui::TextStyle::Body].size),
-            )
-            .on_hover_text("Every regular enemy: the projectiles it fires pierce.");
-            // Role groups, ordered like the Hazeburnt Spawns "Role" grouping.
-            let mut monster_groups: std::collections::BTreeMap<(usize, String), Vec<usize>> =
-                std::collections::BTreeMap::new();
-            for (mi, entry) in monsters.iter().enumerate() {
-                monster_groups
-                    .entry((entry.group_order, entry.group.clone()))
-                    .or_default()
-                    .push(mi);
-            }
-            let monster_base = all_keys.len() - monsters.len();
-            for ((_, group), indices) in &monster_groups {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!("{} ({})", group, indices.len()))
-                        .strong()
-                        .size(ui.style().text_styles[&egui::TextStyle::Body].size),
-                );
-                ui.horizontal_wrapped(|ui| {
-                ui.style_mut().interaction.selectable_labels = false;
-                for &mi in indices {
-                    let Some(entry) = monsters.get(mi) else { continue };
-                    let idx = monster_base + mi;
-                    let enabled = app.pierce_enemy.contains(&entry.key);
-                    let tex = if entry.texture.is_empty() {
-                        None
-                    } else {
-                        app.monster_texture_cache
-                            .get_or_assemble(ui.ctx(), &entry.char_def, &entry.texture)
-                    };
-                    let response = ui
-                        .vertical(|ui| {
-                            let response = if let Some(tex) = &tex {
-                                ui.add(egui::Button::image(
-                                    egui::Image::from_texture(&tex.clone())
-                                        .fit_to_exact_size(egui::vec2(icon_size, icon_size)),
-                                ))
-                            } else {
-                                ui.allocate_response(
-                                    egui::vec2(icon_size, icon_size),
-                                    egui::Sense::click(),
-                                )
-                            };
-                            crate::tabs::monster_grid::monster_label(
-                                ui,
-                                &entry.display,
-                                tile_font(ui),
-                                enabled,
-                            );
-                            pierce_state(ui, enabled);
-                            response
-                        })
-                        .inner;
-                    gsel.cell(response.rect, idx);
-                    // Green border: pierce is on for this monster.
-                    crate::tabs::multisel::paint_sel_outline(ui, response.rect, enabled);
-                    let ui_selected = app.projectile_selected_multi.contains(&idx)
-                        || app.projectile_selected_single == Some(idx)
-                        || gsel.is_box_hit(&idx);
-                    crate::tabs::multisel::paint_outline_colored(
-                        ui,
-                        response.rect,
-                        ui_selected.then_some(egui::Color32::from_rgb(230, 150, 60)),
-                    );
-                    let hover = format!(
-                        "{}\n{}\nClick to toggle pierce, right-click or drag to select",
-                        entry.display, entry.key
-                    );
-                    if response.on_hover_text(hover).clicked() {
-                        set_pierce(
-                            &mut app.pierce_enemy,
-                            &entry.key,
-                            enabled,
-                            app.config.projectile_toggle_on_click,
-                        );
-                    }
-                }
-                });
-            }
-
-            gsel.update_target();
-            gsel.paint(ui);
-            gsel.end(
-                ui,
-                &mut app.projectile_selected_multi,
-                &mut app.projectile_selected_single,
-            );
-            app.projectile_grid_sel = gsel;
-
+    use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, monster_tile, tile_grid};
+    let mut player_map: std::collections::HashMap<usize, &ItemEntry> =
+        std::collections::HashMap::new();
+    let mut monster_map: std::collections::HashMap<usize, &MonsterEntry> =
+        std::collections::HashMap::new();
+    let mut groups: Vec<TileGroup> = Vec::new();
+    let mut base = 0usize;
+    for (title, list) in [
+        ("Magic (runes)", &player_items.magic),
+        ("Ranged weapons", &player_items.ranged),
+        ("Thrown items", &player_items.thrown),
+    ] {
+        let mut entries = Vec::new();
+        for (offset, entry) in list.iter().enumerate() {
+            let idx = base + offset;
+            player_map.insert(idx, entry);
+            entries.push(TileEntry {
+                id: idx,
+                display_name: entry.display.clone(),
+                extra_lines: 1,
+            });
+        }
+        groups.push(TileGroup {
+            title: format!("{} ({})", title, list.len()),
+            entries,
         });
+        base += list.len();
+    }
+    let mut monster_groups: std::collections::BTreeMap<(usize, String), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (mi, entry) in monsters.iter().enumerate() {
+        monster_groups
+            .entry((entry.group_order, entry.group.clone()))
+            .or_default()
+            .push(mi);
+    }
+    let monster_base = base;
+    for ((_, group), indices) in &monster_groups {
+        let mut entries = Vec::new();
+        for &mi in indices {
+            let Some(entry) = monsters.get(mi) else {
+                continue;
+            };
+            let idx = monster_base + mi;
+            monster_map.insert(idx, entry);
+            entries.push(TileEntry {
+                id: idx,
+                display_name: entry.display.clone(),
+                extra_lines: 1,
+            });
+        }
+        groups.push(TileGroup {
+            title: format!("{} ({})", group, entries.len()),
+            entries,
+        });
+    }
+
+    let mut gsel = std::mem::take(&mut app.projectile_grid_sel);
+    let mut single = app.projectile_selected_single;
+    let mut multi = std::mem::take(&mut app.projectile_selected_multi);
+    tile_grid(
+        ui,
+        app.config.item_icon_size,
+        app.config.grid_font_size,
+        app.config.category_font_size,
+        &groups,
+        true,
+        TileSelection {
+            gsel: &mut gsel,
+            selected: &mut single,
+            selected_many: &mut multi,
+        },
+        &mut |ui, entry, metrics, is_sel| {
+            let idx = entry.id;
+            if let Some(item) = player_map.get(&idx) {
+                let enabled = app.pierce_player.contains(&item.key);
+                let capacity = app.image_editor.capacity as i32;
+                let custom = if capacity > 0 && item.img >= capacity {
+                    app.image_editor
+                        .icons
+                        .iter()
+                        .find(|(i, _)| *i == item.img - capacity)
+                        .map(|(_, handle)| handle.clone())
+                } else {
+                    None
+                };
+                let response = if let Some(handle) = custom {
+                    ui.add(egui::Button::image(
+                        egui::Image::from_texture(&handle)
+                            .fit_to_exact_size(egui::vec2(metrics.icon_size, metrics.icon_size)),
+                    ))
+                } else if let Some(atlas) = app.item_atlas.as_ref()
+                    && let Some(uv) = atlas.icon_uv_for_img(item.img)
+                {
+                    ui.add(egui::Button::image(
+                        egui::Image::from_texture(&atlas.texture)
+                            .fit_to_exact_size(egui::vec2(metrics.icon_size, metrics.icon_size))
+                            .uv(uv),
+                    ))
+                } else {
+                    crate::tabs::monster_grid::placeholder_tile(ui, metrics.icon_size)
+                };
+                ui.set_max_width(response.rect.width());
+                crate::tabs::monster_grid::wrapped_label(
+                    ui,
+                    &entry.display_name,
+                    metrics.font_size,
+                    is_sel,
+                );
+                pierce_state(ui, enabled);
+                if enabled {
+                    crate::tabs::multisel::paint_sel_outline(ui, response.rect, true);
+                }
+                let hover = format!(
+                    "{}\n{}\nClick to toggle pierce, right-click or drag to select",
+                    item.display, item.key
+                );
+                let response = response.on_hover_text(hover);
+                if response.clicked() {
+                    set_pierce(
+                        &mut app.pierce_player,
+                        &item.key,
+                        enabled,
+                        app.config.projectile_toggle_on_click,
+                    );
+                }
+                response
+            } else if let Some(monster) = monster_map.get(&idx) {
+                let enabled = app.pierce_enemy.contains(&monster.key);
+                let tex = if monster.texture.is_empty() {
+                    None
+                } else {
+                    app.monster_texture_cache.get_or_assemble(
+                        ui.ctx(),
+                        &monster.char_def,
+                        &monster.texture,
+                    )
+                };
+                let response =
+                    monster_tile(ui, tex.as_ref(), &entry.display_name, metrics, is_sel, None);
+                pierce_state(ui, enabled);
+                if enabled {
+                    crate::tabs::multisel::paint_sel_outline(ui, response.rect, true);
+                }
+                let hover = format!(
+                    "{}\n{}\nClick to toggle pierce, right-click or drag to select",
+                    monster.display, monster.key
+                );
+                let response = response.on_hover_text(hover);
+                if response.clicked() {
+                    set_pierce(
+                        &mut app.pierce_enemy,
+                        &monster.key,
+                        enabled,
+                        app.config.projectile_toggle_on_click,
+                    );
+                }
+                response
+            } else {
+                crate::tabs::monster_grid::placeholder_tile(ui, metrics.icon_size)
+            }
+        },
+    );
+    app.projectile_grid_sel = gsel;
+    app.projectile_selected_single = single;
+    app.projectile_selected_multi = multi;
 }

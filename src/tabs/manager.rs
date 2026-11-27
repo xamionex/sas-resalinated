@@ -14,6 +14,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     // Left panel: available presets
     let left_panel = egui::Panel::left("available_presets")
+        .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
         .resizable(true)
         .default_size(left_width)
         .min_size(min_size)
@@ -110,11 +111,16 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
 
     // Right panel: enabled presets
-    egui::CentralPanel::default().show(ui, |ui| {
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::central_panel(&ui.style())
+                .inner_margin(egui::Margin::same(2)),
+        )
+        .show(ui, |ui| {
         ui.heading("Enabled Presets (ordered)");
 
         ui.horizontal(|ui| {
-            if ui.button("⟳ Apply Now").clicked() {
+            if ui.button("Apply Now").clicked() {
                 app.apply_enabled_presets();
                 app.apply_feedback_time = Some(Instant::now());
             }
@@ -124,12 +130,26 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     ui.colored_label(egui::Color32::GREEN, "Applied");
                 } else {
                     app.apply_feedback_time = None;
-                    ui.label("Write merged catalog to game folder");
+                    ui.label("Write merged data to the loader config");
                 }
             } else {
-                ui.label("Write merged catalog to game folder");
+                ui.label("Write merged data to the loader config");
             }
         });
+        if app.active_game == Some(sas_parser::Game::Sas1) {
+            let installed = app
+                .sas1
+                .root
+                .as_deref()
+                .map(crate::sas1_resalinated::loader_installed)
+                .unwrap_or(false);
+            if !installed {
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    "SaS1Resalter is not installed in BepInEx/plugins, so the game will not read these overrides.",
+                );
+            }
+        }
 
         let enabled: Vec<(String, String)> = enabled_list(app);
         // Guard against a stale selection index (e.g. after a reorder) pointing past the list.

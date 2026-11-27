@@ -1,25 +1,46 @@
 use egui::{Rect, TextureHandle, pos2};
 use image::RgbaImage;
-use sas2_parser::char_def::CharDef;
-use sas2_parser::loot_catalog::LootDef;
-use sas2_parser::subflags::SubFlagDefCatalog;
-use sas2_parser::xnb_loader::load_texture_from_path;
-use sas2_parser::xtexture::XTextureMeta;
+use sas_parser::char_def::CharDef;
+use sas_parser::loot_catalog::LootDef;
+use sas_parser::subflags::SubFlagDefCatalog;
+use sas_parser::xnb_loader::load_texture_from_path;
+use sas_parser::xtexture::XTextureMeta;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
+/// How icons are laid out inside items.xnb. Both games use 128x128 tiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtlasLayout {
+    /// One 32-wide grid of tiles.
+    Sas2,
+    /// Blocks of 512 tiles, each block 16 tiles wide, placed side by side.
+    Sas1,
+}
+
 /// The item icon atlas loaded from items.xnb.
-/// Icons are arranged in a 32-wide grid of 128×128 tiles.
 pub struct ItemAtlas {
     pub texture: TextureHandle,
     pub width: u32,
     pub height: u32,
+    pub layout: AtlasLayout,
+    /// Whether each atlas cell contains at least one opaque pixel. A valid index pointing at an
+    /// empty cell is treated as a missing icon, so the editor shows the framed placeholder.
+    pub cell_nonempty: Vec<bool>,
 }
 
 impl ItemAtlas {
+    /// Load the Salt and Sacrifice atlas.
     pub fn load(game_path: &Path, ctx: &egui::Context) -> Result<Self, String> {
+        Self::load_with_layout(game_path, ctx, AtlasLayout::Sas2)
+    }
+
+    pub fn load_with_layout(
+        game_path: &Path,
+        ctx: &egui::Context,
+        layout: AtlasLayout,
+    ) -> Result<Self, String> {
         let path = game_path.join("Content").join("gfx").join("items.xnb");
         if !path.exists() {
             return Err(format!("items.xnb not found at {}", path.display()));
@@ -28,16 +49,63 @@ impl ItemAtlas {
         let img = load_texture_from_path(path.to_str().unwrap())?;
         let width = img.width();
         let height = img.height();
+        let raw = img.as_raw();
+        let cell_nonempty = scan_cells(raw, width, height, layout);
         let pixels = img.into_vec();
         let size = [width as usize, height as usize];
         let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-        let texture = ctx.load_texture("items_atlas", color_image, Default::default());
+        let name = match layout {
+            AtlasLayout::Sas2 => "items_atlas",
+            AtlasLayout::Sas1 => "sas1_items_atlas",
+        };
+        let texture = ctx.load_texture(name, color_image, Default::default());
 
         Ok(Self {
             texture,
             width,
             height,
+            layout,
+            cell_nonempty,
         })
+    }
+
+    /// Number of icon cells this atlas can address. For SaS1 this is blocks of 512 cells (16 wide);
+    /// for SaS2 it is the 32-wide grid.
+    pub fn capacity(&self) -> u32 {
+        match self.layout {
+            AtlasLayout::Sas1 => {
+                let blocks = ((self.width + 2047) / 2048).max(1);
+                let rows = (self.height / 128).max(1);
+                blocks * rows * 16
+            }
+            AtlasLayout::Sas2 => (self.width / 128) * (self.height / 128),
+        }
+    }
+
+    /// True when the index addresses a real cell with visible pixels.
+    pub fn has_icon(&self, img: i32) -> bool {
+        if img < 0 {
+            return false;
+        }
+        let img = img as u32;
+        if img >= self.capacity() {
+            return false;
+        }
+        self.cell_nonempty
+            .get(img as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    fn cell_pos(&self, img: u32) -> (u32, u32) {
+        match self.layout {
+            // Icons sit on a 32-wide grid of 128x128 tiles.
+            AtlasLayout::Sas2 => ((img % 32) * 128, (img / 32) * 128),
+            AtlasLayout::Sas1 => (
+                (img % 512 % 16) * 128 + (img / 512) * 2048,
+                (img % 512 / 16) * 128,
+            ),
+        }
     }
 
     /// Returns the UV rect for the given loot definition's icon, or None if the item has no icon (img < 0).
@@ -45,16 +113,14 @@ impl ItemAtlas {
         self.icon_uv_for_img(def.img)
     }
 
-    /// UV rect for a raw icon index in the vanilla atlas, or None if negative or beyond the atlas
-    /// (a custom-icon index).
+    /// UV rect for a raw icon index in the vanilla atlas, or None if negative, outside the atlas,
+    /// or pointing at an empty cell (a custom-icon index or an unused cell).
     pub fn icon_uv_for_img(&self, img: i32) -> Option<Rect> {
-        if img < 0 {
+        if !self.has_icon(img) {
             return None;
         }
-        // Icons sit on a 32-wide grid of 128×128 tiles.
-        let x = (img as u32 % 32) * 128;
-        let y = (img as u32 / 32) * 128;
-        if y + 128 > self.height {
+        let (x, y) = self.cell_pos(img as u32);
+        if x + 128 > self.width || y + 128 > self.height {
             return None;
         }
         let w = self.width as f32;
@@ -64,6 +130,44 @@ impl ItemAtlas {
             pos2((x + 128) as f32 / w, (y + 128) as f32 / h),
         ))
     }
+}
+
+/// Scan every atlas cell once and remember which ones contain visible pixels.
+fn scan_cells(pixels: &[u8], width: u32, height: u32, layout: AtlasLayout) -> Vec<bool> {
+    let (blocks, rows, cols) = match layout {
+        AtlasLayout::Sas1 => {
+            let blocks = ((width + 2047) / 2048).max(1);
+            let rows = (height / 128).max(1);
+            (blocks, rows, 16)
+        }
+        AtlasLayout::Sas2 => ((width / 128).max(1), (height / 128).max(1), 32),
+    };
+    let capacity = blocks * rows * cols;
+    let mut out = vec![false; capacity as usize];
+    for img in 0..capacity {
+        let (x, y) = match layout {
+            AtlasLayout::Sas2 => ((img % 32) * 128, (img / 32) * 128),
+            AtlasLayout::Sas1 => (
+                (img % 512 % 16) * 128 + (img / 512) * 2048,
+                (img % 512 / 16) * 128,
+            ),
+        };
+        if x + 128 > width || y + 128 > height {
+            continue;
+        }
+        let mut nonempty = false;
+        'outer: for py in y..y + 128 {
+            for px in x..x + 128 {
+                let offset = ((py as usize * width as usize) + px as usize) * 4 + 3;
+                if pixels.get(offset).copied().unwrap_or(0) > 0 {
+                    nonempty = true;
+                    break 'outer;
+                }
+            }
+        }
+        out[img as usize] = nonempty;
+    }
+    out
 }
 
 const MAX_UPLOADS_PER_FRAME: usize = 4;
@@ -112,7 +216,7 @@ impl MonsterTextureCache {
         self.hitbox_cache.clear();
 
         // Load sprite-cell metadata so assemble_monster_sprite can use the real
-        // srcRect / origin for each tile rather than assuming a 128×128 grid.
+        // srcRect / origin for each tile rather than assuming a 128x128 grid.
         let flagdefs_path = game_path.join("Content").join("gfx").join("flagdefs.zfd");
         let master_path = game_path.join("Content").join("gfx").join("master.zcm");
 
@@ -395,7 +499,7 @@ pub fn assemble_monster_sprite(
 /// Shared by the bestiary preview (idle frame) and the animation editor (any frame).
 /// Uses the XTexture cell rect/origin when available, otherwise falls back to a 128x128 grid layout.
 pub fn assemble_frame(
-    frame: &sas2_parser::char_def::Frame,
+    frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
 ) -> Option<RgbaImage> {
@@ -404,7 +508,7 @@ pub fn assemble_frame(
 
 /// Like [`assemble_frame_with_origin`], but also returns per-part render info (bounds and center in canvas pixel space) so the animation editor can highlight the selected part and draw a gizmo.
 pub fn assemble_frame_with_parts(
-    frame: &sas2_parser::char_def::Frame,
+    frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
 ) -> Option<(RgbaImage, (f32, f32), Vec<PartRenderInfo>)> {
@@ -415,7 +519,7 @@ pub fn assemble_frame_with_parts(
 /// Like [`assemble_frame`], but also returns where the character-space origin (0,0) lands inside the cropped canvas, in pixels.
 /// The hitbox overlay uses this to align the box (which is centered on that same origin) with the rendered sprite at a 1:1 world-pixel scale.
 pub fn assemble_frame_with_origin(
-    frame: &sas2_parser::char_def::Frame,
+    frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
 ) -> Option<(RgbaImage, (f32, f32))> {
@@ -424,7 +528,7 @@ pub fn assemble_frame_with_origin(
 }
 
 fn assemble_frame_inner(
-    frame: &sas2_parser::char_def::Frame,
+    frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
 ) -> Option<(RgbaImage, (f32, f32), Vec<PartRenderInfo>)> {
@@ -439,7 +543,7 @@ fn assemble_frame_inner(
 
     fn compute_transform(
         idx: usize,
-        parts: &[sas2_parser::char_def::Part],
+        parts: &[sas_parser::char_def::Part],
         transforms: &mut Vec<Option<(f32, f32, f32)>>,
         visiting: &mut Vec<bool>,
     ) -> (f32, f32, f32) {

@@ -2,7 +2,7 @@ use crate::app::ResalinatedApp;
 use crate::tabs::monster_grid::{self, GridMetrics};
 use eframe::egui;
 use egui::Ui;
-use sas2_parser::monster_catalog::{MonsterCatalog, MonsterFieldValue};
+use sas_parser::monster_catalog::{MonsterCatalog, MonsterFieldValue};
 use std::collections::{HashMap, HashSet};
 
 /// How the monster grid is grouped.
@@ -55,7 +55,9 @@ impl GroupBy {
                 "Group by the area the monster belongs to in the vanilla hazeburnt pools."
             }
             GroupBy::Size => "Group by body size (small, medium, large, giant).",
-            GroupBy::TypeSubType => "Group by the monster type and sub type, like the Monsters tab.",
+            GroupBy::TypeSubType => {
+                "Group by the monster type and sub type, like the Monsters tab."
+            }
         }
     }
 }
@@ -98,7 +100,7 @@ const ELEMENT_FLAGS: &[(i32, &str)] = &[
 
 /// Role group of a monster (label, sort order), used by the Hazeburnt Spawns "Role" grouping and
 /// by the Projectiles tab's monster list.
-pub fn role_group(def: &sas2_parser::monster_catalog::MonsterDef) -> (String, usize) {
+pub fn role_group(def: &sas_parser::monster_catalog::MonsterDef) -> (String, usize) {
     for (order, (flag, name)) in ROLE_FLAGS.iter().enumerate() {
         if def.flags.contains(flag) {
             return (name.to_string(), order);
@@ -129,7 +131,7 @@ const ROLE_FLAGS: &[(i32, &str)] = &[
 /// Group key (label, sort order) of a monster for the selected grouping.
 fn group_of(
     by: GroupBy,
-    def: &sas2_parser::monster_catalog::MonsterDef,
+    def: &sas_parser::monster_catalog::MonsterDef,
     loc_strings: &[String],
 ) -> (String, usize) {
     match by {
@@ -170,9 +172,13 @@ fn group_of(
             if area > 0 && area <= AREA_COUNT {
                 (area_label(area, loc_strings), area as usize)
             } else {
-                ("Not in the vanilla pools".to_string(), AREA_COUNT as usize + 1)
+                (
+                    "Not in the vanilla pools".to_string(),
+                    AREA_COUNT as usize + 1,
+                )
             }
-        }        GroupBy::Size => {
+        }
+        GroupBy::Size => {
             let h = def.box_height;
             let (label, order) = if h < 100 {
                 ("Small", 0)
@@ -188,7 +194,7 @@ fn group_of(
         GroupBy::TypeSubType => (
             format!(
                 "{} - SubType {}",
-                sas2_parser::monster_names::get_monster_type_name(def.type_),
+                sas_parser::monster_names::get_monster_type_name(def.type_),
                 def.sub_type
             ),
             0,
@@ -254,7 +260,7 @@ pub fn area_label(area: i32, loc_strings: &[String]) -> String {
 /// flagged AND assigned to one of the areas it watches. Named story monsters such as Inquisitor
 /// Selet (blue_nomad) carry the hazeburnt flag too but have no area, so they are not spawnable by
 /// the system and only show up with "Show all monsters".
-pub fn is_vanilla_hazeburnt_pick(def: &sas2_parser::monster_catalog::MonsterDef) -> bool {
+pub fn is_vanilla_hazeburnt_pick(def: &sas_parser::monster_catalog::MonsterDef) -> bool {
     is_hazeburnt(def) && vanilla_area(def) > 0 && vanilla_area(def) <= AREA_COUNT
 }
 
@@ -265,12 +271,12 @@ const FLAG_HAZEBURNT: i32 = 30;
 const FIELD_AREA: i32 = 63;
 
 /// True when the monster is one of the hazeburnt variants the vanilla system spawns.
-pub fn is_hazeburnt(def: &sas2_parser::monster_catalog::MonsterDef) -> bool {
+pub fn is_hazeburnt(def: &sas_parser::monster_catalog::MonsterDef) -> bool {
     def.type_ == 1 && def.flags.contains(&FLAG_HAZEBURNT)
 }
 
 /// The vanilla hazeburnt area of a monster, or -1 when it is not part of the vanilla pools.
-pub fn vanilla_area(def: &sas2_parser::monster_catalog::MonsterDef) -> i32 {
+pub fn vanilla_area(def: &sas_parser::monster_catalog::MonsterDef) -> i32 {
     if !is_hazeburnt(def) {
         return -1;
     }
@@ -297,7 +303,7 @@ pub fn vanilla_areas(cat: &MonsterCatalog) -> HashMap<i32, Vec<String>> {
 }
 
 /// Display name of a monster (first non-empty title, falling back to the def name).
-pub fn display_name(def: &sas2_parser::monster_catalog::MonsterDef) -> String {
+pub fn display_name(def: &sas_parser::monster_catalog::MonsterDef) -> String {
     def.titles
         .iter()
         .find(|t| !t.is_empty())
@@ -361,7 +367,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .unwrap_or(0);
             let selected = app.hazeburnt_selected_area == area;
             if ui
-                .selectable_label(selected, format!("{} ({})", area_label(area, &app.loc_strings), count))
+                .selectable_label(
+                    selected,
+                    format!("{} ({})", area_label(area, &app.loc_strings), count),
+                )
                 .clicked()
             {
                 app.hazeburnt_selected_area = area;

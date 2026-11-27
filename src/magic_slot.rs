@@ -1,4 +1,4 @@
-use sas2_parser::loot_catalog::LootField;
+use sas_parser::loot_catalog::LootField;
 use std::collections::HashMap;
 
 /// Per-weapon, per-magic-slot overrides. All values are multipliers (1.0 = vanilla).
@@ -40,7 +40,7 @@ pub struct FlagsClipboard {
 #[derive(Clone, Default)]
 pub struct DropsClipboard {
     /// Field ids 45..=59 with their values, as copied from the source monster.
-    pub fields: Vec<(i32, sas2_parser::monster_catalog::MonsterFieldValue)>,
+    pub fields: Vec<(i32, sas_parser::monster_catalog::MonsterFieldValue)>,
     /// Display name of the monster the drops were copied from (for UI feedback).
     pub source: Option<String>,
 }

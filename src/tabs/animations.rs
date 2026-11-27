@@ -1,7 +1,7 @@
 use crate::app::ResalinatedApp;
 use eframe::egui;
 use egui::{Color32, Pos2, Rect, Stroke, Ui};
-use sas2_parser::char_def::{KeyFrame, Part};
+use sas_parser::char_def::{KeyFrame, Part};
 use std::path::Path;
 
 /// Phase 4: animation timeline editor for character defs (.zsx).
@@ -14,6 +14,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     app.anim_editor.ensure_files(&game_path);
 
     egui::Panel::left("anim_left")
+        .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
         .resizable(true)
         .default_size(240.0)
         .min_size(170.0)
@@ -22,26 +23,31 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         });
 
     if app.anim_editor.char_def.is_none() {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.label("Select a character def to edit its animations.");
-            if let Some(s) = &app.anim_editor.status {
-                ui.colored_label(Color32::LIGHT_BLUE, s);
-            }
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+            .show(ui, |ui| {
+                ui.label("Select a character def to edit its animations.");
+                if let Some(s) = &app.anim_editor.status {
+                    ui.colored_label(Color32::LIGHT_BLUE, s);
+                }
+            });
         return;
     }
 
     egui::Panel::right("anim_inspector")
+        .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
         .resizable(true)
         .default_size(320.0)
         .min_size(260.0)
         .show(ui, |ui| {
-            show_inspector(app, ui, &game_path);
+            show_inspector(app, ui);
         });
 
-    egui::CentralPanel::default().show(ui, |ui| {
-        show_preview_and_timeline(app, ui);
-    });
+    egui::CentralPanel::default()
+        .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+        .show(ui, |ui| {
+            show_preview_and_timeline(app, ui);
+        });
 
     // Drive playback.
     if app.anim_editor.playing {
@@ -100,6 +106,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
         .max(ui.spacing().interact_size.y);
     egui::ScrollArea::vertical()
         .id_salt("anim_list")
+        .max_height(200.0)
         .auto_shrink([false, false])
         .show_rows(ui, row_height, anim_names.len(), |ui, row_range| {
             for i in row_range {
@@ -122,9 +129,10 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
         });
 
     ui.separator();
+    let has_sel = selected_anim.is_some();
     ui.horizontal(|ui| {
         if ui
-            .button("New")
+            .add_enabled(has_sel, egui::Button::new("New"))
             .on_hover_text("Add a blank animation")
             .clicked()
         {
@@ -134,7 +142,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
             }
         }
         if ui
-            .button("Loop Preset")
+            .add_enabled(has_sel, egui::Button::new("Loop Selected"))
             .on_hover_text("Add a looping animation stepping through the first frames")
             .clicked()
         {
@@ -145,7 +153,6 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
         }
     });
     ui.horizontal(|ui| {
-        let has_sel = selected_anim.is_some();
         if ui
             .add_enabled(has_sel, egui::Button::new("Clone"))
             .on_hover_text("Duplicate the selected animation under a new name")
@@ -171,11 +178,22 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
                 }
             }
         }
+        let can_reset = selected_anim.is_some_and(|ai| app.anim_editor.is_vanilla_anim(ai));
+        if ui
+            .add_enabled(can_reset, egui::Button::new("Reset Current"))
+            .on_hover_text("Restore the selected animation from the vanilla file")
+            .clicked()
+            && let Some(ai) = selected_anim
+        {
+            if let Err(error) = app.anim_editor.reset_anim_to_vanilla(ai) {
+                app.anim_editor.status = Some(error);
+            }
+        }
     });
 }
 
-fn show_inspector(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
-    // Header: char meta + save.
+fn show_inspector(app: &mut ResalinatedApp, ui: &mut Ui) {
+    // Header: character metadata.
     if let Some(cd) = app.anim_editor.char_def.as_mut() {
         ui.heading("Character");
         egui::Grid::new("char_meta").num_columns(2).show(ui, |ui| {
@@ -197,22 +215,6 @@ fn show_inspector(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
         });
     }
 
-    ui.horizontal(|ui| {
-        let dirty = app.anim_editor.dirty;
-        if ui
-            .add_enabled(dirty, egui::Button::new("Save .zsx"))
-            .on_hover_text("Write to config/amione.SaS2Resalter/Character/data/<name>.zsx")
-            .clicked()
-        {
-            match app.anim_editor.save(game_path) {
-                Ok(()) => app.anim_editor.status = Some("Saved .zsx override".to_string()),
-                Err(e) => app.anim_editor.status = Some(e),
-            }
-        }
-        if dirty {
-            ui.colored_label(Color32::YELLOW, "unsaved");
-        }
-    });
     if let Some(s) = &app.anim_editor.status {
         ui.colored_label(Color32::LIGHT_BLUE, s);
     }
@@ -393,9 +395,7 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
                         let can_revert = vanilla_part.is_some();
                         if ui
                             .add_enabled(can_revert, egui::Button::new("Revert part"))
-                            .on_hover_text(
-                                "Restore every field of this part from the vanilla file",
-                            )
+                            .on_hover_text("Restore every field of this part from the vanilla file")
                             .clicked()
                         {
                             revert_part = true;
@@ -783,5 +783,716 @@ fn default_part() -> Part {
         parent: -1,
         parent_loc_offset: (0.0, 0.0),
         parent_rotation_offset: 0.0,
+    }
+}
+
+pub mod sas1 {
+    use crate::sas1_resalinated::Sas1State;
+    use eframe::egui;
+    use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
+    use sas_parser::char_def::KeyFrame;
+    use sas_parser::sas1::char_def::Sas1CharDef;
+
+    impl Sas1State {
+        pub fn show_animations(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+            egui::Panel::left("sas1_res_char_list")
+                .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+                .resizable(true)
+                .default_size(240.0)
+                .min_size(180.0)
+                .show(ui, |ui| {
+                    self.show_animations_left(ui);
+                });
+
+            if self.char_def.is_none() {
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)),
+                    )
+                    .show(ui, |ui| {
+                        ui.label("Select a character def to edit its animations.");
+                        if !self.status.is_empty() {
+                            ui.colored_label(Color32::LIGHT_BLUE, &self.status);
+                        }
+                    });
+                return;
+            }
+
+            egui::Panel::right("sas1_res_anim_inspector")
+                .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+                .resizable(true)
+                .default_size(340.0)
+                .min_size(280.0)
+                .show(ui, |ui| {
+                    self.show_animations_inspector(ui);
+                });
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+                .show(ui, |ui| {
+                    self.show_animations_preview(ui, ctx);
+                });
+
+            if self.anim_playing {
+                let dt = ui.input(|input| input.stable_dt);
+                self.anim_advance_playback(dt);
+                ui.ctx().request_repaint();
+            }
+        }
+
+        fn show_animations_left(&mut self, ui: &mut Ui) {
+            ui.heading("Characters");
+            ui.horizontal(|ui| {
+                ui.label("Search:");
+                ui.text_edit_singleline(&mut self.char_def_search);
+            });
+            let needle = self.char_def_search.trim().to_lowercase();
+            let rows: Vec<(usize, String)> = self
+                .char_defs
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| needle.is_empty() || name.to_lowercase().contains(&needle))
+                .map(|(index, name)| (index, name.clone()))
+                .collect();
+            let mut load = None;
+            if let Some(index) = crate::tabs::sheet_widgets::name_list_max_height(
+                ui,
+                &rows,
+                self.char_def_selected,
+                220.0,
+            ) {
+                load = Some(index);
+            }
+            if let Some(index) = load {
+                self.load_char_def(index);
+            }
+
+            ui.separator();
+            ui.heading("Animations");
+
+            let animation_rows: Vec<(usize, String)> = self
+                .char_def
+                .as_ref()
+                .map(|char_def| {
+                    char_def
+                        .animations
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, animation)| {
+                            let animation = animation.as_ref()?;
+                            let label = if animation.name.is_empty() {
+                                format!("[{}] (unnamed)", index)
+                            } else {
+                                format!("[{}] {}", index, animation.name)
+                            };
+                            Some((index, label))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let selected = self.animation_selected;
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_anim_list")
+                .max_height(260.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, label) in &animation_rows {
+                        if ui
+                            .add(egui::Button::selectable(selected == Some(*index), label))
+                            .clicked()
+                        {
+                            self.animation_selected = Some(*index);
+                            self.keyframe_selected = None;
+                            self.anim_selected_part = None;
+                            self.anim_playing = false;
+                        }
+                    }
+                });
+
+            ui.separator();
+            let has_selection = self.animation_selected.is_some();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("New"))
+                    .on_hover_text("Add a blank animation, filling the first empty slot")
+                    .clicked()
+                    && let Some(index) = self.anim_add_blank()
+                {
+                    self.animation_selected = Some(index);
+                    self.keyframe_selected = None;
+                    self.anim_selected_part = None;
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Loop Selected"))
+                    .on_hover_text("Add a looping animation stepping through the first frames")
+                    .clicked()
+                    && let Some(index) = self.anim_add_loop_preset()
+                {
+                    self.animation_selected = Some(index);
+                    self.keyframe_selected = None;
+                    self.anim_selected_part = None;
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Clone"))
+                    .on_hover_text("Duplicate the selected animation under a new name")
+                    .clicked()
+                    && let Some(index) = self.anim_clone(self.animation_selected.unwrap_or(0))
+                {
+                    self.animation_selected = Some(index);
+                    self.keyframe_selected = None;
+                    self.anim_selected_part = None;
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Delete"))
+                    .on_hover_text("Delete this animation")
+                    .clicked()
+                    && let Some(index) = self.animation_selected
+                {
+                    self.anim_delete(index);
+                }
+                let can_reset = self
+                    .animation_selected
+                    .is_some_and(|index| self.anim_is_vanilla(index));
+                if ui
+                    .add_enabled(can_reset, egui::Button::new("Reset Current"))
+                    .on_hover_text("Restore the selected animation from the vanilla file")
+                    .clicked()
+                    && let Some(index) = self.animation_selected
+                {
+                    match self.anim_reset_to_vanilla(index) {
+                        Ok(()) => {
+                            self.anim_dirty = true;
+                            self.status = "Reset animation to vanilla.".to_string();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            });
+        }
+
+        fn show_animations_inspector(&mut self, ui: &mut Ui) {
+            let mut dirty = false;
+            let mut invalidate = false;
+
+            if let Some(char_def) = self.char_def.as_mut() {
+                ui.heading("Character");
+                egui::Grid::new("sas1_res_char_meta")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("path");
+                        if ui.text_edit_singleline(&mut char_def.path).changed() {
+                            dirty = true;
+                        }
+                        ui.end_row();
+                        ui.label("texName");
+                        if ui.text_edit_singleline(&mut char_def.tex_name).changed() {
+                            dirty = true;
+                            invalidate = true;
+                        }
+                        ui.end_row();
+                        ui.label("specTex");
+                        if ui
+                            .add(egui::DragValue::new(&mut char_def.spec_tex))
+                            .changed()
+                        {
+                            dirty = true;
+                        }
+                        ui.end_row();
+                    });
+            }
+
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        self.vanilla_char_def.is_some(),
+                        egui::Button::new("Revert all changes"),
+                    )
+                    .on_hover_text("Restore this character from the game data")
+                    .clicked()
+                {
+                    self.char_def = self.vanilla_char_def.clone();
+                    // Mark the reverted state for the next preset save, so the working override
+                    // is rewritten from the vanilla file instead of keeping the old edits.
+                    self.anim_dirty = true;
+                    self.anim_selected_part = None;
+                    invalidate = true;
+                    self.status = "Reverted character changes.".to_string();
+                }
+                if ui
+                    .button("Reload from disk")
+                    .on_hover_text("Discard changes and load the file again")
+                    .clicked()
+                    && let Some(index) = self.char_def_selected
+                {
+                    self.load_char_def(index);
+                }
+            });
+            if !self.status.is_empty() {
+                ui.colored_label(Color32::LIGHT_BLUE, &self.status);
+            }
+
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_anim_inspector_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    dirty |= self.show_keyframe_editor(ui);
+                    ui.separator();
+                    dirty |= self.show_part_editor(ui);
+                });
+
+            if dirty {
+                self.anim_dirty = true;
+            }
+            if invalidate {
+                self.anim_invalidate_preview();
+            }
+        }
+
+        fn show_keyframe_editor(&mut self, ui: &mut Ui) -> bool {
+            ui.heading("Animation");
+            let Some(animation_index) = self.animation_selected else {
+                ui.label("No animation selected.");
+                return false;
+            };
+            if self
+                .char_def
+                .as_ref()
+                .and_then(|char_def| char_def.animations.get(animation_index))
+                .is_none_or(|animation| animation.is_none())
+            {
+                ui.label("This animation slot is empty.");
+                return false;
+            }
+
+            let mut dirty = false;
+            let mut invalidate = false;
+            if self.anim_is_vanilla(animation_index)
+                && ui
+                    .button("Reset Animation to Vanilla")
+                    .on_hover_text(
+                        "Restore this animation's keyframes from the vanilla character def",
+                    )
+                    .clicked()
+            {
+                match self.anim_reset_to_vanilla(animation_index) {
+                    Ok(()) => {
+                        dirty = true;
+                        invalidate = true;
+                        self.status = "Reset animation to vanilla.".to_string();
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
+
+            let frame_count = self
+                .char_def
+                .as_ref()
+                .map(|char_def| char_def.frames.len())
+                .unwrap_or(0);
+            let selected_keyframe = self.keyframe_selected;
+            let mut remove_script = None;
+
+            if let Some(char_def) = self.char_def.as_mut()
+                && let Some(Some(animation)) = char_def.animations.get_mut(animation_index)
+            {
+                if ui.text_edit_singleline(&mut animation.name).changed() {
+                    dirty = true;
+                }
+                if let Some(keyframe_index) = selected_keyframe {
+                    if let Some(keyframe) = animation.key_frames.get_mut(keyframe_index) {
+                        egui::Grid::new("sas1_res_kf_fields")
+                            .num_columns(2)
+                            .show(ui, |ui| {
+                                ui.label("frame ref");
+                                let max_ref = frame_count.saturating_sub(1) as i32;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut keyframe.frame_ref)
+                                            .range(0..=max_ref.max(0)),
+                                    )
+                                    .changed()
+                                {
+                                    dirty = true;
+                                    invalidate = true;
+                                }
+                                ui.end_row();
+                                ui.label("duration");
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut keyframe.duration)
+                                            .range(1..=100_000),
+                                    )
+                                    .changed()
+                                {
+                                    dirty = true;
+                                }
+                                ui.end_row();
+                                ui.label("lerp");
+                                if ui.checkbox(&mut keyframe.lerp, "").changed() {
+                                    dirty = true;
+                                }
+                                ui.end_row();
+                            });
+
+                        ui.label("Scripts:");
+                        for (script_index, script) in keyframe.scripts.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.text_edit_singleline(script).changed() {
+                                    dirty = true;
+                                }
+                                if ui.small_button("x").clicked() {
+                                    remove_script = Some(script_index);
+                                }
+                            });
+                        }
+                        if remove_script.is_some() {
+                            dirty = true;
+                        }
+                        if keyframe.scripts.len() < 255 && ui.button("Add script").clicked() {
+                            keyframe.scripts.push(String::new());
+                            dirty = true;
+                        }
+                    } else {
+                        ui.label("Select a keyframe in the timeline.");
+                    }
+                } else {
+                    ui.label("Select a keyframe in the timeline.");
+                }
+            }
+
+            if let Some(script_index) = remove_script
+                && let Some(Some(animation)) = self
+                    .char_def
+                    .as_mut()
+                    .and_then(|char_def| char_def.animations.get_mut(animation_index))
+                && let Some(keyframe) = animation.key_frames.get_mut(selected_keyframe.unwrap_or(0))
+                && script_index < keyframe.scripts.len()
+            {
+                keyframe.scripts.remove(script_index);
+            }
+            if invalidate {
+                self.anim_invalidate_preview();
+            }
+            dirty
+        }
+
+        fn show_part_editor(&mut self, ui: &mut Ui) -> bool {
+            ui.heading("Frame Parts");
+            let Some(frame_index) = self.anim_current_frame_index() else {
+                ui.label("Select a keyframe whose frame ref is valid.");
+                return false;
+            };
+            ui.label(format!("Frame index: {}", frame_index));
+
+            let parts_len = self
+                .char_def
+                .as_ref()
+                .and_then(|char_def| char_def.frames.get(frame_index))
+                .and_then(|frame| frame.as_ref())
+                .map(|frame| frame.parts.len())
+                .unwrap_or(0);
+
+            let selected_part = self.anim_selected_part;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(selected_part.is_none(), "deselect")
+                    .clicked()
+                {
+                    self.anim_selected_part = None;
+                }
+                for part_index in 0..parts_len {
+                    if ui
+                        .selectable_label(selected_part == Some(part_index), part_index.to_string())
+                        .clicked()
+                    {
+                        self.anim_selected_part = Some(part_index);
+                    }
+                }
+            });
+
+            let vanilla_part = selected_part
+                .and_then(|part_index| self.anim_vanilla_part_clone(frame_index, part_index));
+            let mut dirty = false;
+            let mut remove_part = false;
+            let mut add_part = false;
+            let mut revert_part = false;
+
+            if let Some(char_def) = self.char_def.as_mut()
+                && let Some(Some(frame)) = char_def.frames.get_mut(frame_index)
+            {
+                if let Some(part_index) = selected_part {
+                    if let Some(part) = frame.parts.get_mut(part_index) {
+                        if super::part_fields(ui, part, vanilla_part.as_ref()) {
+                            dirty = true;
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Remove part").clicked() {
+                                remove_part = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    vanilla_part.is_some(),
+                                    egui::Button::new("Revert part"),
+                                )
+                                .on_hover_text(
+                                    "Restore every field of this part from the vanilla file",
+                                )
+                                .clicked()
+                            {
+                                revert_part = true;
+                            }
+                        });
+                    }
+                } else {
+                    ui.label("Select a part above.");
+                }
+
+                ui.add_space(4.0);
+                if frame.parts.len() < 32 && ui.button("Add part").clicked() {
+                    add_part = true;
+                }
+
+                if remove_part {
+                    if let Some(part_index) = selected_part
+                        && part_index < frame.parts.len()
+                    {
+                        frame.parts.remove(part_index);
+                        self.anim_selected_part = None;
+                        dirty = true;
+                    }
+                } else if revert_part {
+                    if let Some(part_index) = selected_part
+                        && let Some(vanilla) = vanilla_part
+                        && part_index < frame.parts.len()
+                    {
+                        frame.parts[part_index] = vanilla;
+                        dirty = true;
+                    }
+                } else if add_part {
+                    frame.parts.push(super::default_part());
+                    self.anim_selected_part = Some(frame.parts.len() - 1);
+                    dirty = true;
+                }
+
+                if let Some(part_index) = self.anim_selected_part
+                    && part_index >= frame.parts.len()
+                {
+                    self.anim_selected_part = None;
+                }
+            }
+
+            if dirty {
+                self.anim_invalidate_preview();
+            }
+            dirty
+        }
+
+        fn show_animations_preview(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+            ui.horizontal(|ui| {
+                if ui
+                    .button(if self.anim_playing { "Pause" } else { "Play" })
+                    .clicked()
+                {
+                    self.anim_playing = !self.anim_playing;
+                }
+                if ui.button("Stop").clicked() {
+                    self.anim_playing = false;
+                    self.keyframe_selected = Some(0);
+                }
+            });
+            ui.separator();
+
+            if let Some(animation_index) = self.animation_selected
+                && let Some(Some(animation)) = self
+                    .char_def
+                    .as_ref()
+                    .and_then(|char_def| char_def.animations.get(animation_index))
+            {
+                let keyframes: Vec<(usize, i32, i32)> = animation
+                    .key_frames
+                    .iter()
+                    .enumerate()
+                    .map(|(index, key)| (index, key.frame_ref, key.duration))
+                    .collect();
+                ui.horizontal(|ui| {
+                    ui.label("Timeline:");
+                    if ui.small_button("+ keyframe").clicked() {
+                        if let Some(Some(animation)) = self
+                            .char_def
+                            .as_mut()
+                            .and_then(|char_def| char_def.animations.get_mut(animation_index))
+                        {
+                            animation.key_frames.push(KeyFrame {
+                                frame_ref: 0,
+                                duration: 4,
+                                lerp: false,
+                                scripts: Vec::new(),
+                            });
+                            self.keyframe_selected = Some(animation.key_frames.len() - 1);
+                            self.anim_dirty = true;
+                        }
+                    }
+                    let can_delete = self.keyframe_selected.is_some();
+                    if ui
+                        .add_enabled(can_delete, egui::Button::new("- keyframe").small())
+                        .on_hover_text("Remove the selected keyframe")
+                        .clicked()
+                        && let Some(keyframe_index) = self.keyframe_selected
+                        && let Some(Some(animation)) = self
+                            .char_def
+                            .as_mut()
+                            .and_then(|char_def| char_def.animations.get_mut(animation_index))
+                        && keyframe_index < animation.key_frames.len()
+                    {
+                        animation.key_frames.remove(keyframe_index);
+                        self.keyframe_selected = None;
+                        self.anim_dirty = true;
+                    }
+                });
+                egui::ScrollArea::horizontal()
+                    .id_salt("sas1_res_timeline")
+                    .max_height(56.0)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (keyframe_index, frame_ref, duration) in &keyframes {
+                                let selected = self.keyframe_selected == Some(*keyframe_index);
+                                let label =
+                                    format!("#{}\nf{} d{}", keyframe_index, frame_ref, duration);
+                                if ui.selectable_label(selected, label).clicked() {
+                                    self.keyframe_selected = Some(*keyframe_index);
+                                    self.anim_selected_part = None;
+                                    self.anim_playing = false;
+                                }
+                            }
+                        });
+                    });
+            }
+
+            ui.separator();
+
+            match self.anim_current_frame_index() {
+                Some(frame_index) => {
+                    if let Some(handle) = self.anim_ensure_preview(ctx, frame_index) {
+                        let available = ui.available_size();
+                        let size = handle.size_vec2();
+                        let scale = (available.x / size.x)
+                            .min(available.y / size.y)
+                            .min(4.0)
+                            .max(0.1);
+                        let display_size = vec2(size.x * scale, size.y * scale);
+                        egui::ScrollArea::both()
+                            .id_salt("sas1_res_anim_preview")
+                            .show(ui, |ui| {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(display_size, egui::Sense::hover());
+                                ui.painter().image(
+                                    handle.id(),
+                                    rect,
+                                    Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                if let Some(part_index) = self.anim_selected_part
+                                    && let Some(bounds) = self.anim_part_bounds(part_index)
+                                {
+                                    let to_screen = |x: f32, y: f32| {
+                                        Pos2::new(rect.min.x + x * scale, rect.min.y + y * scale)
+                                    };
+                                    let box_rect = Rect::from_min_max(
+                                        to_screen(bounds.min_x, bounds.min_y),
+                                        to_screen(bounds.max_x, bounds.max_y),
+                                    );
+                                    ui.painter().rect_filled(
+                                        box_rect,
+                                        0.0,
+                                        Color32::from_rgba_unmultiplied(60, 200, 255, 30),
+                                    );
+                                    ui.painter().rect_stroke(
+                                        box_rect,
+                                        0.0,
+                                        Stroke::new(1.5_f32, Color32::from_rgb(60, 200, 255)),
+                                        egui::StrokeKind::Middle,
+                                    );
+                                    let center = to_screen(bounds.center_x, bounds.center_y);
+                                    let arm = 6.0_f32.max(4.0 * scale);
+                                    let color = Color32::from_rgb(255, 220, 80);
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(center.x - arm, center.y),
+                                            Pos2::new(center.x + arm, center.y),
+                                        ],
+                                        Stroke::new(1.5_f32, color),
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(center.x, center.y - arm),
+                                            Pos2::new(center.x, center.y + arm),
+                                        ],
+                                        Stroke::new(1.5_f32, color),
+                                    );
+                                    ui.painter().circle_stroke(
+                                        center,
+                                        3.0_f32.max(2.0 * scale),
+                                        Stroke::new(1.5_f32, color),
+                                    );
+                                }
+                            });
+                    } else {
+                        ui.colored_label(
+                            Color32::YELLOW,
+                            "Preview unavailable (missing sheet or cell data).",
+                        );
+                    }
+                }
+                None => {
+                    ui.label("Select a keyframe with a valid frame reference to preview.");
+                }
+            }
+        }
+
+        fn load_char_def(&mut self, index: usize) {
+            if self.anim_dirty
+                && let Err(error) = self.flush_char_def_to_working()
+            {
+                self.status = error;
+                return;
+            }
+            let Some(root) = &self.root else {
+                return;
+            };
+            let Some(name) = self.char_defs.get(index).cloned() else {
+                return;
+            };
+            let path = crate::sas1_resalinated::char_def_load_path(root, &name, self.classic);
+            let vanilla_path =
+                crate::sas1_resalinated::char_def_game_path(root, &name, self.classic);
+            match Sas1CharDef::load(&path) {
+                Ok(mut char_def) => {
+                    char_def.name = name;
+                    self.vanilla_char_def = Sas1CharDef::load(&vanilla_path).ok();
+                    self.char_def = Some(char_def);
+                    self.char_def_path = Some(path);
+                    self.char_def_selected = Some(index);
+                    self.animation_selected = Some(0);
+                    self.keyframe_selected = Some(0);
+                    self.anim_selected_part = None;
+                    self.anim_playing = false;
+                    self.anim_dirty = false;
+                    self.anim_invalidate_preview();
+                    self.status =
+                        format!("Loaded {}", self.char_def_path.as_ref().unwrap().display());
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+        }
     }
 }

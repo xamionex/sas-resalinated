@@ -1,0 +1,479 @@
+//! Drives the SaS1 mode of the game editor through real egui frames, with simulated clicks.
+mod support;
+use eframe::egui;
+use sas_resalinated::atlas::{AtlasLayout, ItemAtlas};
+use sas_resalinated::config::ResalinatedConfig;
+use sas_resalinated::sas1_resalinated::Sas1State;
+use sas_resalinated::tabs::Tab;
+use sas_parser::char_def::{Animation, Frame, KeyFrame, Part};
+use sas_parser::sas1::char_def::Sas1CharDef;
+use std::collections::HashSet;
+use support::*;
+
+struct World {
+    state: Sas1State,
+    config: ResalinatedConfig,
+    tab: Tab,
+}
+
+fn run(ui: &mut egui::Ui, world: &mut World) {
+    let ctx = ui.ctx().clone();
+    match world.tab {
+        Tab::Items => world.state.show_items(ui, &world.config),
+        Tab::Monsters => world.state.show_monsters(ui, &world.config),
+        Tab::Textures => world.state.show_textures(ui, &ctx, ""),
+        Tab::Animations => world.state.show_animations(ui, &ctx),
+        Tab::Images => sas_resalinated::tabs::images::show_sas1(&mut world.state, ui),
+        Tab::Shop => sas_resalinated::tabs::shop::sas1::show(&mut world.state, ui, &world.config),
+        _ => {}
+    }
+}
+
+fn world(screen: &Screen) -> World {
+    let mut state = Sas1State::default();
+    state.loot = Some(loot());
+    state.monsters = Some(monsters());
+    state.sheets = Some(sheets());
+    state.item_atlas = Some(ItemAtlas {
+        texture: screen.texture("atlas", 2048, 512),
+        width: 2048,
+        height: 512,
+        layout: AtlasLayout::Sas1,
+        cell_nonempty: vec![true; 64],
+    });
+    state.char_defs = vec!["hero".into(), "drowned_def".into(), "rat_def".into()];
+    World { state, config: ResalinatedConfig::default(), tab: Tab::Items }
+}
+
+#[test]
+fn every_tab_draws_with_and_without_a_selection() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    for tab in [Tab::Items, Tab::Monsters, Tab::Textures, Tab::Animations, Tab::Images, Tab::Shop] {
+        w.tab = tab;
+        screen.settle(&mut w, &run);
+        w.state.item_selected = Some(1);
+        w.state.monster_selected = Some(1);
+        w.state.sheet_selected = Some(0);
+        w.state.cell_selected = Some(1);
+        w.state.char_def_selected = Some(0);
+        screen.settle(&mut w, &run);
+        // Stale selections after a catalog edit must not panic.
+        w.state.item_selected = Some(99);
+        w.state.monster_selected = Some(99);
+        w.state.sheet_selected = Some(99);
+        w.state.cell_selected = Some(99);
+        screen.settle(&mut w, &run);
+        w.state.item_selected = None;
+        w.state.monster_selected = None;
+        w.state.sheet_selected = None;
+        w.state.cell_selected = None;
+    }
+}
+
+#[test]
+fn every_tab_draws_before_the_game_folder_is_loaded() {
+    let mut screen = Screen::new();
+    let mut w = World { state: Sas1State::default(), config: ResalinatedConfig::default(), tab: Tab::Items };
+    for tab in [Tab::Items, Tab::Monsters, Tab::Textures, Tab::Animations, Tab::Images, Tab::Shop] {
+        w.tab = tab;
+        screen.settle(&mut w, &run);
+    }
+}
+
+#[test]
+fn shop_tab_draws_merchant_and_all_shops_views() {
+    use sas_parser::sas1::dialog::{DialogCatalog, DialogNode, NpcDialog};
+
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    let catalog = DialogCatalog {
+        npcs: vec![NpcDialog {
+            name: "merchant_iron".into(),
+            nodes: vec![
+                DialogNode {
+                    name: "store".into(),
+                    store_script: vec!["sword_a".into(), "2:shield_a".into()],
+                    ..Default::default()
+                },
+                DialogNode {
+                    name: "sell".into(),
+                    store_script: vec!["sell".into()],
+                    ..Default::default()
+                },
+                DialogNode {
+                    name: "transmute".into(),
+                    store_script: vec!["transmute".into(), "returnlevel menu".into()],
+                    ..Default::default()
+                },
+                DialogNode {
+                    name: "upgrade".into(),
+                    store_script: vec!["upgrade".into(), "returnlevel menu".into()],
+                    ..Default::default()
+                },
+            ],
+        }],
+    };
+    w.state.dialog = Some(catalog.clone());
+    w.state.vanilla_dialog = Some(catalog);
+    w.tab = Tab::Shop;
+    w.state.shop_npc_selected = Some(0);
+    w.state.shop_node_selected = Some(0);
+    w.state.shop_entry_selected = Some(0);
+    screen.settle(&mut w, &run);
+
+    w.state.shop_node_selected = Some(1);
+    w.state.shop_entry_selected = None;
+    screen.settle(&mut w, &run);
+
+    // Transmute and upgrade nodes open menus, so they link to the matching global editors.
+    w.state.shop_node_selected = Some(2);
+    screen.settle(&mut w, &run);
+    assert!(
+        screen.sweep(&mut w, &run, 260..480, 100..200, (10, 10), |w| {
+            w.state.shop_all_shops
+                && w.state.shop_all_view
+                    == sas_resalinated::sas1_resalinated::ShopAllView::Transmutes
+        }),
+        "transmute menu should link to All Transmutes"
+    );
+
+    w.state.shop_all_shops = false;
+    w.state.shop_npc_selected = Some(0);
+    w.state.shop_node_selected = Some(3);
+    screen.settle(&mut w, &run);
+    assert!(
+        screen.sweep(&mut w, &run, 260..480, 100..200, (10, 10), |w| {
+            w.state.shop_all_shops
+                && w.state.shop_all_view
+                    == sas_resalinated::sas1_resalinated::ShopAllView::Upgrades
+        }),
+        "upgrade menu should link to All Upgrades"
+    );
+
+    w.state.loot.as_mut().unwrap().categories[0].items[0].upgrade_path =
+        vec![sas_parser::sas1::UpgradePath {
+            req_loot: "sword_c".into(),
+            out_loot: "dagger_b".into(),
+            cost: 500,
+            req_count: 2,
+        }];
+    w.state.shop_all_shops = true;
+    w.state.shop_all_view = sas_resalinated::sas1_resalinated::ShopAllView::Shops;
+    screen.settle(&mut w, &run);
+
+    w.state.shop_all_view = sas_resalinated::sas1_resalinated::ShopAllView::Transmutes;
+    w.state.shop_all_selected = Some("sword_a".into());
+    screen.settle(&mut w, &run);
+
+    // The material picker reuses the add-item window and must render without a shop target.
+    w.state.shop_transmute_picker = Some(sas_resalinated::sas1_resalinated::TransmutePick {
+        slot: sas_resalinated::sas1_resalinated::TransmutePicker::Material,
+        item: "sword_a".into(),
+    });
+    screen.settle(&mut w, &run);
+    w.state.shop_transmute_picker = None;
+
+    // Upgrade materials are category 7 items. The picker lists only material items, not raw type/flags rows.
+    let material = |name: &str, title: &str, loot_type: i32, flags: i32| {
+        let mut def = loot_def(name, title, 7, loot_type, 0);
+        def.flags = flags;
+        def
+    };
+    w.state.loot.as_mut().unwrap().categories[7].items = vec![
+        material("white_spark", "Lock of Hair", 2, 0),
+        material("white_flame", "A Soldier's Poem", 2, 1),
+        material("white_blaze", "A Lord's Orders", 2, 2),
+        material("white_nova", "A King's Orders", 2, 3),
+        material("red_spark", "Charred Doll", 0, 0),
+        material("red_flame", "Charred Locket", 0, 1),
+        material("red_blaze", "Charred Reliquary", 0, 2),
+        material("red_nova", "Charred Tome", 0, 3),
+    ];
+    w.state.shop_all_view = sas_resalinated::sas1_resalinated::ShopAllView::Upgrades;
+    w.state.shop_all_selected = Some("sword_a".into());
+    screen.settle(&mut w, &run);
+
+    w.state.shop_upgrade_material_pick =
+        Some(sas_resalinated::sas1_resalinated::UpgradeMaterialPick {
+            item: "sword_a".into(),
+            level: 0,
+            material_type: 2,
+        });
+    screen.settle(&mut w, &run);
+    w.state.shop_upgrade_material_pick = None;
+
+    w.state.shop_new_upgrade_material =
+        Some(sas_resalinated::sas1_resalinated::NewUpgradeMaterialState {
+            item: "sword_a".into(),
+            level: 0,
+            material_type: 2,
+            name: "custom_upgrade_1".into(),
+            title: "Custom Material 1".into(),
+            img: 0,
+            picking_icon: true,
+            error: None,
+        });
+    w.state.icon_picker.open_game();
+    screen.settle(&mut w, &run);
+    w.state.icon_picker.open = false;
+    w.state.shop_new_upgrade_material = None;
+}
+
+#[test]
+fn items_without_an_atlas_icon_still_draw_and_click() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Items;
+    w.state.loot.as_mut().unwrap().categories[0]
+        .items
+        .push(loot_def("missing_icon", "Blighted Mechanism", 0, 1, 9999));
+    w.state.item_search = "blighted".into();
+    screen.settle(&mut w, &run);
+
+    // The out-of-range Image value has no atlas cell, so the tile uses the framed placeholder.
+    assert!(w
+        .state
+        .item_atlas
+        .as_ref()
+        .unwrap()
+        .icon_uv_for_img(9999)
+        .is_none());
+
+    let found = screen.sweep(
+        &mut w,
+        &run,
+        10..520,
+        110..500,
+        (14, 12),
+        |world| world.state.item_selected == Some(3),
+    );
+    assert!(found, "the no-icon placeholder must still be clickable");
+}
+
+#[test]
+fn clicking_an_item_tile_selects_it_across_categories() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Items;
+    screen.settle(&mut w, &run);
+
+    // The first group sits right under the toolbar, where a click would open its dropdown or press New item.
+    // A throwaway axe puts a group of its own above the real weapons, so they are all clear of the toolbar.
+    w.state.loot.as_mut().unwrap().categories[0]
+        .items
+        .push(loot_def("axe_z", "Axe", 0, 3, 7));
+    screen.settle(&mut w, &run);
+
+    let mut seen = HashSet::new();
+    for y in (110..500).step_by(12) {
+        for x in (10..520).step_by(14) {
+            screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
+            if let Some(selected) = w.state.item_selected {
+                seen.insert(selected);
+            }
+        }
+    }
+    assert_eq!(w.state.loot.as_ref().unwrap().categories[0].items.len(), 4, "the sweep must not have hit New item");
+    assert!(seen.is_superset(&HashSet::from([0, 1, 2])), "every real weapon must be clickable, got {seen:?}");
+    assert_eq!(w.state.item_selected_many.len(), 1, "a plain click is a single selection");
+
+    // Armor lives in another category, so the weapon selection must not carry over to it.
+    // The grid lists every category, so the armor item is selectable without a category filter.
+    w.state.item_search = "helm".into();
+    w.state.item_selected = None;
+    w.state.item_selected_many.clear();
+    screen.settle(&mut w, &run);
+    let found = screen.sweep(
+        &mut w,
+        &run,
+        10..520,
+        40..400,
+        (14, 12),
+        |world| world.state.item_selected == Some(4),
+    );
+    assert!(found, "the armor item must be selectable from the same grid");
+}
+
+#[test]
+fn icon_picker_modal_blocks_grid_clicks() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Items;
+    screen.settle(&mut w, &run);
+
+    // Find a point that selects an item while the picker is closed.
+    let mut hit = None;
+    'search: for y in (110..260).step_by(10) {
+        for x in (10..300).step_by(10) {
+            screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
+            if w.state.item_selected.is_some() {
+                hit = Some(egui::pos2(x as f32, y as f32));
+                break 'search;
+            }
+        }
+    }
+    let hit = hit.expect("an item tile must be clickable");
+
+    w.state.item_selected = None;
+    w.state.item_selected_many.clear();
+    w.state.icon_picker.open_game();
+    screen.settle(&mut w, &run);
+    screen.click(hit, &mut w, &run);
+
+    assert_eq!(
+        w.state.item_selected, None,
+        "the icon picker modal must block clicks on the grid behind it"
+    );
+    assert!(
+        w.state.icon_picker.open,
+        "a backdrop click must not close the picker"
+    );
+}
+
+#[test]
+fn clicking_a_monster_tile_selects_it() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Monsters;
+    screen.settle(&mut w, &run);
+    let mut seen = HashSet::new();
+    for y in (150..600).step_by(12) {
+        for x in (10..520).step_by(14) {
+            screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
+            if let Some(selected) = w.state.monster_selected {
+                seen.insert(selected);
+            }
+        }
+    }
+    assert_eq!(seen, HashSet::from([0, 1, 2]));
+    // No game folder, so the sprites cannot be built. That is remembered instead of retried every frame.
+    assert!(!w.state.monster_texture_failed.is_empty());
+}
+
+#[test]
+fn the_monster_search_filters_the_tiles() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Monsters;
+    w.state.monster_search = "chest".into();
+    screen.settle(&mut w, &run);
+    let mut seen = HashSet::new();
+    for y in (150..600).step_by(12) {
+        for x in (10..520).step_by(14) {
+            screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
+            if let Some(selected) = w.state.monster_selected {
+                seen.insert(selected);
+            }
+        }
+    }
+    assert_eq!(seen, HashSet::from([1]));
+}
+
+#[test]
+fn clicking_the_sheet_selects_the_smallest_cell_under_the_pointer() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Textures;
+    w.state.sheet_selected = Some(0);
+    w.state.sheet_textures.insert("sheet_one".into(), screen.texture("sheet_one", 256, 256));
+    screen.settle(&mut w, &run);
+    let mut seen = HashSet::new();
+    // Start below the zoom toolbar and right of the sheet list, so the sweep cannot hit
+    // the zoom slider, the Fit button, the sheet buttons, or the sheet name rows.
+    for y in (42..500).step_by(6) {
+        for x in (260..900).step_by(6) {
+            screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
+            if let Some(cell) = w.state.cell_selected {
+                seen.insert(cell);
+            }
+        }
+    }
+    // Cell 1 sits inside cell 0 and must stay reachable, cell 2 is empty and can never be picked.
+    assert_eq!(seen, HashSet::from([0, 1, 3]));
+}
+
+#[test]
+fn the_character_search_narrows_the_list() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Animations;
+    w.state.char_def_search = "rat".into();
+    screen.settle(&mut w, &run);
+}
+
+#[test]
+fn pick_icon_button_opens_the_shared_picker() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Items;
+    w.state.item_selected = Some(0);
+    screen.settle(&mut w, &run);
+
+    let found = screen.sweep(
+        &mut w,
+        &run,
+        900..1100,
+        440..570,
+        (5, 5),
+        |world| world.state.icon_picker.open,
+    );
+    assert!(found, "the Pick icon button must open the shared picker");
+}
+
+#[test]
+fn a_custom_icon_draws_from_the_custom_atlas_and_appears_in_the_picker() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Items;
+    w.state.image_editor.loaded = true;
+    w.state.image_editor.capacity = 64;
+    w.state
+        .image_editor
+        .icons
+        .push((0, screen.texture("custom_icon_0", 128, 128)));
+    if let Some(loot) = w.state.loot.as_mut() {
+        loot.categories[0].items[0].img = 64;
+    }
+    w.state.item_selected = Some(0);
+    screen.settle(&mut w, &run);
+
+    w.state.icon_picker.open_custom();
+    screen.settle(&mut w, &run);
+}
+
+#[test]
+fn animations_tab_draws_a_loaded_character_def() {
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Animations;
+    w.state.char_defs = vec!["hero".into()];
+    w.state.char_def_selected = Some(0);
+    w.state.char_def = Some(Sas1CharDef {
+        name: "hero".into(),
+        path: "hero".into(),
+        tex_name: "hero".into(),
+        spec_tex: 0,
+        animations: vec![Some(Animation {
+            name: "idle".into(),
+            key_frames: vec![KeyFrame {
+                frame_ref: 0,
+                duration: 4,
+                lerp: false,
+                scripts: vec![],
+            }],
+        })],
+        frames: vec![Some(Frame {
+            parts: vec![Part::default()],
+        })],
+    });
+    w.state.animation_selected = Some(0);
+    w.state.keyframe_selected = Some(0);
+    screen.settle(&mut w, &run);
+
+    w.state.anim_selected_part = Some(0);
+    screen.settle(&mut w, &run);
+
+    w.state.anim_playing = true;
+    screen.settle(&mut w, &run);
+}

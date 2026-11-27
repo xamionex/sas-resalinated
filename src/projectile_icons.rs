@@ -5,9 +5,9 @@
 
 use egui::TextureHandle;
 use image::RgbaImage;
-use sas2_parser::subflags::SubFlagDefCatalog;
-use sas2_parser::xnb_loader::load_texture_from_path;
-use sas2_parser::xtexture::XTextureMeta;
+use sas_parser::subflags::SubFlagDefCatalog;
+use sas_parser::xnb_loader::load_texture_from_path;
+use sas_parser::xtexture::XTextureMeta;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -77,17 +77,22 @@ impl ProjectileIcons {
                 return;
             }
         };
-        let meta = match XTextureMeta::load_all_from_master_path(&gfx.join("master.zcm"), &flag_defs)
-        {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("[projectile_icons] master.zcm: {}", e);
-                return;
-            }
-        };
+        let meta =
+            match XTextureMeta::load_all_from_master_path(&gfx.join("master.zcm"), &flag_defs) {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("[projectile_icons] master.zcm: {}", e);
+                    return;
+                }
+            };
         let cells = meta
             .get("sprites")
-            .map(|t| t.cells.iter().map(|c| c.as_ref().map(|c| c.src_rect)).collect())
+            .map(|t| {
+                t.cells
+                    .iter()
+                    .map(|c| c.as_ref().map(|c| c.src_rect))
+                    .collect()
+            })
             .unwrap_or_default();
         let Some(path) = gfx.join("sprites.xnb").to_str().map(str::to_string) else {
             return;
@@ -220,11 +225,7 @@ impl ProjectileIcons {
     }
 
     /// Icon texture for a projectile, built once.
-    pub fn texture(
-        &mut self,
-        ctx: &egui::Context,
-        source: IconSource,
-    ) -> Option<TextureHandle> {
+    pub fn texture(&mut self, ctx: &egui::Context, source: IconSource) -> Option<TextureHandle> {
         if !self.textures.contains_key(&source) {
             let img = self.crop(source)?;
             let (w, h) = (img.width() as usize, img.height() as usize);

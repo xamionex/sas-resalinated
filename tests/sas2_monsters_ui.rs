@@ -1,0 +1,109 @@
+//! Your SaS2 Monsters tab now draws its grid through the shared `tile_grid`. This keeps its behaviour pinned.
+mod support;
+use eframe::egui;
+use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef};
+use sas_resalinated::app::ResalinatedApp;
+use sas_resalinated::tabs::monsters;
+use std::collections::HashSet;
+use support::Screen;
+
+fn def(name: &str, title: &str, type_: i32, sub_type: i32) -> MonsterDef {
+    MonsterDef {
+        name: name.into(),
+        // Real catalogs always carry one entry per language.
+        titles: vec![title.into(); 20],
+        descriptions: vec![String::new(); 20],
+        type_,
+        sub_type,
+        cost: 0.0,
+        img: 0,
+        alt_img: 0,
+        texture: "tex".into(),
+        def: "chardef".into(),
+        box_width: 0,
+        box_height: 0,
+        box_sub_height: 0,
+        shadow_width: 0,
+        shadow_height: 0,
+        fields: Vec::new(),
+        flags: Vec::new(),
+    }
+}
+
+fn catalog() -> MonsterCatalog {
+    MonsterCatalog {
+        monsters: vec![
+            def("rat", "Giant Rat", 1, 0),
+            def("wolf", "Grey Wolf", 1, 2),
+            def("spike", "Spike Trap", 3, 1),
+        ],
+        by_name: Default::default(),
+    }
+}
+
+fn app() -> ResalinatedApp {
+    let mut app = ResalinatedApp::default();
+    app.vanilla_monster_catalog = Some(catalog());
+    app.working_monster_catalog = Some(catalog());
+    app
+}
+
+fn run(ui: &mut egui::Ui, app: &mut ResalinatedApp) {
+    monsters::show(app, ui);
+}
+
+/// Click across the grid area and record every monster that can be picked.
+/// The sweep stays below the toolbar rows, where the buttons would edit the catalog.
+fn pickable(screen: &mut Screen, app: &mut ResalinatedApp) -> HashSet<usize> {
+    let mut seen = HashSet::new();
+    for y in (150..520).step_by(14) {
+        for x in (10..520).step_by(16) {
+            screen.click(egui::pos2(x as f32, y as f32), app, &run);
+            if let Some(selected) = app.selected_monster_idx {
+                seen.insert(selected);
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn it_draws_with_every_selection_shape() {
+    let mut screen = Screen::new();
+    let mut app = app();
+    screen.settle(&mut app, &run);
+    app.monster_disabled.insert("wolf".into());
+    for (single, many) in [(None, vec![]), (Some(0), vec![0]), (Some(1), vec![0, 1, 2]), (Some(99), vec![99])] {
+        app.selected_monster_idx = single;
+        app.selected_monster_idxs = many.into_iter().collect();
+        screen.settle(&mut app, &run);
+    }
+}
+
+#[test]
+fn clicking_a_tile_selects_that_monster_and_search_narrows_the_grid() {
+    let mut screen = Screen::new();
+    let mut app = app();
+    screen.settle(&mut app, &run);
+    let all = pickable(&mut screen, &mut app);
+    assert!(all.len() >= 2, "expected several monsters to be pickable, got {all:?}");
+    assert!(all.iter().all(|i| *i < 3));
+
+    app.monster_search_filter = "trap".into();
+    app.selected_monster_idx = None;
+    app.selected_monster_idxs.clear();
+    screen.settle(&mut app, &run);
+    assert_eq!(pickable(&mut screen, &mut app), HashSet::from([2]));
+}
+
+#[test]
+fn a_disabled_monster_stays_clickable() {
+    let mut screen = Screen::new();
+    let mut app = app();
+    app.monster_disabled.insert("rat".into());
+    app.monster_disabled.insert("wolf".into());
+    app.monster_disabled.insert("spike".into());
+    screen.settle(&mut app, &run);
+    let seen = pickable(&mut screen, &mut app);
+    assert!(!seen.is_empty(), "disabled tiles are taller, they must still be laid out and clickable");
+}

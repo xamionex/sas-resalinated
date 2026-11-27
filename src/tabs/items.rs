@@ -1,11 +1,14 @@
 use crate::app::ResalinatedApp;
 use crate::atlas::ItemAtlas;
 use crate::magic_slot::MagicSlotOverrides;
-use crate::tabs::utils::{CHANGED_COLOR, field_row};
+use crate::tabs::utils::{
+    CHANGED_COLOR, field_row, language_indices, language_name, language_short,
+};
 use eframe::egui;
 use egui::{Response, Ui};
-use sas2_parser::loot_catalog::{LootCatalog, LootDef, LootField, LootFieldValue};
-use sas2_parser::loot_names;
+use sas_parser::Game;
+use sas_parser::loot_catalog::{LootCatalog, LootDef, LootField, LootFieldValue};
+use sas_parser::loot_names;
 use std::collections::HashMap;
 
 /// Draw one icon button.
@@ -33,7 +36,14 @@ pub fn draw_image_button(
         }
     }
 
-    let uv = atlas.zip(def).and_then(|(a, d)| a.icon_uv(d));
+    let uv = atlas.zip(def).and_then(|(a, d)| {
+        a.icon_uv(d).or_else(|| {
+            // Some custom items carry a usable alternate image while the primary one is outside the atlas.
+            (d.alt_img > 0)
+                .then(|| a.icon_uv_for_img(d.alt_img))
+                .flatten()
+        })
+    });
     if let (Some(uv), Some(atlas)) = (uv, atlas) {
         ui.add(egui::Button::image(
             egui::Image::from_texture(&atlas.texture)
@@ -41,7 +51,7 @@ pub fn draw_image_button(
                 .uv(uv),
         ))
     } else {
-        ui.allocate_response(egui::vec2(icon_size, icon_size), egui::Sense::click())
+        crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
     }
 }
 
@@ -62,6 +72,39 @@ pub fn add_item_label(ui: &mut Ui, title: &str, font_size: f32, selected: bool) 
     }
 }
 
+/// Display title at the selected language, falling back to English and the internal name.
+fn item_title(def: &LootDef, language: usize) -> String {
+    def.title
+        .get(language)
+        .filter(|title| !title.is_empty())
+        .or_else(|| def.title.first().filter(|title| !title.is_empty()))
+        .cloned()
+        .unwrap_or_else(|| def.name.clone())
+}
+
+/// True when the item differs from its vanilla definition or has magic-slot overrides.
+fn sas2_item_modified(app: &ResalinatedApp, def: &LootDef) -> bool {
+    let Some(vanilla) = app.vanilla_catalog.as_ref() else {
+        return true;
+    };
+    let Some(&index) = vanilla.by_name.get(&def.name) else {
+        return true;
+    };
+    let vanilla_def = &vanilla.loot_defs[index];
+    let bytes_changed = def.to_bytes().ok() != vanilla_def.to_bytes().ok();
+    let magic_changed = app
+        .magic_slot_overrides
+        .get(&def.name)
+        .is_some_and(|slots| {
+            slots.values().any(|overrides| {
+                (overrides.damage - 0.0).abs() > 0.001
+                    || (overrides.cost - 1.0).abs() > 0.001
+                    || (overrides.cooldown - 1.0).abs() > 0.001
+            })
+        });
+    bytes_changed || magic_changed
+}
+
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     if app.working_catalog.is_none() {
         ui.label("No catalog loaded.");
@@ -70,7 +113,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     // Load the custom-icon atlas info so the editor can offer vanilla vs custom icons.
     if let Some(gp) = app.game_path.clone() {
-        app.image_editor.ensure_loaded(ui.ctx(), &gp);
+        let game = app.active_game.unwrap_or(sas_parser::Game::Sas2);
+        let base_dir = crate::assets::working_root_for(game);
+        app.image_editor
+            .ensure_loaded(ui.ctx(), &gp, game, &base_dir);
     }
     let icon_capacity = app.image_editor.capacity as i32;
 
@@ -126,26 +172,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .collect()
         })
         .unwrap_or_default();
-
-    // Vanilla icon choices for the "Pick img" picker: distinct in-atlas img values with a representative item label (searchable by name or index).
-    let mut icon_choices: Vec<(i32, String)> = Vec::new();
-    {
-        let mut seen: std::collections::HashSet<i32> = std::collections::HashSet::new();
-        if let Some(c) = app.vanilla_catalog.as_ref() {
-            for d in &c.loot_defs {
-                if d.img >= 0 && d.img < icon_capacity && seen.insert(d.img) {
-                    let label = d
-                        .title
-                        .first()
-                        .filter(|t| !t.is_empty())
-                        .cloned()
-                        .unwrap_or_else(|| d.name.clone());
-                    icon_choices.push((d.img, label));
-                }
-            }
-        }
-        icon_choices.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-    }
 
     // Right panel: item editor
     let right_panel = egui::Panel::right("item_details")
@@ -337,14 +363,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 return;
             }
 
-            show_lootdef_editor(
-                app,
-                ui,
-                &magic_items,
-                &copy_candidates,
-                icon_capacity,
-                &icon_choices,
-            );
+            show_lootdef_editor(app, ui, &magic_items, &copy_candidates, icon_capacity);
         });
 
     let actual_width = right_panel.response.rect.width();
@@ -354,7 +373,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
 
     // Central panel: search + list
-    egui::CentralPanel::default().show(ui, |ui| {
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::central_panel(&ui.style())
+                .inner_margin(egui::Margin::same(2)),
+        )
+        .show(ui, |ui| {
         ui.set_min_width(200.0);
 
         // Search & checkbox
@@ -523,7 +547,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.add_space(4.0);
 
         let filter = app.search_filter.to_lowercase();
-        let vanilla = app.vanilla_catalog.as_ref();
 
         // Build filtered list
         let filtered_indices: Vec<(usize, &LootDef)> = app
@@ -536,37 +559,15 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             .filter(|(_, d)| {
                 let matches_search = d.name.to_lowercase().contains(&filter)
                     || d.title
-                        .first()
-                        .map(|t| t.to_lowercase().contains(&filter))
-                        .unwrap_or(false);
+                        .iter()
+                        .any(|t| t.to_lowercase().contains(&filter));
                 if !matches_search {
                     return false;
                 }
                 if app.show_only_changed_items {
-                    if let Some(vanilla) = vanilla {
-                        if let Some(&vi) = vanilla.by_name.get(&d.name) {
-                            let vdef = &vanilla.loot_defs[vi];
-                            let bytes_changed = d.to_bytes().ok() != vdef.to_bytes().ok();
-                            // Magic multipliers live outside the LootDef, so they need a separate check against the magic_slot_overrides map.
-                            // The UI uses 0.0 as the "unchanged" base for damage and 1.0 for cost/cooldown (see the reset buttons in this file).
-                            let magic_changed = app
-                                .magic_slot_overrides
-                                .get(&d.name)
-                                .is_some_and(|slots| {
-                                    slots.values().any(|o| {
-                                        (o.damage - 0.0).abs() > 0.001 || (o.cost - 1.0).abs() > 0.001 || (o.cooldown - 1.0).abs() > 0.001
-                                    })
-                                });
-                            bytes_changed || magic_changed
-                        } else {
-                            true
-                        }
-                    } else {
-                        true
-                    }
-                } else {
-                    true
+                    return sas2_item_modified(app, d);
                 }
+                true
             })
             .collect();
 
@@ -584,120 +585,77 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         let mut categories: Vec<_> = grouped.keys().cloned().collect();
         categories.sort();
 
-        // Selection gesture state (click / ctrl+click / shift+click / shift+drag box).
         let mut gsel = std::mem::take(&mut app.items_grid_sel);
-        gsel.begin(ui);
-
-        // Full display order (all filtered items, not just visible ones) so
-        // shift+click ranges work across scrolled-out items.
-        gsel.display_order.clear();
-        for cat in &categories {
-            for (idx, _) in &grouped[cat] {
-                gsel.display_order.push(*idx);
-            }
-        }
-
-        egui::ScrollArea::both()
-            .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-            .auto_shrink([false; 2])
-            .show_viewport(ui, |ui, viewport| {
-                // Only items whose x-range intersects the visible viewport are laid out each frame.
-                // Culled items still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                let icon_size = app.config.item_icon_size;
-                let font_size = app.config.grid_font_size;
-                let label_h =
-                    ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(font_size)));
-                let spacing_y = ui.spacing().item_spacing.y;
-                let pad_x = 2.0 * ui.spacing().button_padding.x;
-                let pad_y = 2.0 * ui.spacing().button_padding.y;
-                let overscan = 3.0 * (icon_size + pad_x);
-                let vp_min = viewport.min.x - overscan;
-                let vp_max = viewport.max.x + overscan;
-
-                for cat in categories {
-                    let entries = grouped.get(&cat).unwrap();
-                    ui.style_mut().interaction.selectable_labels = false;
-                    ui.label(
-                        egui::RichText::new(&cat)
-                            .strong()
-                            .size(app.config.category_font_size),
-                    );
-
-                    egui::Grid::new(&cat).spacing([8.0, 8.0]).show(ui, |ui| {
-                        let mut x = 0.0f32;
-                        for (orig_idx, def) in entries {
-                            let has_icon = app
-                                .item_atlas
-                                .as_ref()
-                                .and_then(|a| a.icon_uv(def))
-                                .is_some()
-                                || (app.image_editor.capacity as i32 > 0
-                                    && def.img >= app.image_editor.capacity as i32
-                                    && app.image_editor.icons.iter().any(|(local, _)| {
-                                        *local == def.img - app.image_editor.capacity as i32
-                                    }));
-                            let display_name = def
-                                .title
-                                .first()
-                                .filter(|t| !t.is_empty())
-                                .cloned()
-                                .unwrap_or_else(|| def.name.clone());
-                            let word_count = display_name.split_whitespace().count();
-                            // Image buttons are icon_size + button frame margins wide; placeholders are icon_size.
-                            let item_w = if has_icon {
-                                icon_size + pad_x
-                            } else {
-                                icon_size
-                            };
-                            let item_h = if has_icon {
-                                icon_size + pad_y
-                            } else {
-                                icon_size
-                            } + word_count as f32 * (label_h + spacing_y);
-                            let start = x;
-                            let end = x + item_w;
-                            x = end + 8.0;
-                            if end < vp_min || start > vp_max {
-                                ui.allocate_space(egui::vec2(item_w, item_h));
-                                continue;
-                            }
-
-                            ui.vertical(|ui| {
-                                let response = draw_image_button(
-                                    ui,
-                                    app.item_atlas.as_ref(),
-                                    Some(def),
-                                    icon_size,
-                                    &app.image_editor,
-                                );
-                                let btn_w = response.rect.width();
-
-                                gsel.cell(response.rect, *orig_idx);
-
-                                let is_sel = app.selected_item_idx == Some(*orig_idx)
-                                    || app.selected_item_idxs.contains(orig_idx)
-                                    || gsel.is_box_hit(orig_idx);
-                                crate::tabs::multisel::paint_sel_outline(ui, response.rect, is_sel);
-                                ui.set_max_width(btn_w);
-                                add_item_label(ui, &display_name, font_size, is_sel);
-                                if app.loot_disabled.contains(&def.name) {
-                                    ui.label(
-                                        egui::RichText::new("(disabled)")
-                                            .color(egui::Color32::from_rgb(220, 120, 120)),
-                                    );
-                                }
-                            });
-                        }
-                    });
-
-                    ui.add_space(8.0);
+        let mut selected = app.selected_item_idx;
+        let mut many = std::mem::take(&mut app.selected_item_idxs);
+        let groups: Vec<crate::tabs::monster_grid::TileGroup> = categories
+            .into_iter()
+            .map(|cat| {
+                let entries = grouped
+                    .remove(&cat)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(idx, def)| crate::tabs::monster_grid::TileEntry {
+                        id: idx,
+                        display_name: item_title(def, app.item_language),
+                        extra_lines: if app.loot_disabled.contains(&def.name) {
+                            1
+                        } else {
+                            0
+                        },
+                    })
+                    .collect();
+                crate::tabs::monster_grid::TileGroup {
+                    title: cat,
+                    entries,
                 }
-
-                gsel.update_target();
-                gsel.paint(ui);
-                gsel.end(ui, &mut app.selected_item_idxs, &mut app.selected_item_idx);
-                app.items_grid_sel = gsel;
-            });
+            })
+            .collect();
+        crate::tabs::monster_grid::tile_grid(
+            ui,
+            app.config.item_icon_size,
+            app.config.grid_font_size,
+            app.config.category_font_size,
+            &groups,
+            true,
+            crate::tabs::monster_grid::TileSelection {
+                gsel: &mut gsel,
+                selected: &mut selected,
+                selected_many: &mut many,
+            },
+            &mut |ui, entry, metrics, is_sel| {
+                let def = app
+                    .working_catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.loot_defs.get(entry.id));
+                let response = draw_image_button(
+                    ui,
+                    app.item_atlas.as_ref(),
+                    def,
+                    metrics.icon_size,
+                    &app.image_editor,
+                );
+                ui.set_max_width(response.rect.width());
+                let modified = def.is_some_and(|def| sas2_item_modified(app, def));
+                crate::tabs::monster_grid::wrapped_label_styled(
+                    ui,
+                    &entry.display_name,
+                    metrics.font_size,
+                    is_sel,
+                    modified,
+                );
+                if def.is_some_and(|def| app.loot_disabled.contains(&def.name)) {
+                    ui.label(
+                        egui::RichText::new("(disabled)")
+                            .color(egui::Color32::from_rgb(220, 120, 120)),
+                    );
+                }
+                response
+            },
+        );
+        app.items_grid_sel = gsel;
+        app.selected_item_idx = selected;
+        app.selected_item_idxs = many;
     });
 
     // "Remove all by type" picker window.
@@ -938,7 +896,7 @@ fn magic_mul_row(ui: &mut Ui, label: &str, value: &mut f32, speed: f32) {
         ui.label(label_rich);
         ui.add(egui::DragValue::new(value).speed(speed).range(0.0..=100.0))
             .on_hover_text("Multiplier vs vanilla: 1.0 = unchanged, 0.5 = half, 2.0 = double. (0 is treated as unchanged, use a small value like 0.01 for near-free.)");
-        if changed && ui.button("↺").clicked() {
+        if changed && ui.button("Reset").clicked() {
             *value = 1.0;
         }
     });
@@ -1175,13 +1133,85 @@ fn default_slot_override() -> MagicSlotOverrides {
 
 /// 'magic_items': (internal_name, display_title) pairs for all magic-type items in the catalog.
 /// 'copy_candidates': (name, display, type, subtype) for "Copy logic from".
+/// Field ids that belong in the item sidebar's Stats section, by loot type.
+fn sas2_stats_field_ids(type_: i32) -> &'static [i32] {
+    match type_ {
+        0 => &[0, 1, 2, 3, 4, 5, 13],
+        1 => &[0, 1, 8, 9, 10, 11, 22],
+        2 => &[0, 1, 8, 9, 10, 11, 19],
+        _ => &[],
+    }
+}
+
+/// One field row for the Stats section: label, value and a reset against vanilla.
+fn sas2_field_row_labeled(
+    ui: &mut Ui,
+    def: &mut LootDef,
+    vanilla: Option<&LootDef>,
+    id: i32,
+    label: &str,
+    drag_speed: f32,
+) {
+    let Some(field) = def.fields.iter_mut().find(|field| field.id == id) else {
+        return;
+    };
+    let changed = vanilla
+        .and_then(|vanilla| vanilla.fields.iter().find(|field| field.id == id))
+        .map(|vanilla| values_differ(&field.value, &vanilla.value))
+        .unwrap_or(true);
+    ui.horizontal(|ui| {
+        if changed {
+            ui.colored_label(CHANGED_COLOR, label);
+        } else {
+            ui.label(label);
+        }
+        match &mut field.value {
+            LootFieldValue::Float(value) => {
+                ui.add(egui::DragValue::new(value).speed(drag_speed));
+            }
+            LootFieldValue::Int(value) => {
+                ui.add(egui::DragValue::new(value));
+            }
+            LootFieldValue::String(value) => {
+                ui.text_edit_singleline(value);
+            }
+            LootFieldValue::Bool(value) => {
+                ui.checkbox(value, "");
+            }
+        }
+        if changed
+            && let Some(vanilla) = vanilla
+            && let Some(vanilla_field) = vanilla.fields.iter().find(|field| field.id == id)
+            && ui.small_button("Reset").clicked()
+        {
+            field.value = vanilla_field.value.clone();
+        }
+    });
+}
+
+fn sas2_stat_field_row(
+    ui: &mut Ui,
+    def: &mut LootDef,
+    vanilla: Option<&LootDef>,
+    id: i32,
+    drag_speed: f32,
+) {
+    sas2_field_row_labeled(
+        ui,
+        def,
+        vanilla,
+        id,
+        loot_names::get_field_name(def.type_, id),
+        drag_speed,
+    );
+}
+
 fn show_lootdef_editor(
     app: &mut ResalinatedApp,
     ui: &mut Ui,
     magic_items: &[(String, String)],
     copy_candidates: &[(String, String, i32, i32)],
     icon_capacity: i32,
-    icon_choices: &[(i32, String)],
 ) {
     // Get the selected item index
     let Some(idx) = app.selected_item_idx else {
@@ -1218,6 +1248,7 @@ fn show_lootdef_editor(
     let selected_name = def.name.clone();
 
     let mut reset_requested = false;
+    let mut clone_requested = false;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
@@ -1227,10 +1258,40 @@ fn show_lootdef_editor(
                 egui::TextStyle::Body,
                 egui::FontId::proportional(app.config.sidebar_font_size),
             );
-            ui.heading("Loot Definition");
-
-            if vanilla.is_some() && ui.button("Reset Item to Vanilla").clicked() {
-                reset_requested = true;
+            let mut language = app
+                .item_language
+                .min(def.title.len().saturating_sub(1));
+            let current_title = def
+                .title
+                .get(language)
+                .filter(|title| !title.is_empty())
+                .or_else(|| def.title.first().filter(|title| !title.is_empty()))
+                .cloned()
+                .unwrap_or_else(|| def.name.clone());
+            let changed = vanilla.as_ref().is_some_and(|vanilla| {
+                def.to_bytes().ok() != vanilla.to_bytes().ok()
+            });
+            let modified = vanilla.is_none() || changed;
+            ui.horizontal(|ui| {
+                if modified {
+                    ui.heading(
+                        egui::RichText::new(current_title)
+                            .color(crate::tabs::monster_grid::MODIFIED_COLOR),
+                    );
+                } else {
+                    ui.heading(current_title);
+                }
+                if vanilla.is_some() {
+                    if ui
+                        .add_enabled(changed, egui::Button::new("Reset item to vanilla"))
+                        .on_hover_text("Restore every field of this item from the game's vanilla data")
+                        .clicked()
+                    {
+                        reset_requested = true;
+                    }
+                }
+            });
+            if reset_requested {
                 return;
             }
 
@@ -1243,7 +1304,7 @@ fn show_lootdef_editor(
                 |ui| {
                     ui.text_edit_singleline(&mut def.name);
                     if let Some(v) = &vanilla {
-                        if def.name != v.name && ui.button("↺").clicked() {
+                        if def.name != v.name && ui.button("Reset").clicked() {
                             def.name = v.name.clone();
                         }
                     }
@@ -1252,37 +1313,85 @@ fn show_lootdef_editor(
 
             field_row(
                 ui,
-                "Title:",
+                "Texture:",
                 vanilla
                     .as_ref()
-                    .map(|v| def.title[0] != v.title[0])
+                    .map(|v| def.texture != v.texture)
                     .unwrap_or(true),
                 |ui| {
-                    ui.text_edit_singleline(&mut def.title[0]);
+                    ui.text_edit_singleline(&mut def.texture);
                     if let Some(v) = &vanilla {
-                        if def.title[0] != v.title[0] && ui.button("↺").clicked() {
-                            def.title[0] = v.title[0].clone();
+                        if def.texture != v.texture && ui.button("Reset").clicked() {
+                            def.texture = v.texture.clone();
                         }
                     }
                 },
             );
 
-            field_row(
-                ui,
-                "Description:",
-                vanilla
-                    .as_ref()
-                    .map(|v| def.description[0] != v.description[0])
-                    .unwrap_or(true),
-                |ui| {
-                    ui.text_edit_singleline(&mut def.description[0]);
-                    if let Some(v) = &vanilla {
-                        if def.description[0] != v.description[0] && ui.button("↺").clicked() {
-                            def.description[0] = v.description[0].clone();
-                        }
-                    }
-                },
+            ui.separator();
+            ui.label("Localization");
+            let slots = language_indices(
+                Game::Sas2,
+                app.config.show_unused_language_slots,
+                def.title.len().max(def.description.len()),
             );
+            ui.horizontal_wrapped(|ui| {
+                for index in slots {
+                    if ui
+                        .selectable_label(language == index, language_short(Game::Sas2, index))
+                        .on_hover_text(language_name(Game::Sas2, index))
+                        .clicked()
+                    {
+                        language = index;
+                    }
+                }
+            });
+            app.item_language = language;
+
+            let vanilla_title = vanilla
+                .as_ref()
+                .and_then(|vanilla| vanilla.title.get(language))
+                .cloned();
+            if let Some(title) = def.title.get_mut(language) {
+                field_row(
+                    ui,
+                    "Title:",
+                    vanilla_title
+                        .as_ref()
+                        .is_some_and(|vanilla| vanilla != title),
+                    |ui| {
+                        ui.text_edit_singleline(title);
+                        if let Some(vanilla) = &vanilla_title {
+                            if vanilla != title && ui.button("Reset").clicked() {
+                                *title = vanilla.clone();
+                            }
+                        }
+                    },
+                );
+            }
+            let vanilla_desc = vanilla
+                .as_ref()
+                .and_then(|vanilla| vanilla.description.get(language))
+                .cloned();
+            if let Some(desc) = def.description.get_mut(language) {
+                field_row(
+                    ui,
+                    "Description:",
+                    vanilla_desc
+                        .as_ref()
+                        .is_some_and(|vanilla| vanilla != desc),
+                    |ui| {
+                        ui.text_edit_multiline(desc);
+                        if let Some(vanilla) = &vanilla_desc {
+                            if vanilla != desc && ui.button("Reset").clicked() {
+                                *desc = vanilla.clone();
+                            }
+                        }
+                    },
+                );
+            }
+
+            ui.separator();
 
             // Type (editable dropdown) and subtype.
             let type_before = def.type_;
@@ -1310,13 +1419,19 @@ fn show_lootdef_editor(
                             }
                         });
                     if let Some(v) = &vanilla {
-                        if def.type_ != v.type_ && ui.button("↺").clicked() {
+                        if def.type_ != v.type_ && ui.button("Reset").clicked() {
                             def.type_ = v.type_;
                         }
                     }
                 },
             );
             // When the type changes and auto-fill is on, adopt that type's field set.
+            if def.type_ != type_before {
+                let subtype_count = loot_names::get_subtype_count(def.type_);
+                if def.sub_type >= subtype_count {
+                    def.sub_type = 0;
+                }
+            }
             if def.type_ != type_before && app.config.auto_type_fields {
                 let template = type_field_template(app.vanilla_catalog.as_ref(), def.type_);
                 apply_type_template(def, template);
@@ -1329,10 +1444,28 @@ fn show_lootdef_editor(
                     .map(|v| def.sub_type != v.sub_type)
                     .unwrap_or(true),
                 |ui| {
-                    ui.add(egui::DragValue::new(&mut def.sub_type));
-                    ui.label(loot_names::get_subtype_name(def.type_, def.sub_type));
+                    let subtype_count = loot_names::get_subtype_count(def.type_);
+                    egui::ComboBox::from_id_salt("item_subtype")
+                        .selected_text(format!(
+                            "{} {}",
+                            def.sub_type,
+                            loot_names::get_subtype_name(def.type_, def.sub_type)
+                        ))
+                        .show_ui(ui, |ui| {
+                            for subtype in 0..subtype_count {
+                                ui.selectable_value(
+                                    &mut def.sub_type,
+                                    subtype,
+                                    format!(
+                                        "{} {}",
+                                        subtype,
+                                        loot_names::get_subtype_name(def.type_, subtype)
+                                    ),
+                                );
+                            }
+                        });
                     if let Some(v) = &vanilla {
-                        if def.sub_type != v.sub_type && ui.button("↺").clicked() {
+                        if def.sub_type != v.sub_type && ui.button("Reset").clicked() {
                             def.sub_type = v.sub_type;
                         }
                     }
@@ -1369,6 +1502,15 @@ fn show_lootdef_editor(
                 }
             });
 
+            if def.type_ == 0
+                && let Some(field) = def.fields.iter_mut().find(|field| field.id == 6)
+            {
+                field_row(ui, "Weight:", false, |ui| {
+                    if let LootFieldValue::Float(value) = &mut field.value {
+                        ui.add(egui::DragValue::new(value).speed(0.01));
+                    }
+                });
+            }
             field_row(
                 ui,
                 "Cost:",
@@ -1382,7 +1524,7 @@ fn show_lootdef_editor(
                         def.cost = cost;
                     }
                     if let Some(v) = &vanilla {
-                        if (cost - v.cost).abs() > 0.001 && ui.button("↺").clicked() {
+                        if (cost - v.cost).abs() > 0.001 && ui.button("Reset").clicked() {
                             def.cost = v.cost;
                         }
                     }
@@ -1405,7 +1547,7 @@ fn show_lootdef_editor(
                         ,
                     );
                     if let Some(v) = &vanilla {
-                        if def.token_cost != v.token_cost && ui.button("↺").clicked() {
+                        if def.token_cost != v.token_cost && ui.button("Reset").clicked() {
                             def.token_cost = v.token_cost;
                         }
                     }
@@ -1414,7 +1556,7 @@ fn show_lootdef_editor(
 
             field_row(
                 ui,
-                "Img:",
+                "Icon:",
                 vanilla.as_ref().map(|v| def.img != v.img).unwrap_or(true),
                 |ui| {
                     ui.add(egui::DragValue::new(&mut def.img));
@@ -1426,25 +1568,27 @@ fn show_lootdef_editor(
                         );
                     }
                     if ui
-                        .button("Pick img")
-                        .on_hover_text("Choose a vanilla game icon (searchable)")
+                        .button("Pick icon")
+                        .on_hover_text("Choose a vanilla game icon, grouped by item type")
                         .clicked()
                     {
-                        app.vanilla_icon_picker_open = true;
-                        app.vanilla_icon_search.clear();
-                        app.vanilla_icon_picker_focus = true;
+                        app.item_icon_picker_alt = false;
+                        app.icon_picker.open_game();
                     }
+                    let has_custom = app.image_editor.capacity > 0
+                        && !app.image_editor.icons.is_empty();
                     if ui
-                        .button("Pick custom img")
-                        .on_hover_text("Choose a custom icon (searchable)")
+                        .add_enabled(has_custom, egui::Button::new("Pick custom icon"))
+                        .on_hover_text(
+                            "Choose an icon imported in the Images tab, grouped by atlas row",
+                        )
                         .clicked()
                     {
-                        app.custom_icon_picker_open = true;
-                        app.custom_icon_search.clear();
-                        app.custom_icon_picker_focus = true;
+                        app.item_icon_picker_alt = false;
+                        app.icon_picker.open_custom();
                     }
                     if let Some(v) = &vanilla {
-                        if def.img != v.img && ui.button("↺").clicked() {
+                        if def.img != v.img && ui.button("Reset").clicked() {
                             def.img = v.img;
                         }
                     }
@@ -1453,39 +1597,59 @@ fn show_lootdef_editor(
 
             field_row(
                 ui,
-                "AltImg:",
+                "Alt Icon:",
                 vanilla
                     .as_ref()
                     .map(|v| def.alt_img != v.alt_img)
                     .unwrap_or(true),
                 |ui| {
                     ui.add(egui::DragValue::new(&mut def.alt_img));
+                    ui.label("(?)").on_hover_text(
+                        "Held or thrown visual for consumables and ranged items. -1 uses the main Icon.",
+                    );
+                    if ui
+                        .button("Pick icon")
+                        .on_hover_text("Choose a vanilla game icon for the held/thrown visual")
+                        .clicked()
+                    {
+                        app.item_icon_picker_alt = true;
+                        app.icon_picker.open_game();
+                    }
+                    let has_custom = app.image_editor.capacity > 0
+                        && !app.image_editor.icons.is_empty();
+                    if ui
+                        .add_enabled(has_custom, egui::Button::new("Pick custom icon"))
+                        .on_hover_text("Choose a custom icon for the held/thrown visual")
+                        .clicked()
+                    {
+                        app.item_icon_picker_alt = true;
+                        app.icon_picker.open_custom();
+                    }
                     if let Some(v) = &vanilla {
-                        if def.alt_img != v.alt_img && ui.button("↺").clicked() {
+                        if def.alt_img != v.alt_img && ui.button("Reset").clicked() {
                             def.alt_img = v.alt_img;
                         }
                     }
                 },
             );
 
-            field_row(
-                ui,
-                "Texture:",
-                vanilla
-                    .as_ref()
-                    .map(|v| def.texture != v.texture)
-                    .unwrap_or(true),
-                |ui| {
-                    ui.text_edit_singleline(&mut def.texture);
-                    if let Some(v) = &vanilla {
-                        if def.texture != v.texture && ui.button("↺").clicked() {
-                            def.texture = v.texture.clone();
-                        }
-                    }
-                },
-            );
-
             ui.separator();
+
+            let stats_ids = sas2_stats_field_ids(def.type_);
+            if !stats_ids.is_empty() {
+                ui.collapsing("Stats", |ui| {
+                    for id in stats_ids {
+                        sas2_stat_field_row(
+                            ui,
+                            def,
+                            vanilla.as_ref(),
+                            *id,
+                            app.config.drag_value_sensitivity,
+                        );
+                    }
+                });
+                ui.separator();
+            }
 
             // Numeric / String Fields
             ui.collapsing(format!("Fields ({})", def.fields.len()), |ui| {
@@ -1555,6 +1719,17 @@ fn show_lootdef_editor(
                         let weapon_name = def.name.clone();
 
                         for (field_index, field) in def.fields.iter_mut().enumerate() {
+                            if def.type_ == 0 && field.id == 6 {
+                                continue;
+                            }
+                            if sas2_stats_field_ids(def.type_).contains(&field.id) {
+                                continue;
+                            }
+                            if (def.type_ == 1 || def.type_ == 2)
+                                && (6..=37).contains(&field.id)
+                            {
+                                continue;
+                            }
                             let field_name = loot_names::get_field_name(def.type_, field.id);
                             let changed = vanilla
                                 .as_ref()
@@ -1606,7 +1781,7 @@ fn show_lootdef_editor(
                                         app.magic_item_picker_target_slot_id = Some(field.id);
                                     }
                                     if let Some(van) = &vanilla_val {
-                                        if van != &current && ui.button("↺").clicked() {
+                                        if van != &current && ui.button("Reset").clicked() {
                                             field.value = LootFieldValue::String(van.clone());
                                         }
                                     }
@@ -1641,7 +1816,7 @@ fn show_lootdef_editor(
                                         egui::DragValue::new(&mut slot_override.damage)
                                             .speed(app.config.drag_value_sensitivity),
                                     );
-                                    if changed && ui.button("↺").clicked() {
+                                    if changed && ui.button("Reset").clicked() {
                                         slot_override.damage = 0.0;
                                     }
                                 });
@@ -1711,7 +1886,7 @@ fn show_lootdef_editor(
                                             vanilla_def.fields.iter().find(|vf| vf.id == field.id)
                                         {
                                             if values_differ(&field.value, &vf.value)
-                                                && ui.button("↺").clicked()
+                                                && ui.button("Reset").clicked()
                                             {
                                                 field.value = vf.value.clone();
                                             }
@@ -1735,6 +1910,8 @@ fn show_lootdef_editor(
                     }
                 }
             });
+
+            ui.separator();
 
             // Flags
             let flag_count = loot_names::get_loot_flag_count(def.type_);
@@ -1838,6 +2015,61 @@ fn show_lootdef_editor(
                     }
                 }
             });
+
+            if def.type_ == 1 || def.type_ == 2 {
+                ui.separator();
+                ui.collapsing("Upgrade", |ui| {
+                    for level in 0..8 {
+                        let material_a = 6 + level * 4;
+                        let material_b = 8 + level * 4;
+                        let count_a = 7 + level * 4;
+                        let count_b = 9 + level * 4;
+                        ui.label(format!("Upgrade {level}"));
+                        sas2_field_row_labeled(
+                            ui,
+                            def,
+                            vanilla.as_ref(),
+                            material_a,
+                            "Material A",
+                            app.config.drag_value_sensitivity,
+                        );
+                        sas2_field_row_labeled(
+                            ui,
+                            def,
+                            vanilla.as_ref(),
+                            count_a,
+                            "Count A",
+                            app.config.drag_value_sensitivity,
+                        );
+                        sas2_field_row_labeled(
+                            ui,
+                            def,
+                            vanilla.as_ref(),
+                            material_b,
+                            "Material B",
+                            app.config.drag_value_sensitivity,
+                        );
+                        sas2_field_row_labeled(
+                            ui,
+                            def,
+                            vanilla.as_ref(),
+                            count_b,
+                            "Count B",
+                            app.config.drag_value_sensitivity,
+                        );
+                        ui.separator();
+                    }
+                });
+            }
+
+            ui.separator();
+            if ui
+                .button("Clone")
+                .on_hover_text("Duplicate this item under a unique name")
+                .clicked()
+            {
+                clone_requested = true;
+            }
         });
 
     // Apply the deferred reset now that `def`'s borrow has been released by the ScrollArea closure.
@@ -1867,7 +2099,7 @@ fn show_lootdef_editor(
                     loot_names::get_type_name(selected_type)
                 ));
                 ui.horizontal(|ui| {
-                    ui.label("🔍");
+                    ui.label("Search");
                     let resp = ui.text_edit_singleline(&mut app.copy_picker_search);
                     if app.copy_picker_focus {
                         resp.request_focus();
@@ -1940,7 +2172,7 @@ fn show_lootdef_editor(
                     loot_names::get_type_name(selected_type)
                 ));
                 ui.horizontal(|ui| {
-                    ui.label("🔍");
+                    ui.label("Search");
                     let resp = ui.text_edit_singleline(&mut app.copy_picker_search);
                     if app.copy_picker_focus {
                         resp.request_focus();
@@ -2019,7 +2251,7 @@ fn show_lootdef_editor(
                     loot_names::get_type_name(selected_type)
                 ));
                 ui.horizontal(|ui| {
-                    ui.label("🔍");
+                    ui.label("Search");
                     let resp = ui.text_edit_singleline(&mut app.copy_picker_search);
                     if app.copy_picker_focus {
                         resp.request_focus();
@@ -2081,208 +2313,52 @@ fn show_lootdef_editor(
         }
     }
 
-    // Vanilla icon picker: searchable grid of the game's item icons.
-    if app.vanilla_icon_picker_open {
-        let mut open = app.vanilla_icon_picker_open;
-        let mut chosen_img: Option<i32> = None;
-        egui::Window::new("Pick game icon")
-            .collapsible(false)
-            .resizable(true)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut open)
-            .show(ui.ctx(), |ui| {
-                ui.set_width(440.0);
-                ui.horizontal(|ui| {
-                    ui.label("🔍");
-                    let resp = ui.text_edit_singleline(&mut app.vanilla_icon_search);
-                    if app.vanilla_icon_picker_focus {
-                        resp.request_focus();
-                        app.vanilla_icon_picker_focus = false;
-                    }
-                });
-                ui.separator();
-                let needle = app.vanilla_icon_search.to_lowercase();
-                let atlas = app.item_atlas.as_ref();
-                egui::ScrollArea::vertical()
-                    .max_height(420.0)
-                    .show_viewport(ui, |ui, viewport| {
-                        // Only rows whose y-range intersects the visible viewport are laid out each frame.
-                        // Culled cells still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                        let icon_size = 64.0;
-                        let label_h =
-                            ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(10.0)));
-                        let spacing_y = ui.spacing().item_spacing.y;
-                        let pad_x = 2.0 * ui.spacing().button_padding.x;
-                        let pad_y = 2.0 * ui.spacing().button_padding.y;
-                        let overscan = 3.0 * (icon_size + pad_x);
-                        let vp_min = viewport.min.y - overscan;
-                        let vp_max = viewport.max.y + overscan;
-
-                        egui::Grid::new("vanilla_icon_pick")
-                            .spacing([8.0, 8.0])
-                            .show(ui, |ui| {
-                                let mut col = 0;
-                                let mut row_y = 0.0f32;
-                                let mut row_h = 0.0f32;
-                                for (img, label) in icon_choices.iter().filter(|(img, label)| {
-                                    needle.is_empty()
-                                        || label.to_lowercase().contains(&needle)
-                                        || img.to_string().contains(&needle)
-                                }) {
-                                    let word_count = label.split_whitespace().count();
-                                    let item_w = icon_size + pad_x;
-                                    let item_h = icon_size
-                                        + pad_y
-                                        + word_count as f32 * (label_h + spacing_y);
-                                    row_h = row_h.max(item_h);
-                                    let row_visible = row_y + row_h >= vp_min && row_y <= vp_max;
-                                    if !row_visible {
-                                        ui.allocate_space(egui::vec2(item_w, item_h));
-                                    } else {
-                                        ui.vertical(|ui| {
-                                            let uv = atlas.and_then(|a| a.icon_uv_for_img(*img));
-                                            let clicked = if let (Some(a), Some(uv)) = (atlas, uv) {
-                                                ui.add(egui::Button::image(
-                                                    egui::Image::from_texture(&a.texture)
-                                                        .fit_to_exact_size(egui::vec2(
-                                                            icon_size, icon_size,
-                                                        ))
-                                                        .uv(uv),
-                                                ))
-                                                .on_hover_text(format!("{} (img {})", label, img))
-                                                .clicked()
-                                            } else {
-                                                ui.button(format!("img {}", img)).clicked()
-                                            };
-                                            if clicked {
-                                                chosen_img = Some(*img);
-                                            }
-                                            add_item_label(ui, label, 10.0, false);
-                                        });
-                                    }
-                                    col += 1;
-                                    if col % 5 == 0 {
-                                        ui.end_row();
-                                        row_y += row_h + spacing_y;
-                                        row_h = 0.0;
-                                        col = 0;
-                                    }
-                                }
-                            });
-                    });
-            });
-        app.vanilla_icon_picker_open = open;
-        if let Some(img) = chosen_img {
-            if let Some(cat) = app.working_catalog.as_mut() {
-                if let Some(def) = cat.loot_defs.get_mut(idx) {
-                    def.img = img;
-                }
+    // Shared icon picker: game icons and custom icons in one both-axis tile grid.
+    let current_img = app
+        .working_catalog
+        .as_ref()
+        .and_then(|catalog| catalog.loot_defs.get(idx))
+        .map(|def| def.img)
+        .unwrap_or(-1);
+    let game_groups = match app.item_atlas.as_ref() {
+        Some(atlas) => app
+            .working_catalog
+            .as_ref()
+            .map(|catalog| {
+                crate::tabs::icon_picker::game_icon_groups(
+                    atlas,
+                    catalog.loot_defs.iter().map(|def| {
+                        (
+                            def.img,
+                            item_title(def, app.item_language),
+                            loot_names::get_type_name(def.type_).to_string(),
+                        )
+                    }),
+                )
+            })
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    if let Some(img) = crate::tabs::icon_picker::show(
+        ui.ctx(),
+        &mut app.icon_picker,
+        app.item_atlas.as_ref(),
+        Some(&app.image_editor),
+        &game_groups,
+        current_img,
+    ) {
+        if let Some(def) = app
+            .working_catalog
+            .as_mut()
+            .and_then(|catalog| catalog.loot_defs.get_mut(idx))
+        {
+            if app.item_icon_picker_alt {
+                def.alt_img = img;
+            } else {
+                def.img = img;
             }
-            app.vanilla_icon_picker_open = false;
         }
-    }
-
-    // Custom-icon picker: searchable grid of custom icons; choosing sets img = capacity + local.
-    if app.custom_icon_picker_open {
-        let mut open = app.custom_icon_picker_open;
-        let mut chosen_img: Option<i32> = None;
-        egui::Window::new("Pick custom icon")
-            .collapsible(false)
-            .resizable(true)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut open)
-            .show(ui.ctx(), |ui| {
-                ui.set_width(360.0);
-                ui.horizontal(|ui| {
-                    ui.label("🔍");
-                    let resp = ui.text_edit_singleline(&mut app.custom_icon_search);
-                    if app.custom_icon_picker_focus {
-                        resp.request_focus();
-                        app.custom_icon_picker_focus = false;
-                    }
-                });
-                ui.label(egui::RichText::new(
-                    "Search by the Img value. Custom icons are managed in the Images tab.",
-                ));
-                ui.separator();
-                if app.image_editor.icons.is_empty() {
-                    ui.label("No custom icons yet. Add some in the Images tab.");
-                } else {
-                    let needle = app.custom_icon_search.to_lowercase();
-                    egui::ScrollArea::vertical()
-                        .max_height(400.0)
-                        .show_viewport(ui, |ui, viewport| {
-                            // Only rows whose y-range intersects the visible viewport are laid out each frame.
-                            // Culled cells still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                            let icon_size = 72.0;
-                            let label_h =
-                                ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(12.0)));
-                            let spacing_y = ui.spacing().item_spacing.y;
-                            let pad_x = 2.0 * ui.spacing().button_padding.x;
-                            let pad_y = 2.0 * ui.spacing().button_padding.y;
-                            let overscan = 3.0 * (icon_size + pad_x);
-                            let vp_min = viewport.min.y - overscan;
-                            let vp_max = viewport.max.y + overscan;
-
-                            egui::Grid::new("custom_icon_pick")
-                                .spacing([8.0, 8.0])
-                                .show(ui, |ui| {
-                                    let mut col = 0;
-                                    let mut row_y = 0.0f32;
-                                    let mut row_h = 0.0f32;
-                                    for (local, handle) in
-                                        app.image_editor.icons.iter().filter(|(local, _)| {
-                                            let global = icon_capacity + *local;
-                                            needle.is_empty()
-                                                || global.to_string().contains(&needle)
-                                        })
-                                    {
-                                        let global = icon_capacity + *local;
-                                        let item_w = icon_size + pad_x;
-                                        let item_h = icon_size + pad_y + label_h + spacing_y;
-                                        row_h = row_h.max(item_h);
-                                        let row_visible =
-                                            row_y + row_h >= vp_min && row_y <= vp_max;
-                                        if !row_visible {
-                                            ui.allocate_space(egui::vec2(item_w, item_h));
-                                        } else {
-                                            ui.vertical(|ui| {
-                                                if ui
-                                                    .add(egui::Button::image(
-                                                        egui::Image::from_texture(handle)
-                                                            .fit_to_exact_size(egui::vec2(
-                                                                icon_size, icon_size,
-                                                            )),
-                                                    ))
-                                                    .on_hover_text(format!("Img = {}", global))
-                                                    .clicked()
-                                                {
-                                                    chosen_img = Some(global);
-                                                }
-                                                ui.label(format!("{}", global));
-                                            });
-                                        }
-                                        col += 1;
-                                        if col % 4 == 0 {
-                                            ui.end_row();
-                                            row_y += row_h + spacing_y;
-                                            row_h = 0.0;
-                                            col = 0;
-                                        }
-                                    }
-                                });
-                        });
-                }
-            });
-        app.custom_icon_picker_open = open;
-        if let Some(global) = chosen_img {
-            if let Some(cat) = app.working_catalog.as_mut() {
-                if let Some(def) = cat.loot_defs.get_mut(idx) {
-                    def.img = global;
-                }
-            }
-            app.custom_icon_picker_open = false;
-        }
+        app.item_icon_picker_alt = false;
     }
 
     if app.magic_item_picker_open {
@@ -2302,7 +2378,7 @@ fn show_lootdef_editor(
             .show(ui.ctx(), |ui| {
                 ui.set_width(300.0);
                 ui.horizontal(|ui| {
-                    ui.label("🔍");
+                    ui.label("Search");
                     let resp = ui.text_edit_singleline(&mut app.magic_item_search);
                     if app.magic_item_picker_focus {
                         resp.request_focus();
@@ -2366,6 +2442,10 @@ fn show_lootdef_editor(
                 }
             });
     }
+
+    if clone_requested {
+        clone_selected_item(app);
+    }
 }
 
 /// Render the full flag list as checkboxes, one per defined flag index.
@@ -2421,5 +2501,1438 @@ fn values_differ(a: &LootFieldValue, b: &LootFieldValue) -> bool {
         (LootFieldValue::Bool(x), LootFieldValue::Bool(y)) => x != y,
         (LootFieldValue::String(x), LootFieldValue::String(y)) => x != y,
         _ => true,
+    }
+}
+
+pub mod sas1 {
+    use crate::config::ResalinatedConfig;
+    use crate::sas1_resalinated::Sas1State;
+    use crate::tabs::icon_picker;
+    use crate::tabs::monster_grid::{
+        TileEntry, TileGroup, TileSelection, tile_grid, wrapped_label_styled,
+    };
+    use crate::tabs::utils::{
+        CHANGED_COLOR, field_row, language_indices, language_name, language_short,
+    };
+    use eframe::egui;
+    use egui::{Ui, vec2};
+    use sas_parser::Game;
+    use sas_parser::sas1::catalog::{LootDef, upgrade_path_count, value_count};
+    use sas_parser::sas1::loot_names;
+    use std::collections::{HashMap, HashSet};
+
+    impl Sas1State {
+        pub fn show_items(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+            if self.loot.is_none() {
+                ui.label("Load the game folder first.");
+                return;
+            }
+            if let Some(root) = self.root.clone() {
+                let base = crate::assets::working_root_for(Game::Sas1);
+                self.image_editor
+                    .ensure_loaded(ui.ctx(), &root, Game::Sas1, &base);
+            }
+            ui.horizontal(|ui| {
+                ui.label("Search");
+                ui.text_edit_singleline(&mut self.item_search);
+                crate::tabs::multisel::mouse_help_button(ui, &[]);
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.item_show_modified, "Show only modified");
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .button("New item")
+                    .on_hover_text("Add a blank item to the selected item's category")
+                    .clicked()
+                {
+                    self.new_item();
+                }
+                let can_clone = self.item_selected.is_some();
+                if ui
+                    .add_enabled(can_clone, egui::Button::new("Clone selected"))
+                    .on_hover_text("Duplicate the selected item under a unique name")
+                    .clicked()
+                {
+                    self.clone_selected_item();
+                }
+                if ui
+                    .button("Remove all by type...")
+                    .on_hover_text("Open a picker to disable vanilla items and remove custom items by type-subtype")
+                    .clicked()
+                {
+                    self.items_remove_all_open = true;
+                    self.items_remove_all_types.clear();
+                }
+                if let Some(flat_id) = self.item_selected
+                    && let Some(item) = self.item_at(flat_id)
+                {
+                    let name = item.name.clone();
+                    let disabled = self.item_disabled.contains(&name);
+                    let label = if disabled { "Enable" } else { "Disable" };
+                    if ui
+                        .button(label)
+                        .on_hover_text(if disabled {
+                            "Re-include this item in the game"
+                        } else {
+                            "Exclude this item from the game but keep it in the preset"
+                        })
+                        .clicked()
+                    {
+                        if disabled {
+                            self.item_disabled.remove(&name);
+                        } else {
+                            self.item_disabled.insert(name);
+                        }
+                    }
+                }
+            });
+
+            let full_width = ui.available_width();
+            egui::Panel::right("sas1_res_item_details")
+                .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+                .resizable(true)
+                .default_size(full_width * 0.42)
+                .min_size(280.0)
+                .max_size(full_width * 0.8)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if self.item_selected_many.len() > 1 {
+                        self.show_items_multi_edit(ui, config);
+                    } else {
+                        self.show_item_details(ui, config);
+                    }
+                });
+
+            let filter = self.item_search.trim().to_lowercase();
+            let atlas = self.item_atlas.as_ref();
+            let mut icons: HashMap<usize, i32> = HashMap::new();
+            let mut disabled_ids: HashSet<usize> = HashSet::new();
+            let mut modified_ids: HashSet<usize> = HashSet::new();
+            let mut grouped: HashMap<String, Vec<TileEntry>> = HashMap::new();
+            if let Some(loot) = self.loot.as_ref() {
+                for (category_index, category) in loot.categories.iter().enumerate() {
+                    for (position, item) in category.items.iter().enumerate() {
+                        if !self.item_matches_filter(item, &filter) {
+                            continue;
+                        }
+                        let Some(flat_id) = loot.flat_id(category_index, position) else {
+                            continue;
+                        };
+                        let title = localized_title(item, self.item_language);
+                        icons.insert(flat_id, item.img);
+                        let disabled = self.item_disabled.contains(&item.name);
+                        if disabled {
+                            disabled_ids.insert(flat_id);
+                        }
+                        if self.item_is_modified(item) {
+                            modified_ids.insert(flat_id);
+                        }
+                        grouped
+                            .entry(loot_names::type_label(item.category, item.loot_type))
+                            .or_default()
+                            .push(TileEntry {
+                                id: flat_id,
+                                display_name: title,
+                                extra_lines: if disabled { 1 } else { 0 },
+                            });
+                    }
+                }
+            }
+            let mut titles: Vec<String> = grouped.keys().cloned().collect();
+            titles.sort();
+            let groups: Vec<TileGroup> = titles
+                .into_iter()
+                .map(|title| {
+                    let entries = grouped.remove(&title).unwrap_or_default();
+                    TileGroup { title, entries }
+                })
+                .collect();
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
+                .show(ui, |ui| {
+                    let icon_size = config.item_icon_size;
+                    let mut gsel = std::mem::take(&mut self.item_grid_sel);
+                    let mut selected = self.item_selected;
+                    let mut many = std::mem::take(&mut self.item_selected_many);
+                    let custom_capacity = self.image_editor.capacity as i32;
+                    let custom_icons = &self.image_editor.icons;
+                    tile_grid(
+                        ui,
+                        icon_size,
+                        config.grid_font_size,
+                        config.category_font_size,
+                        &groups,
+                        true,
+                        TileSelection {
+                            gsel: &mut gsel,
+                            selected: &mut selected,
+                            selected_many: &mut many,
+                        },
+                        &mut |ui, entry, metrics, is_sel| {
+                            let img = icons.get(&entry.id).copied().unwrap_or(-1);
+                            let response = if custom_capacity > 0 && img >= custom_capacity {
+                                let local = img - custom_capacity;
+                                if let Some((_, handle)) =
+                                    custom_icons.iter().find(|(index, _)| *index == local)
+                                {
+                                    ui.add(egui::Button::image(
+                                        egui::Image::from_texture(handle)
+                                            .fit_to_exact_size(vec2(icon_size, icon_size)),
+                                    ))
+                                } else {
+                                    crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
+                                }
+                            } else if let Some((atlas, uv)) =
+                                atlas.and_then(|a| a.icon_uv_for_img(img).map(|uv| (a, uv)))
+                            {
+                                ui.add(egui::Button::image(
+                                    egui::Image::from_texture(&atlas.texture)
+                                        .fit_to_exact_size(vec2(icon_size, icon_size))
+                                        .uv(uv),
+                                ))
+                            } else {
+                                crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
+                            };
+                            let modified = modified_ids.contains(&entry.id);
+                            ui.set_max_width(response.rect.width());
+                            wrapped_label_styled(
+                                ui,
+                                &entry.display_name,
+                                metrics.font_size,
+                                is_sel,
+                                modified,
+                            );
+                            if disabled_ids.contains(&entry.id) {
+                                ui.label(
+                                    egui::RichText::new("(disabled)")
+                                        .color(egui::Color32::from_rgb(220, 120, 120)),
+                                );
+                            }
+                            response
+                        },
+                    );
+                    self.item_grid_sel = gsel;
+                    self.item_selected = selected;
+                    self.item_selected_many = many;
+                });
+
+            self.show_icon_picker(ui.ctx());
+            self.show_remove_all_by_type(ui.ctx());
+        }
+
+        fn show_icon_picker(&mut self, ctx: &egui::Context) {
+            let current = self
+                .item_selected
+                .and_then(|id| self.item_at(id))
+                .map(|def| def.img)
+                .unwrap_or(-1);
+            let game_groups = self.game_icon_groups();
+            if let Some(img) = icon_picker::show(
+                ctx,
+                &mut self.icon_picker,
+                self.item_atlas.as_ref(),
+                Some(&self.image_editor),
+                &game_groups,
+                current,
+            ) {
+                if let Some(def) = self.item_selected.and_then(|id| self.item_at_mut(id)) {
+                    def.img = img;
+                }
+            }
+        }
+
+        fn game_icon_groups(&self) -> Vec<TileGroup> {
+            let Some(atlas) = self.item_atlas.as_ref() else {
+                return Vec::new();
+            };
+            let Some(loot) = self.loot.as_ref() else {
+                return Vec::new();
+            };
+            icon_picker::game_icon_groups(
+                atlas,
+                loot.flat_iter().map(|def| {
+                    (
+                        def.img,
+                        localized_title(def, self.item_language),
+                        loot_names::category_name(def.category).to_string(),
+                    )
+                }),
+            )
+        }
+
+        fn show_remove_all_by_type(&mut self, ctx: &egui::Context) {
+            if !self.items_remove_all_open {
+                return;
+            }
+            let mut open = self.items_remove_all_open;
+            let mut categories: Vec<String> = self
+                .loot
+                .as_ref()
+                .map(|loot| {
+                    loot.flat_iter()
+                        .map(|item| loot_names::type_label(item.category, item.loot_type))
+                        .collect()
+                })
+                .unwrap_or_default();
+            categories.sort();
+            categories.dedup();
+            let mut remove = false;
+            egui::Window::new("Remove all by type")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(360.0)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    crate::tabs::multisel::category_checkboxes(
+                        ui,
+                        &categories,
+                        &mut self.items_remove_all_types,
+                    );
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            !self.items_remove_all_types.is_empty(),
+                            egui::Button::new("Remove"),
+                        )
+                        .clicked()
+                    {
+                        remove = true;
+                    }
+                });
+            self.items_remove_all_open = open;
+            if remove {
+                let selected = self.items_remove_all_types.clone();
+                let vanilla_names: HashSet<String> =
+                    self.vanilla_loot_index.keys().cloned().collect();
+                let Sas1State {
+                    loot,
+                    item_disabled,
+                    ..
+                } = self;
+                if let Some(loot) = loot.as_mut() {
+                    for category in &mut loot.categories {
+                        let mut kept = Vec::new();
+                        for item in category.items.drain(..) {
+                            let group = loot_names::type_label(item.category, item.loot_type);
+                            if selected.contains(&group) {
+                                if vanilla_names.contains(&item.name) {
+                                    item_disabled.insert(item.name.clone());
+                                    kept.push(item);
+                                }
+                            } else {
+                                kept.push(item);
+                            }
+                        }
+                        category.items = kept;
+                    }
+                }
+                self.item_selected = None;
+                self.item_selected_many.clear();
+                self.item_grid_sel.reset_gesture();
+                self.status = format!(
+                    "Removed or disabled all items in {} categories.",
+                    selected.len()
+                );
+            }
+        }
+
+        fn item_matches_filter(&self, item: &LootDef, filter: &str) -> bool {
+            if !filter.is_empty() {
+                let matches_name = item.name.to_lowercase().contains(filter);
+                let matches_title = item
+                    .title
+                    .iter()
+                    .any(|title| title.to_lowercase().contains(filter));
+                if !matches_name && !matches_title {
+                    return false;
+                }
+            }
+            if self.item_show_modified {
+                return self.item_is_modified(item);
+            }
+            true
+        }
+
+        fn item_is_modified(&self, item: &LootDef) -> bool {
+            match self.vanilla_loot_index.get(&item.name) {
+                Some(&(category, position)) => self
+                    .vanilla_loot
+                    .as_ref()
+                    .and_then(|loot| loot.categories.get(category))
+                    .and_then(|category| category.items.get(position))
+                    .is_none_or(|vanilla| vanilla != item),
+                None => true,
+            }
+        }
+
+        fn unique_item_name(&self, base: &str) -> String {
+            let used: HashSet<&str> = self
+                .loot
+                .as_ref()
+                .map(|loot| loot.flat_iter().map(|item| item.name.as_str()).collect())
+                .unwrap_or_default();
+            if !used.contains(base) {
+                return base.to_string();
+            }
+            let mut index = 1;
+            loop {
+                let candidate = format!("{base}_{index}");
+                if !used.contains(candidate.as_str()) {
+                    return candidate;
+                }
+                index += 1;
+            }
+        }
+
+        fn item_at(&self, flat_id: usize) -> Option<&LootDef> {
+            self.loot.as_ref()?.flat_get(flat_id)
+        }
+
+        fn item_at_mut(&mut self, flat_id: usize) -> Option<&mut LootDef> {
+            let (category, position) = self.item_position(flat_id)?;
+            self.loot
+                .as_mut()?
+                .categories
+                .get_mut(category)?
+                .items
+                .get_mut(position)
+        }
+
+        fn item_position(&self, flat_id: usize) -> Option<(usize, usize)> {
+            let loot = self.loot.as_ref()?;
+            let mut remaining = flat_id;
+            for (category, items) in loot.categories.iter().enumerate() {
+                if remaining < items.items.len() {
+                    return Some((category, remaining));
+                }
+                remaining -= items.items.len();
+            }
+            None
+        }
+
+        fn vanilla_item(&self, name: &str) -> Option<&LootDef> {
+            let &(category, position) = self.vanilla_loot_index.get(name)?;
+            self.vanilla_loot
+                .as_ref()?
+                .categories
+                .get(category)?
+                .items
+                .get(position)
+        }
+
+        fn flat_id_for_name(&self, name: &str) -> Option<usize> {
+            let loot = self.loot.as_ref()?;
+            for (category, items) in loot.categories.iter().enumerate() {
+                if let Some(position) = items.items.iter().position(|item| item.name == name) {
+                    return loot.flat_id(category, position);
+                }
+            }
+            None
+        }
+
+        fn new_item(&mut self) {
+            let category = self
+                .item_selected
+                .and_then(|id| self.item_position(id))
+                .map(|(category, _)| category)
+                .unwrap_or(0);
+            let name = self.unique_item_name("new_item");
+            if let Some(loot) = self.loot.as_mut() {
+                let mut def = LootDef {
+                    name,
+                    category: category as i32,
+                    ..Default::default()
+                };
+                def.title = vec![String::new(); 13];
+                def.desc = vec![String::new(); 13];
+                def.values = vec![0.0; value_count(def.category)];
+                def.upgrade_path = vec![Default::default(); upgrade_path_count(def.category)];
+                loot.categories[category].items.push(def);
+                let flat = loot.flat_id(category, loot.categories[category].items.len() - 1);
+                self.item_selected = flat;
+                self.item_selected_many.clear();
+                if let Some(id) = flat {
+                    self.item_selected_many.insert(id);
+                }
+            }
+        }
+
+        fn clone_selected_item(&mut self) {
+            let Some(flat_id) = self.item_selected else {
+                return;
+            };
+            let Some((category, _)) = self.item_position(flat_id) else {
+                return;
+            };
+            let Some(source) = self.item_at(flat_id).cloned() else {
+                return;
+            };
+            let mut clone = source;
+            clone.name = self.unique_item_name(&clone.name);
+            if let Some(loot) = self.loot.as_mut() {
+                loot.categories[category].items.push(clone);
+                let flat = loot.flat_id(category, loot.categories[category].items.len() - 1);
+                self.item_selected = flat;
+                self.item_selected_many.clear();
+                if let Some(id) = flat {
+                    self.item_selected_many.insert(id);
+                }
+            }
+        }
+
+        fn delete_selected_item(&mut self) {
+            let Some(flat_id) = self.item_selected else {
+                return;
+            };
+            let Some(item) = self.item_at(flat_id) else {
+                return;
+            };
+            if self.vanilla_loot_index.contains_key(&item.name) {
+                self.status =
+                    "Vanilla items cannot be deleted. Use Reset to vanilla instead.".to_string();
+                return;
+            }
+            let Some((category, position)) = self.item_position(flat_id) else {
+                return;
+            };
+            if let Some(loot) = self.loot.as_mut() {
+                if position < loot.categories[category].items.len() {
+                    loot.categories[category].items.remove(position);
+                }
+            }
+            self.item_selected = None;
+            self.item_selected_many.clear();
+        }
+
+        fn reset_selected_item(&mut self) {
+            let Some(flat_id) = self.item_selected else {
+                return;
+            };
+            let Some(item) = self.item_at(flat_id).cloned() else {
+                return;
+            };
+            let Some(vanilla) = self.vanilla_item(&item.name).cloned() else {
+                return;
+            };
+            let Some((working_category, position)) = self.item_position(flat_id) else {
+                return;
+            };
+            let Some(vanilla_position) = self
+                .vanilla_loot_index
+                .get(&item.name)
+                .map(|(category, position)| (*category, *position))
+            else {
+                return;
+            };
+            if working_category == vanilla_position.0 {
+                if let Some(loot) = self.loot.as_mut() {
+                    if position < loot.categories[working_category].items.len() {
+                        loot.categories[working_category].items[position] = vanilla;
+                    }
+                }
+            } else if let Some(loot) = self.loot.as_mut() {
+                if position < loot.categories[working_category].items.len() {
+                    loot.categories[working_category].items.remove(position);
+                    loot.categories[vanilla_position.0].items.push(vanilla);
+                    let flat = loot.flat_id(
+                        vanilla_position.0,
+                        loot.categories[vanilla_position.0].items.len() - 1,
+                    );
+                    self.item_selected = flat;
+                    self.item_selected_many.clear();
+                    if let Some(id) = flat {
+                        self.item_selected_many.insert(id);
+                    }
+                }
+            }
+            self.status = format!("Reset {} to vanilla.", item.name);
+        }
+
+        fn move_selected_item(&mut self, target: usize) {
+            let Some(flat_id) = self.item_selected else {
+                return;
+            };
+            let Some((source, position)) = self.item_position(flat_id) else {
+                return;
+            };
+            if source == target {
+                return;
+            }
+            if let Some(loot) = self.loot.as_mut() {
+                if position >= loot.categories[source].items.len() {
+                    return;
+                }
+                let mut moved = loot.categories[source].items.remove(position);
+                moved.category = target as i32;
+                moved.values.resize(value_count(target as i32), 0.0);
+                moved
+                    .upgrade_path
+                    .resize_with(upgrade_path_count(target as i32), Default::default);
+                loot.categories[target].items.push(moved);
+                let flat = loot.flat_id(target, loot.categories[target].items.len() - 1);
+                self.item_selected = flat;
+                self.item_selected_many.clear();
+                if let Some(id) = flat {
+                    self.item_selected_many.insert(id);
+                }
+            }
+        }
+
+        fn show_item_details(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+            let Some(flat_id) = self.item_selected else {
+                ui.label("Select an item.");
+                return;
+            };
+            let Some(source) = self.item_at(flat_id).cloned() else {
+                ui.label("Item no longer exists.");
+                return;
+            };
+            let is_vanilla = self.vanilla_loot_index.get(&source.name).copied();
+            let vanilla = self.vanilla_item(&source.name).cloned();
+            let mut def = source;
+            let mut move_to: Option<usize> = None;
+            let mut reset = false;
+            let mut delete = false;
+            let mut clone = false;
+            let mut open_icon_picker: Option<icon_picker::IconPickerMode> = None;
+
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_item_details_scroll")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
+                    let changed = vanilla.as_ref().is_some_and(|vanilla| vanilla != &def);
+                    let modified = is_vanilla.is_none() || changed;
+                    ui.horizontal(|ui| {
+                        let title = localized_title(&def, self.item_language);
+                        if modified {
+                            ui.heading(
+                                egui::RichText::new(title)
+                                    .color(crate::tabs::monster_grid::MODIFIED_COLOR),
+                            );
+                        } else {
+                            ui.heading(title);
+                        }
+                        if is_vanilla.is_some() {
+                            if ui
+                                .add_enabled(changed, egui::Button::new("Reset item to vanilla"))
+                                .on_hover_text(
+                                    "Restore every field of this item from the game's vanilla data",
+                                )
+                                .clicked()
+                            {
+                                reset = true;
+                            }
+                        }
+                    });
+                    if is_vanilla.is_none() {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_BLUE,
+                            "New item (not in the vanilla catalog)",
+                        );
+                    }
+
+                    ui.separator();
+                    field_row(
+                        ui,
+                        "Name:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.name != def.name)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.text_edit_singleline(&mut def.name);
+                            if let Some(vanilla) = &vanilla
+                                && def.name != vanilla.name
+                                && ui.button("Reset").clicked()
+                            {
+                                def.name = vanilla.name.clone();
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Texture:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.texture != def.texture)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.text_edit_singleline(&mut def.texture);
+                            if let Some(vanilla) = &vanilla
+                                && def.texture != vanilla.texture
+                                && ui.button("Reset").clicked()
+                            {
+                                def.texture = vanilla.texture.clone();
+                            }
+                        },
+                    );
+                    ui.separator();
+                    ui.label("Localization");
+                    let indices = language_indices(
+                        Game::Sas1,
+                        config.show_unused_language_slots,
+                        def.title.len().max(def.desc.len()).max(13),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for index in indices {
+                            if ui
+                                .selectable_label(
+                                    self.item_language == index,
+                                    language_short(Game::Sas1, index),
+                                )
+                                .on_hover_text(language_name(Game::Sas1, index))
+                                .clicked()
+                            {
+                                self.item_language = index;
+                            }
+                        }
+                    });
+                    let language = self.item_language;
+                    let vanilla_title = vanilla
+                        .as_ref()
+                        .and_then(|vanilla| vanilla.title.get(language))
+                        .cloned();
+                    if let Some(title) = def.title.get_mut(language) {
+                        field_row(
+                            ui,
+                            "Title",
+                            vanilla_title
+                                .as_ref()
+                                .is_some_and(|vanilla| vanilla != title),
+                            |ui| {
+                                ui.text_edit_singleline(title);
+                                if let Some(vanilla) = &vanilla_title
+                                    && vanilla != title
+                                    && ui.button("Reset").clicked()
+                                {
+                                    *title = vanilla.clone();
+                                }
+                            },
+                        );
+                    }
+                    let vanilla_desc = vanilla
+                        .as_ref()
+                        .and_then(|vanilla| vanilla.desc.get(language))
+                        .cloned();
+                    if let Some(desc) = def.desc.get_mut(language) {
+                        field_row(
+                            ui,
+                            "Description",
+                            vanilla_desc.as_ref().is_some_and(|vanilla| vanilla != desc),
+                            |ui| {
+                                ui.text_edit_multiline(desc);
+                                if let Some(vanilla) = &vanilla_desc
+                                    && vanilla != desc
+                                    && ui.button("Reset").clicked()
+                                {
+                                    *desc = vanilla.clone();
+                                }
+                            },
+                        );
+                    }
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Category");
+                        let mut category = def.category.max(0) as usize;
+                        egui::ComboBox::from_id_salt("sas1_res_category")
+                            .selected_text(loot_names::category_name(category as i32))
+                            .show_ui(ui, |ui| {
+                                for index in 0..8 {
+                                    ui.selectable_value(
+                                        &mut category,
+                                        index,
+                                        loot_names::category_name(index as i32),
+                                    );
+                                }
+                            });
+                        if category != def.category as usize {
+                            def.category = category as i32;
+                            def.values.resize(value_count(def.category), 0.0);
+                            def.upgrade_path
+                                .resize_with(upgrade_path_count(def.category), Default::default);
+                            move_to = Some(category);
+                        }
+                    });
+                    field_row(
+                        ui,
+                        "Type:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.loot_type != def.loot_type)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.loot_type));
+                            let name = loot_names::subtype_name(def.category, def.loot_type);
+                            if !name.is_empty() {
+                                ui.label(name);
+                            }
+                            if let Some(vanilla) = &vanilla
+                                && def.loot_type != vanilla.loot_type
+                                && ui.button("Reset").clicked()
+                            {
+                                def.loot_type = vanilla.loot_type;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Upgrade material:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.upgrade != def.upgrade)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.upgrade));
+                            let name = loot_names::upgrade_material_name(def.upgrade);
+                            if !name.is_empty() {
+                                ui.label(name);
+                            }
+                            if let Some(vanilla) = &vanilla
+                                && def.upgrade != vanilla.upgrade
+                                && ui.button("Reset").clicked()
+                            {
+                                def.upgrade = vanilla.upgrade;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Upgrade Scale:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| (vanilla.upgrade_fac - def.upgrade_fac).abs() > 0.001)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.upgrade_fac).speed(0.01));
+                            if let Some(vanilla) = &vanilla
+                                && (vanilla.upgrade_fac - def.upgrade_fac).abs() > 0.001
+                                && ui.button("Reset").clicked()
+                            {
+                                def.upgrade_fac = vanilla.upgrade_fac;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Flags:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.flags != def.flags)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.flags));
+                            let name = loot_names::flags_name(def.category, def.flags);
+                            if !name.is_empty() {
+                                ui.label(name);
+                            }
+                            let flag_max = match def.category {
+                                loot_names::CATEGORY_WEAPON | loot_names::CATEGORY_MAGIC => 22,
+                                loot_names::CATEGORY_ARMOR => 17,
+                                _ => 0,
+                            };
+                            if flag_max > 0 {
+                                egui::ComboBox::from_id_salt("sas1_item_flags_pick")
+                                    .selected_text("Pick")
+                                    .show_ui(ui, |ui| {
+                                        for value in 0..flag_max {
+                                            ui.selectable_value(
+                                                &mut def.flags,
+                                                value,
+                                                format!(
+                                                    "{} {}",
+                                                    value,
+                                                    loot_names::flags_name(def.category, value)
+                                                ),
+                                            );
+                                        }
+                                    });
+                            }
+                            if let Some(vanilla) = &vanilla
+                                && def.flags != vanilla.flags
+                                && ui.button("Reset").clicked()
+                            {
+                                def.flags = vanilla.flags;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Weight:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| (vanilla.weight - def.weight).abs() > 0.001)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.weight).speed(0.01));
+                            if let Some(vanilla) = &vanilla
+                                && (vanilla.weight - def.weight).abs() > 0.001
+                                && ui.button("Reset").clicked()
+                            {
+                                def.weight = vanilla.weight;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Special:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.special != def.special)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.special));
+                            let name = special_name(def.category, def.special);
+                            if !name.is_empty() {
+                                ui.label(name);
+                            }
+                            if def.category == loot_names::CATEGORY_WEAPON {
+                                egui::ComboBox::from_id_salt("sas1_item_special_pick")
+                                    .selected_text("Pick")
+                                    .show_ui(ui, |ui| {
+                                        for value in 0..=14 {
+                                            ui.selectable_value(
+                                                &mut def.special,
+                                                value,
+                                                format!(
+                                                    "{} {}",
+                                                    value,
+                                                    special_name(def.category, value)
+                                                ),
+                                            );
+                                        }
+                                    });
+                            }
+                            if let Some(vanilla) = &vanilla
+                                && def.special != vanilla.special
+                                && ui.button("Reset").clicked()
+                            {
+                                def.special = vanilla.special;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Icon:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| vanilla.img != def.img)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.img));
+                            if ui
+                                .button("Pick icon")
+                                .on_hover_text("Choose a vanilla game icon, grouped by item type")
+                                .clicked()
+                            {
+                                open_icon_picker = Some(icon_picker::IconPickerMode::Game);
+                            }
+                            let has_custom = self.image_editor.capacity > 0
+                                && !self.image_editor.icons.is_empty();
+                            if ui
+                                .add_enabled(has_custom, egui::Button::new("Pick custom icon"))
+                                .on_hover_text(
+                                    "Choose an icon imported in the Images tab, grouped by atlas row",
+                                )
+                                .clicked()
+                            {
+                                open_icon_picker = Some(icon_picker::IconPickerMode::Custom);
+                            }
+                            if let Some(vanilla) = &vanilla
+                                && def.img != vanilla.img
+                                && ui.button("Reset").clicked()
+                            {
+                                def.img = vanilla.img;
+                            }
+                        },
+                    );
+                    field_row(
+                        ui,
+                        "Value:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| (vanilla.value - def.value).abs() > 0.001)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.value).speed(0.1));
+                            if let Some(vanilla) = &vanilla
+                                && (vanilla.value - def.value).abs() > 0.001
+                                && ui.button("Reset").clicked()
+                            {
+                                def.value = vanilla.value;
+                            }
+                        },
+                    );
+                    let custom_icon = self.image_editor.capacity > 0
+                        && def.img >= self.image_editor.capacity as i32
+                        && self.image_editor.icons.iter().any(|(local, _)| {
+                            *local == def.img - self.image_editor.capacity as i32
+                        });
+                    if !custom_icon
+                        && self
+                            .item_atlas
+                            .as_ref()
+                            .is_some_and(|atlas| !atlas.has_icon(def.img))
+                    {
+                        ui.colored_label(
+                    egui::Color32::YELLOW,
+                    "This Image value has no visible icon in the atlas. Pick an icon or set -1.",
+                );
+                    }
+
+                    field_row(
+                        ui,
+                        "Durability:",
+                        vanilla
+                            .as_ref()
+                            .map(|vanilla| (vanilla.durability - def.durability).abs() > 0.001)
+                            .unwrap_or(true),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut def.durability).speed(0.1));
+                            if let Some(vanilla) = &vanilla
+                                && (vanilla.durability - def.durability).abs() > 0.001
+                                && ui.button("Reset").clicked()
+                            {
+                                def.durability = vanilla.durability;
+                            }
+                        },
+                    );
+
+                    ui.separator();
+                    let values_reset = vanilla
+                        .as_ref()
+                        .is_some_and(|vanilla| vanilla.category == def.category);
+                    egui::CollapsingHeader::new(format!("Stats ({})", def.values.len()))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            if values_reset && ui.button("Reset values to vanilla").clicked() {
+                                if let Some(vanilla) = &vanilla {
+                                    def.values = vanilla.values.clone();
+                                }
+                            }
+                            let mut reset_index: Option<usize> = None;
+                            for (index, value) in def.values.iter_mut().enumerate() {
+                                let vanilla_value = vanilla
+                                    .as_ref()
+                                    .filter(|vanilla| vanilla.category == def.category)
+                                    .and_then(|vanilla| vanilla.values.get(index))
+                                    .copied();
+                                let changed = vanilla_value
+                                    .map(|vanilla| (vanilla - *value).abs() > 0.001)
+                                    .unwrap_or(false);
+                                ui.horizontal(|ui| {
+                                    let label = loot_names::value_label(def.category, index);
+                                    if changed {
+                                        ui.colored_label(CHANGED_COLOR, label);
+                                    } else {
+                                        ui.label(label);
+                                    }
+                                    ui.add(egui::DragValue::new(value).speed(0.01));
+                                    if changed
+                                        && vanilla_value.is_some()
+                                        && ui.button("Reset").clicked()
+                                    {
+                                        reset_index = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = reset_index
+                                && let Some(vanilla) = &vanilla
+                                && let Some(value) = def.values.get_mut(index)
+                                && let Some(vanilla_value) = vanilla.values.get(index)
+                            {
+                                *value = *vanilla_value;
+                            }
+                        });
+
+                    ui.separator();
+                    egui::CollapsingHeader::new(format!(
+                        "Upgrade Paths ({})",
+                        def.upgrade_path.len()
+                    ))
+                    .show(ui, |ui| {
+                        for (path_index, path) in def.upgrade_path.iter_mut().enumerate() {
+                            egui::CollapsingHeader::new(format!("Path {path_index}")).show(
+                                ui,
+                                |ui| {
+                                    egui::Grid::new(("sas1_res_up", path_index))
+                                        .num_columns(2)
+                                        .show(ui, |ui| {
+                                            ui.label("Required loot");
+                                            ui.text_edit_singleline(&mut path.req_loot);
+                                            ui.end_row();
+                                            ui.label("Required count");
+                                            ui.add(egui::DragValue::new(&mut path.req_count));
+                                            ui.end_row();
+                                            ui.label("Output loot");
+                                            ui.text_edit_singleline(&mut path.out_loot);
+                                            ui.end_row();
+                                            ui.label("Cost");
+                                            ui.add(egui::DragValue::new(&mut path.cost));
+                                            ui.end_row();
+                                        });
+                                },
+                            );
+                        }
+                    });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Clone").clicked() {
+                            clone = true;
+                        }
+                        if is_vanilla.is_none()
+                            && ui
+                                .button("Delete item")
+                                .on_hover_text("Permanently remove this new item from the catalog")
+                                .clicked()
+                        {
+                            delete = true;
+                        }
+                    });
+                });
+
+            if delete {
+                self.delete_selected_item();
+                return;
+            }
+            if reset {
+                self.reset_selected_item();
+                return;
+            }
+            if let Some(mode) = open_icon_picker {
+                match mode {
+                    icon_picker::IconPickerMode::Game => self.icon_picker.open_game(),
+                    icon_picker::IconPickerMode::Custom => self.icon_picker.open_custom(),
+                }
+            }
+
+            if let Some((category, position)) = self.item_position(flat_id)
+                && let Some(loot) = self.loot.as_mut()
+                && position < loot.categories[category].items.len()
+            {
+                loot.categories[category].items[position] = def;
+            }
+            if let Some(target) = move_to {
+                self.move_selected_item(target);
+                return;
+            }
+            if clone {
+                self.clone_selected_item();
+            }
+        }
+
+        fn show_items_multi_edit(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+            let mut indices: Vec<usize> = self.item_selected_many.iter().copied().collect();
+            indices.sort_unstable();
+            indices.retain(|id| self.item_at(*id).is_some());
+            if indices.len() < 2 {
+                ui.label("Select at least two items to edit them together.");
+                return;
+            }
+            let Some(first) = self.item_at(indices[0]).cloned() else {
+                return;
+            };
+            let first_category = self
+                .item_position(indices[0])
+                .map(|(category, _)| category)
+                .unwrap_or(0);
+            let same_category = indices.iter().all(|id| {
+                self.item_position(*id)
+                    .map(|(category, _)| category == first_category)
+                    .unwrap_or(false)
+            });
+
+            ui.heading(format!("{} items selected", indices.len()));
+            ui.label("Changes apply to every selected item.");
+
+            let mut upgrade = first.upgrade;
+            let mut upgrade_fac = first.upgrade_fac;
+            let mut flags = first.flags;
+            let mut weight = first.weight;
+            let mut special = first.special;
+            let mut img = first.img;
+            let mut value = first.value;
+            let mut durability = first.durability;
+            let mut change_upgrade = false;
+            let mut change_upgrade_fac = false;
+            let mut change_flags = false;
+            let mut change_weight = false;
+            let mut change_special = false;
+            let mut change_img = false;
+            let mut change_value = false;
+            let mut change_durability = false;
+
+            egui::Grid::new("sas1_res_multi_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    field_row(ui, "Upgrade material", false, |ui| {
+                        change_upgrade = ui.add(egui::DragValue::new(&mut upgrade)).changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Upgrade factor", false, |ui| {
+                        change_upgrade_fac = ui
+                            .add(egui::DragValue::new(&mut upgrade_fac).speed(0.01))
+                            .changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Flags", false, |ui| {
+                        change_flags = ui.add(egui::DragValue::new(&mut flags)).changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Weight", false, |ui| {
+                        change_weight = ui
+                            .add(egui::DragValue::new(&mut weight).speed(0.01))
+                            .changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Special", false, |ui| {
+                        change_special = ui.add(egui::DragValue::new(&mut special)).changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Image", false, |ui| {
+                        change_img = ui.add(egui::DragValue::new(&mut img)).changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Value", false, |ui| {
+                        change_value = ui
+                            .add(egui::DragValue::new(&mut value).speed(0.1))
+                            .changed();
+                    });
+                    ui.end_row();
+                    field_row(ui, "Durability", false, |ui| {
+                        change_durability = ui
+                            .add(egui::DragValue::new(&mut durability).speed(0.1))
+                            .changed();
+                    });
+                    ui.end_row();
+                });
+
+            if change_upgrade
+                || change_upgrade_fac
+                || change_flags
+                || change_weight
+                || change_special
+                || change_img
+                || change_value
+                || change_durability
+            {
+                for &id in &indices {
+                    if let Some(item) = self.item_at_mut(id) {
+                        if change_upgrade {
+                            item.upgrade = upgrade;
+                        }
+                        if change_upgrade_fac {
+                            item.upgrade_fac = upgrade_fac;
+                        }
+                        if change_flags {
+                            item.flags = flags;
+                        }
+                        if change_weight {
+                            item.weight = weight;
+                        }
+                        if change_special {
+                            item.special = special;
+                        }
+                        if change_img {
+                            item.img = img;
+                        }
+                        if change_value {
+                            item.value = value;
+                        }
+                        if change_durability {
+                            item.durability = durability;
+                        }
+                    }
+                }
+            }
+
+            let indices_for_language = language_indices(
+                Game::Sas1,
+                config.show_unused_language_slots,
+                first.title.len().max(first.desc.len()).max(13),
+            );
+            let mut language = self.item_language;
+            ui.separator();
+            ui.label("Localization");
+            ui.horizontal_wrapped(|ui| {
+                for index in indices_for_language {
+                    if ui
+                        .selectable_label(language == index, language_short(Game::Sas1, index))
+                        .on_hover_text(language_name(Game::Sas1, index))
+                        .clicked()
+                    {
+                        language = index;
+                    }
+                }
+            });
+            self.item_language = language;
+            let mut title = first.title.get(language).cloned().unwrap_or_default();
+            let mut desc = first.desc.get(language).cloned().unwrap_or_default();
+            let title_changed = ui
+                .horizontal(|ui| {
+                    ui.label("Title");
+                    ui.text_edit_singleline(&mut title).changed()
+                })
+                .inner;
+            let desc_changed = ui
+                .horizontal(|ui| {
+                    ui.label("Description");
+                    ui.text_edit_multiline(&mut desc).changed()
+                })
+                .inner;
+            if title_changed || desc_changed {
+                for &id in &indices {
+                    if let Some(item) = self.item_at_mut(id) {
+                        if title_changed && let Some(slot) = item.title.get_mut(language) {
+                            *slot = title.clone();
+                        }
+                        if desc_changed && let Some(slot) = item.desc.get_mut(language) {
+                            *slot = desc.clone();
+                        }
+                    }
+                }
+            }
+
+            if same_category {
+                let mut values = first.values.clone();
+                let mut values_changed = false;
+                ui.separator();
+                ui.label("Values");
+                egui::Grid::new("sas1_res_multi_values")
+                    .num_columns(4)
+                    .show(ui, |ui| {
+                        for (index, value) in values.iter_mut().enumerate() {
+                            ui.label(loot_names::value_label(first.category, index));
+                            values_changed |=
+                                ui.add(egui::DragValue::new(value).speed(0.01)).changed();
+                            if (index + 1) % 2 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                if values_changed {
+                    for &id in &indices {
+                        if let Some(item) = self.item_at_mut(id) {
+                            item.values.clone_from(&values);
+                        }
+                    }
+                }
+            } else {
+                ui.separator();
+                ui.label(
+                "Values can only be edited together when every selected item has the same category.",
+            );
+            }
+
+            ui.separator();
+            let mut move_all = None;
+            ui.horizontal(|ui| {
+                let mut target = first_category;
+                egui::ComboBox::from_id_salt("sas1_res_multi_category")
+                    .selected_text(loot_names::category_name(target as i32))
+                    .show_ui(ui, |ui| {
+                        for index in 0..8 {
+                            ui.selectable_value(
+                                &mut target,
+                                index,
+                                loot_names::category_name(index as i32),
+                            );
+                        }
+                    });
+                if ui
+                    .add_enabled(
+                        target != first_category,
+                        egui::Button::new("Move all to category"),
+                    )
+                    .clicked()
+                {
+                    move_all = Some(target);
+                }
+            });
+            if let Some(target) = move_all {
+                let mut selected: Vec<(usize, usize, LootDef)> = indices
+                    .iter()
+                    .filter_map(|id| {
+                        let (category, position) = self.item_position(*id)?;
+                        let item = self.item_at(*id)?.clone();
+                        Some((category, position, item))
+                    })
+                    .collect();
+                selected.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+                let first_name = first.name.clone();
+                if let Some(loot) = self.loot.as_mut() {
+                    for (category, position, mut item) in selected {
+                        if position >= loot.categories[category].items.len() {
+                            continue;
+                        }
+                        loot.categories[category].items.remove(position);
+                        item.category = target as i32;
+                        item.values.resize(value_count(target as i32), 0.0);
+                        item.upgrade_path
+                            .resize_with(upgrade_path_count(target as i32), Default::default);
+                        loot.categories[target].items.push(item);
+                    }
+                }
+                let flat = self.flat_id_for_name(&first_name);
+                self.item_selected = flat;
+                self.item_selected_many.clear();
+                if let Some(id) = flat {
+                    self.item_selected_many.insert(id);
+                }
+            }
+
+            let deletable: Vec<(usize, usize)> = indices
+                .iter()
+                .filter_map(|id| {
+                    let (category, position) = self.item_position(*id)?;
+                    let item = self.item_at(*id)?;
+                    (!self.vanilla_loot_index.contains_key(&item.name))
+                        .then_some((category, position))
+                })
+                .collect();
+            if !deletable.is_empty()
+                && ui
+                    .button(format!("Delete selected ({})", deletable.len()))
+                    .on_hover_text("Permanently remove the selected new items from the catalog")
+                    .clicked()
+            {
+                let mut selected = deletable;
+                selected.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+                if let Some(loot) = self.loot.as_mut() {
+                    for (category, position) in selected {
+                        if position < loot.categories[category].items.len() {
+                            loot.categories[category].items.remove(position);
+                        }
+                    }
+                }
+                self.item_selected = None;
+                self.item_selected_many.clear();
+            }
+        }
+    }
+
+    fn localized_title(def: &LootDef, language: usize) -> String {
+        def.title
+            .get(language)
+            .filter(|title| !title.is_empty())
+            .or_else(|| def.title.first().filter(|title| !title.is_empty()))
+            .cloned()
+            .unwrap_or_else(|| def.name.clone())
+    }
+
+    fn special_name(category: i32, special: i32) -> &'static str {
+        match category {
+            loot_names::CATEGORY_WEAPON => loot_names::weapon_special_name(special),
+            loot_names::CATEGORY_SHIELD | loot_names::CATEGORY_ARMOR => match special {
+                0 => "None",
+                1 => "Healing",
+                2 => "Stamina Regen",
+                _ => "",
+            },
+            _ => "",
+        }
     }
 }

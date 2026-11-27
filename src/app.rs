@@ -1,6 +1,7 @@
 use crate::atlas::{ItemAtlas, MonsterTextureCache};
 use crate::catalog::{
-    load_dialog_catalog, load_loc_strings, load_loot_catalog, load_monster_catalog, load_texture_catalog,
+    load_dialog_catalog, load_loc_strings, load_loot_catalog, load_monster_catalog,
+    load_texture_catalog,
 };
 use crate::charm_boost::CharmBoostRange;
 use crate::config::{
@@ -16,11 +17,15 @@ use crate::tabs::{
 };
 use eframe::egui;
 use rfd::FileDialog;
-use sas2_parser::loot_catalog::LootCatalog;
-use sas2_parser::monster_catalog::MonsterCatalog;
-use sas2_parser::subflags::SubFlagDefCatalog;
-use sas2_parser::xtexture::MasterTextures;
-use std::collections::{HashMap, HashSet};
+use sas_parser::loot_catalog::LootCatalog;
+use sas_parser::monster_catalog::MonsterCatalog;
+use sas_parser::sas1::catalog::{
+    LootCatalog as Sas1LootCatalog, MonsterCatalog as Sas1MonsterCatalog,
+};
+use sas_parser::subflags::SubFlagDefCatalog;
+use sas_parser::xtexture::MasterTextures;
+use sas_parser::{Edition, Game, detect_game_folder};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Serialize a loot catalog excluding the named (disabled) items, reindexing afterwards.
@@ -65,10 +70,10 @@ fn monster_bytes_excluding(
 /// Build a dialog delta: only NPCs whose store scripts differ from vanilla.
 /// Used to persist shop edits inside a preset (shop_edits.zdx).
 fn dialog_delta(
-    vanilla: &sas2_parser::dialog::DialogCatalog,
-    working: &sas2_parser::dialog::DialogCatalog,
-) -> sas2_parser::dialog::DialogCatalog {
-    let mut delta = sas2_parser::dialog::DialogCatalog::default();
+    vanilla: &sas_parser::dialog::DialogCatalog,
+    working: &sas_parser::dialog::DialogCatalog,
+) -> sas_parser::dialog::DialogCatalog {
+    let mut delta = sas_parser::dialog::DialogCatalog::default();
     for npc in &working.npcs {
         let vanilla_npc = vanilla.find_npc(&npc.name);
         let changed = match vanilla_npc {
@@ -90,7 +95,7 @@ fn dialog_delta(
 }
 
 /// Merge shop edits from all enabled presets onto the vanilla dialog catalog.
-fn merge_dialog_edits(app: &ResalinatedApp) -> Result<sas2_parser::dialog::DialogCatalog, String> {
+fn merge_dialog_edits(app: &ResalinatedApp) -> Result<sas_parser::dialog::DialogCatalog, String> {
     let vanilla = app
         .vanilla_dialog
         .as_ref()
@@ -107,7 +112,7 @@ fn merge_dialog_edits(app: &ResalinatedApp) -> Result<sas2_parser::dialog::Dialo
             if data.is_empty() {
                 continue;
             }
-            let delta = sas2_parser::dialog::DialogCatalog::load_from_bytes(&data)
+            let delta = sas_parser::dialog::DialogCatalog::load_from_bytes(&data)
                 .map_err(|e| format!("Failed to parse shop edits in '{}': {}", folder_name, e))?;
             for npc in delta.npcs {
                 if let Some(existing) = merged.find_npc_mut(&npc.name) {
@@ -131,15 +136,25 @@ fn pierce_key(value: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Which string picker is open for a SaS2 monster field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MonsterTextPickerKind {
+    Animation,
+    Sound,
+}
+
 pub struct ResalinatedApp {
+    pub edition: Edition,
+    pub active_game: Option<Game>,
+    pub sas1: crate::sas1_resalinated::Sas1State,
     pub config: ResalinatedConfig,
     pub vanilla_data: Option<Vec<u8>>,
     pub vanilla_catalog: Option<LootCatalog>,
     pub working_catalog: Option<LootCatalog>,
     /// Vanilla dialog catalog (merchant shop scripts). Loaded from Dialog/data/dialog.zdx.
-    pub vanilla_dialog: Option<sas2_parser::dialog::DialogCatalog>,
+    pub vanilla_dialog: Option<sas_parser::dialog::DialogCatalog>,
     /// Working dialog catalog: vanilla plus any shop edits from the loaded preset.
-    pub working_dialog: Option<sas2_parser::dialog::DialogCatalog>,
+    pub working_dialog: Option<sas_parser::dialog::DialogCatalog>,
     /// Merchant placements: dialog NPC name -> (map, x, y) from the .zax map files.
     pub merchant_locations: HashMap<String, (String, f32, f32)>,
     pub game_path: Option<PathBuf>,
@@ -180,6 +195,10 @@ pub struct ResalinatedApp {
     pub pierce_enemy_search: String,
     // Items tab
     pub selected_item_idx: Option<usize>,
+    /// Selected item title/description language slot (0 = English). Shared by the sidebar.
+    pub item_language: usize,
+    /// Selected monster title/description language slot.
+    pub monster_language: usize,
     /// Multi-selected item indices (right-click toggles).
     pub selected_item_idxs: HashSet<usize>,
     /// Right-button gesture state for the items grid.
@@ -271,6 +290,10 @@ pub struct ResalinatedApp {
     pub drop_item_picker_focus: bool,
     /// When true, the drop item picker only shows materials (type 4).
     pub drop_item_picker_materials_only: bool,
+    /// (field id, kind) for the SaS2 monster animation/sound picker.
+    pub monster_text_picker: Option<(i32, MonsterTextPickerKind)>,
+    pub monster_text_search: String,
+    pub monster_text_focus: bool,
     // Shop tab
     pub shop_picker_open: bool,
     pub shop_picker_search: String,
@@ -306,13 +329,10 @@ pub struct ResalinatedApp {
     pub copy_picker_open: bool,
     pub copy_picker_search: String,
     pub copy_picker_focus: bool,
-    /// Icon pickers (Items tab): vanilla game icons and custom icons, each searchable.
-    pub custom_icon_picker_open: bool,
-    pub custom_icon_search: String,
-    pub custom_icon_picker_focus: bool,
-    pub vanilla_icon_picker_open: bool,
-    pub vanilla_icon_search: String,
-    pub vanilla_icon_picker_focus: bool,
+    /// Shared item icon picker (game icons and custom icons in one grid).
+    pub icon_picker: crate::tabs::icon_picker::IconPickerState,
+    /// True when the open icon picker should write to the item's Alt Icon instead of Icon.
+    pub item_icon_picker_alt: bool,
     pub texture_editor: crate::texture_editor::TextureEditor,
     pub anim_editor: crate::anim_editor::AnimEditor,
     pub image_editor: crate::image_editor::ImageEditor,
@@ -320,11 +340,18 @@ pub struct ResalinatedApp {
 
 impl ResalinatedApp {
     /// Construct the app with a pre-loaded config (used by main.rs so window position/state can be applied before the window opens).
-    pub fn with_config(config: ResalinatedConfig) -> Self {
+    pub fn with_config(config: ResalinatedConfig, edition: Edition) -> Self {
         let game_path = config.game_path.clone();
         let theme_customized = config.theme.is_some();
         let theme = config.theme.clone().unwrap_or_default();
+        // The preset store must match the edition even before a game folder is chosen, so a
+        // preset saved from the Preset Info tab can never land in the other game's store.
+        let mut preset_manager = PresetManager::new();
+        preset_manager.set_game_paths(edition.default_game());
         let mut app = Self {
+            edition,
+            active_game: Some(edition.default_game()),
+            sas1: crate::sas1_resalinated::Sas1State::default(),
             config,
             vanilla_data: None,
             vanilla_catalog: None,
@@ -333,7 +360,7 @@ impl ResalinatedApp {
             working_dialog: None,
             merchant_locations: HashMap::new(),
             game_path,
-            preset_manager: PresetManager::new(),
+            preset_manager,
             active_tab: Tab::Manager,
             charm_boosts: HashMap::new(),
             artifact_boosts: HashMap::new(),
@@ -353,6 +380,8 @@ impl ResalinatedApp {
             projectile_selected_single: None,
             pierce_enemy_search: String::new(),
             selected_item_idx: None,
+            item_language: 0,
+            monster_language: 0,
             selected_item_idxs: HashSet::new(),
             items_grid_sel: crate::tabs::multisel::GridSel::default(),
             items_remove_all_open: false,
@@ -417,6 +446,9 @@ impl ResalinatedApp {
             drop_item_picker_search: String::new(),
             drop_item_picker_focus: false,
             drop_item_picker_materials_only: false,
+            monster_text_picker: None,
+            monster_text_search: String::new(),
+            monster_text_focus: false,
             shop_picker_open: false,
             shop_picker_search: String::new(),
             shop_picker_focus: false,
@@ -437,12 +469,8 @@ impl ResalinatedApp {
             copy_picker_open: false,
             copy_picker_search: String::new(),
             copy_picker_focus: false,
-            custom_icon_picker_open: false,
-            custom_icon_search: String::new(),
-            custom_icon_picker_focus: false,
-            vanilla_icon_picker_open: false,
-            vanilla_icon_search: String::new(),
-            vanilla_icon_picker_focus: false,
+            icon_picker: Default::default(),
+            item_icon_picker_alt: false,
             texture_editor: crate::texture_editor::TextureEditor::default(),
             anim_editor: crate::anim_editor::AnimEditor::default(),
             image_editor: crate::image_editor::ImageEditor::default(),
@@ -472,13 +500,57 @@ impl ResalinatedApp {
 
 impl Default for ResalinatedApp {
     fn default() -> Self {
-        Self::with_config(ResalinatedConfig::load())
+        let edition = Edition::Sas2;
+        Self::with_config(ResalinatedConfig::load(edition), edition)
     }
 }
 
 impl ResalinatedApp {
+    /// Clear the preset being edited, so a mode or game switch can never save the new base over it.
+    fn reset_preset_editor(&mut self) {
+        self.edit_folder_name.clear();
+        self.edit_meta = PresetMeta {
+            name: String::new(),
+            version: "1.0.0".to_string(),
+            author: String::new(),
+            description: String::new(),
+            editor_version: None,
+            folder_override: false,
+        };
+        self.folder_override_enabled = false;
+    }
+
     /// Load (or reload) all three catalogs from `game_path`.
     fn load_catalogs(&mut self, game_path: &Path) {
+        let detected = detect_game_folder(game_path);
+        if detected != self.active_game {
+            // A preset from one game must never be saved into the other game's store.
+            self.reset_preset_editor();
+        }
+        match detected {
+            Some(Game::Sas1) => {
+                self.active_game = Some(Game::Sas1);
+                self.catalog_error = None;
+                self.monster_catalog_error = None;
+                self.preset_manager.set_game(Game::Sas1);
+                if let Err(error) = self.sas1.load(game_path, false) {
+                    self.catalog_error = Some(error);
+                }
+                // Seed the SaS1 Vanilla preset and the enabled list.
+                self.refresh_sas1_vanilla_preset();
+                return;
+            }
+            Some(Game::Sas2) => {}
+            None => {
+                self.error_message = Some(
+                    "This folder is not a Salt and Sanctuary or Salt and Sacrifice game folder."
+                        .into(),
+                );
+                return;
+            }
+        }
+        self.active_game = Some(Game::Sas2);
+        self.preset_manager.set_game(Game::Sas2);
         self.preset_manager.set_game_path(&game_path);
 
         // Re-seed the hazeburnt tab from the new vanilla catalog on next open.
@@ -569,7 +641,7 @@ impl ResalinatedApp {
             let Ok(data) = std::fs::read(&path) else {
                 continue;
             };
-            let Ok(map) = sas2_parser::map::MapData::load_from_bytes(&data, &master, &flag_defs)
+            let Ok(map) = sas_parser::map::MapData::load_from_bytes(&data, &master, &flag_defs)
             else {
                 continue;
             };
@@ -583,11 +655,32 @@ impl ResalinatedApp {
         }
     }
 
+    /// Keep the SaS1 Vanilla preset in sync with the currently selected data set (Enhanced or Classic).
+    pub(crate) fn refresh_sas1_vanilla_preset(&mut self) {
+        if let Some(loot) = &self.sas1.vanilla_loot
+            && let Ok(bytes) = loot.to_bytes()
+        {
+            self.preset_manager.set_vanilla_data(bytes);
+        }
+        if let Some(monsters) = &self.sas1.vanilla_monsters
+            && let Ok(bytes) = monsters.to_bytes()
+        {
+            self.preset_manager.set_vanilla_monster_data(bytes);
+        }
+    }
+
     /// Update the stored game path, persist it, and reload everything.
     pub fn set_game_path(&mut self, path: PathBuf) {
+        if detect_game_folder(&path).is_none() {
+            self.error_message = Some(
+                "This folder is not a Salt and Sanctuary or Salt and Sacrifice game folder.".into(),
+            );
+            return;
+        }
         self.config.game_path = Some(path.clone());
-        self.config.save();
+        self.config.save(self.edition);
 
+        self.reset_preset_editor();
         self.load_catalogs(&path);
 
         // Drop the old atlas and texture so they get re-loaded lazily on the next frame that needs them.
@@ -926,10 +1019,7 @@ impl ResalinatedApp {
             return;
         };
         for (area, names) in hazeburnt_spawns::vanilla_areas(cat) {
-            self.hazeburnt_spawns
-                .entry(area)
-                .or_default()
-                .extend(names);
+            self.hazeburnt_spawns.entry(area).or_default().extend(names);
         }
     }
 
@@ -956,10 +1046,7 @@ impl ResalinatedApp {
                         }
                     }
                     Err(e) => {
-                        eprintln!(
-                            "Invalid magic_pierce.json in '{}': {}",
-                            folder_name, e
-                        );
+                        eprintln!("Invalid magic_pierce.json in '{}': {}", folder_name, e);
                     }
                 }
             }
@@ -1005,10 +1092,7 @@ impl ResalinatedApp {
                         }
                     }
                     Err(e) => {
-                        eprintln!(
-                            "Invalid hazeburnt_spawns.json in '{}': {}",
-                            folder_name, e
-                        );
+                        eprintln!("Invalid hazeburnt_spawns.json in '{}': {}", folder_name, e);
                     }
                 }
             }
@@ -1026,7 +1110,9 @@ impl ResalinatedApp {
         } else if !merged.is_empty() {
             if let Some(cat) = &self.working_monster_catalog {
                 for (area, names) in hazeburnt_spawns::vanilla_areas(cat) {
-                    merged.entry(area).or_insert_with(|| names.into_iter().collect());
+                    merged
+                        .entry(area)
+                        .or_insert_with(|| names.into_iter().collect());
                 }
             }
         }
@@ -1067,7 +1153,8 @@ impl ResalinatedApp {
     }
 
     /// Merge magic overrides from all enabled presets (later ones override earlier ones).
-    fn merged_magic_overrides(        &self,
+    fn merged_magic_overrides(
+        &self,
     ) -> Result<HashMap<String, HashMap<i32, MagicSlotOverrides>>, String> {
         let mut merged: HashMap<String, HashMap<i32, MagicSlotOverrides>> = HashMap::new();
         for folder_name in self.preset_manager.enabled_presets() {
@@ -1094,9 +1181,7 @@ impl ResalinatedApp {
     }
 
     /// Merge monster field multipliers from all enabled presets (later ones override earlier ones).
-    fn merged_monster_field_mults(
-        &self,
-    ) -> Result<HashMap<String, HashMap<i32, f32>>, String> {
+    fn merged_monster_field_mults(&self) -> Result<HashMap<String, HashMap<i32, f32>>, String> {
         let mut merged: HashMap<String, HashMap<i32, f32>> = HashMap::new();
         for folder_name in self.preset_manager.enabled_presets() {
             if folder_name == "Vanilla (Base)" {
@@ -1106,9 +1191,12 @@ impl ResalinatedApp {
                 .preset_manager
                 .get_preset_file(folder_name, "monster_field_mults.json")
             {
-                let mults: HashMap<String, HashMap<i32, f32>> =
-                    serde_json::from_slice(&data).map_err(|e| {
-                        format!("Invalid monster_field_mults.json in '{}': {}", folder_name, e)
+                let mults: HashMap<String, HashMap<i32, f32>> = serde_json::from_slice(&data)
+                    .map_err(|e| {
+                        format!(
+                            "Invalid monster_field_mults.json in '{}': {}",
+                            folder_name, e
+                        )
                     })?;
                 for (monster, fields) in mults {
                     let entry = merged.entry(monster).or_default();
@@ -1252,6 +1340,15 @@ impl ResalinatedApp {
     }
 
     pub fn save_preset(&mut self, folder_name: &str, meta: PresetMeta) -> Result<(), String> {
+        if folder_name == "Vanilla (Base)" {
+            return Err(
+                "The Vanilla preset is generated by the editor and cannot be saved over."
+                    .to_string(),
+            );
+        }
+        if self.active_game == Some(Game::Sas1) {
+            return self.save_sas1_preset(folder_name, meta);
+        }
         let loot_delta = self.build_delta_catalog()?;
         self.preset_manager
             .save_preset_loot(folder_name, &loot_delta)?;
@@ -1280,8 +1377,11 @@ impl ResalinatedApp {
         }
         let mult_bytes = serde_json::to_vec(&self.monster_field_mults)
             .map_err(|e| format!("Failed to serialize monster field multipliers: {}", e))?;
-        self.preset_manager
-            .save_preset_file(folder_name, "monster_field_mults.json", &mult_bytes)?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            "monster_field_mults.json",
+            &mult_bytes,
+        )?;
         let magic_bytes = serde_json::to_vec(&self.magic_slot_overrides)
             .map_err(|e| format!("Failed to serialize magic overrides: {}", e))?;
         self.preset_manager
@@ -1331,17 +1431,32 @@ impl ResalinatedApp {
         // Magic projectile pierce selection (player/enemy particle types).
         let pierce_json = Self::pierce_json(&self.pierce_player, &self.pierce_enemy)
             .map_err(|e| format!("Failed to serialize magic pierce: {}", e))?;
-        self.preset_manager
-            .save_preset_file(folder_name, "magic_pierce.json", pierce_json.as_bytes())?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            "magic_pierce.json",
+            pierce_json.as_bytes(),
+        )?;
 
         // Hazeburnt spawn pools (only saved when the tab was used, so presets that never touch the system leave the game's own pools alone).
         if !self.hazeburnt_spawns.is_empty() {
             let pools = Self::pools_to_map(&self.hazeburnt_spawns);
             let json = Self::hazeburnt_spawns_json(&pools)
                 .map_err(|e| format!("Failed to serialize hazeburnt spawns: {}", e))?;
-            self.preset_manager
-                .save_preset_file(folder_name, "hazeburnt_spawns.json", json.as_bytes())?;
+            self.preset_manager.save_preset_file(
+                folder_name,
+                "hazeburnt_spawns.json",
+                json.as_bytes(),
+            )?;
         }
+
+        // Flush in-memory texture and animation edits into the working assets before the
+        // snapshot, so .zcm and .zsx changes follow the same preset save and Manager apply flow.
+        self.texture_editor
+            .flush_to_working()
+            .map_err(|error| format!("Failed to save texture edits: {error}"))?;
+        self.anim_editor
+            .flush_to_working()
+            .map_err(|error| format!("Failed to save animation edits: {error}"))?;
 
         // Snapshot the working assets (textures, master.zcm, char defs, icons) into the preset.
         self.save_assets_to_preset(folder_name)?;
@@ -1386,7 +1501,351 @@ impl ResalinatedApp {
         Ok(new_folder)
     }
 
+    /// Load a Salt and Sanctuary preset into the working catalogs.
+    /// SaS1 presets store full catalogs (not deltas), so loading is a direct replacement.
+    fn load_sas1_preset(&mut self, folder_name: &str) {
+        // Replace the working assets with this preset's snapshot.
+        let working = crate::assets::working_root_for(Game::Sas1);
+        let assets =
+            crate::assets::preset_assets_root(&self.preset_manager.presets_dir().join(folder_name));
+        crate::assets::remove_dir_if_exists(&working);
+        let _ = crate::assets::copy_dir_all(&assets, &working);
+        self.sas1.image_editor = Default::default();
+
+        self.sas1.item_disabled = self
+            .preset_manager
+            .get_preset_file(folder_name, "loot_disabled.json")
+            .and_then(|data| serde_json::from_slice::<Vec<String>>(&data).ok())
+            .map(|names| names.into_iter().collect())
+            .unwrap_or_default();
+        let Some(data) = self.preset_manager.get_preset_loot(folder_name) else {
+            self.error_message = Some("Preset loot data not found".to_string());
+            return;
+        };
+        let loot = match Sas1LootCatalog::from_bytes(&data) {
+            Ok(loot) => loot,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to parse preset: {}", error));
+                return;
+            }
+        };
+        let monsters = self
+            .preset_manager
+            .get_preset_monsters(folder_name)
+            .and_then(|data| Sas1MonsterCatalog::from_bytes(&data).ok())
+            .or_else(|| self.sas1.vanilla_monsters.clone());
+        self.sas1.loot = Some(loot);
+        if let Some(monsters) = monsters {
+            self.sas1.monsters = Some(monsters);
+        }
+        self.sas1.upgrade_rules = self
+            .preset_manager
+            .get_preset_file(folder_name, "upgrade_rules.json")
+            .and_then(|data| {
+                serde_json::from_slice::<BTreeMap<String, crate::sas1_resalinated::UpgradeRule>>(
+                    &data,
+                )
+                .ok()
+            })
+            .unwrap_or_default();
+        let mut dialog = self.sas1.vanilla_dialog.clone();
+        if let Some(data) = self
+            .preset_manager
+            .get_preset_file(folder_name, "shop_edits.zdx")
+        {
+            if !data.is_empty()
+                && let Ok(delta) = sas_parser::sas1::DialogCatalog::from_bytes(&data)
+            {
+                if let Some(base) = dialog.as_mut() {
+                    sas_parser::sas1::dialog::merge_dialog(base, &delta);
+                }
+            }
+        }
+        self.sas1.dialog = dialog;
+        self.sas1.item_selected = None;
+        self.sas1.item_selected_many.clear();
+        self.sas1.monster_selected = None;
+        self.sas1.monster_selected_many.clear();
+        self.sas1.monster_textures.clear();
+        self.sas1.monster_texture_failed.clear();
+        if let Some(preset) = self
+            .preset_manager
+            .installed_presets()
+            .iter()
+            .find(|preset| preset.folder_name == folder_name)
+        {
+            self.edit_meta = preset.meta.clone();
+            self.edit_folder_name = preset.folder_name.clone();
+            self.folder_override_enabled = preset.meta.folder_override;
+        }
+        self.sas1.reload_char_defs();
+        self.error_message = None;
+        if let Err(error) = self.sas1.reload_sheets_from_working() {
+            self.error_message = Some(error);
+        }
+        self.active_tab = Tab::PresetInfo;
+    }
+
+    /// Save the Salt and Sanctuary working catalogs as a preset.
+    /// Full catalogs are stored so a preset is also a complete restore point.
+    fn save_sas1_preset(&mut self, folder_name: &str, meta: PresetMeta) -> Result<(), String> {
+        let loot = self
+            .sas1
+            .loot
+            .as_ref()
+            .ok_or("No Salt and Sanctuary loot catalog loaded")?;
+        let loot_bytes = loot.to_bytes().map_err(|e| e.to_string())?;
+        let monsters = self
+            .sas1
+            .monsters
+            .as_ref()
+            .ok_or("No Salt and Sanctuary monster catalog loaded")?;
+        let monster_bytes = monsters.to_bytes().map_err(|e| e.to_string())?;
+
+        self.preset_manager
+            .save_preset_loot(folder_name, &loot_bytes)?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            self.preset_manager.monster_file_name(),
+            &monster_bytes,
+        )?;
+        // Disabled items are kept in the preset so they can be re-enabled.
+        let mut disabled: Vec<String> = self.sas1.item_disabled.iter().cloned().collect();
+        disabled.sort();
+        let disabled_bytes = serde_json::to_vec(&disabled)
+            .map_err(|e| format!("Failed to save disabled items: {e}"))?;
+        self.preset_manager
+            .save_preset_file(folder_name, "loot_disabled.json", &disabled_bytes)?;
+        let rules_bytes = serde_json::to_vec_pretty(&self.sas1.upgrade_rules)
+            .map_err(|e| format!("Failed to save upgrade rules: {e}"))?;
+        self.preset_manager
+            .save_preset_file(folder_name, "upgrade_rules.json", &rules_bytes)?;
+
+        // Shop edits are a delta of the store scripts, so a preset keeps the game's dialog text.
+        if let (Some(vanilla), Some(working)) = (&self.sas1.vanilla_dialog, &self.sas1.dialog) {
+            let delta = sas_parser::sas1::dialog::store_script_delta(vanilla, working);
+            let bytes = delta.to_bytes().map_err(|e| e.to_string())?;
+            self.preset_manager
+                .save_preset_file(folder_name, "shop_edits.zdx", &bytes)?;
+        }
+        // Flush in-memory texture and animation edits into the working assets before the
+        // snapshot, so .zcm and .zsx changes follow the same preset save and Manager apply flow.
+        self.sas1
+            .flush_sheets_to_working()
+            .map_err(|error| format!("Failed to save texture edits: {error}"))?;
+        self.sas1
+            .flush_char_def_to_working()
+            .map_err(|error| format!("Failed to save animation edits: {error}"))?;
+
+        // Snapshot the SaS1 working assets (custom icons and any future overrides) into the preset.
+        let working = crate::assets::working_root_for(Game::Sas1);
+        let assets =
+            crate::assets::preset_assets_root(&self.preset_manager.presets_dir().join(folder_name));
+        crate::assets::remove_dir_if_exists(&assets);
+        crate::assets::copy_dir_all(&working, &assets)
+            .map_err(|e| format!("Failed to copy assets into preset: {}", e))?;
+
+        self.preset_manager.save_preset_meta(folder_name, &meta)?;
+        self.preset_manager.refresh();
+        Ok(())
+    }
+
+    /// Merge the enabled Salt and Sanctuary presets onto the vanilla catalogs and write them to
+    /// the SaS1Resalter override folder. Game data files are never replaced.
+    fn apply_sas1_presets(&mut self) {
+        self.error_message = None;
+        let Some(mut merged_loot) = self.sas1.vanilla_loot.clone() else {
+            self.error_message = Some("No vanilla Salt and Sanctuary loot catalog".to_string());
+            return;
+        };
+        let Some(mut merged_monsters) = self.sas1.vanilla_monsters.clone() else {
+            self.error_message = Some("No vanilla Salt and Sanctuary monster catalog".to_string());
+            return;
+        };
+        let mut merged_dialog = self.sas1.vanilla_dialog.clone();
+        let mut merged_rules: BTreeMap<String, crate::sas1_resalinated::UpgradeRule> =
+            BTreeMap::new();
+
+        let enabled: Vec<String> = self.preset_manager.enabled_presets().to_vec();
+        for folder_name in enabled {
+            if folder_name == "Vanilla (Base)" {
+                continue;
+            }
+            if let Some(data) = self.preset_manager.get_preset_loot(&folder_name) {
+                match Sas1LootCatalog::from_bytes(&data) {
+                    Ok(preset) => crate::sas1_resalinated::merge_loot(&mut merged_loot, &preset),
+                    Err(error) => {
+                        self.error_message = Some(format!(
+                            "Failed to parse preset '{}': {}",
+                            folder_name, error
+                        ));
+                    }
+                }
+            }
+            if let Some(data) = self.preset_manager.get_preset_monsters(&folder_name) {
+                match Sas1MonsterCatalog::from_bytes(&data) {
+                    Ok(preset) => {
+                        crate::sas1_resalinated::merge_monsters(&mut merged_monsters, &preset);
+                    }
+                    Err(error) => {
+                        self.error_message = Some(format!(
+                            "Failed to parse monster preset '{}': {}",
+                            folder_name, error
+                        ));
+                    }
+                }
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(&folder_name, "upgrade_rules.json")
+            {
+                match serde_json::from_slice::<BTreeMap<String, crate::sas1_resalinated::UpgradeRule>>(
+                    &data,
+                ) {
+                    Ok(rules) => {
+                        for (item, rule) in rules {
+                            merged_rules.insert(item, rule);
+                        }
+                    }
+                    Err(error) => {
+                        self.error_message = Some(format!(
+                            "Failed to parse upgrade rules from '{}': {}",
+                            folder_name, error
+                        ));
+                    }
+                }
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(&folder_name, "shop_edits.zdx")
+            {
+                if !data.is_empty()
+                    && let Ok(delta) = sas_parser::sas1::DialogCatalog::from_bytes(&data)
+                {
+                    if let Some(base) = merged_dialog.as_mut() {
+                        sas_parser::sas1::dialog::merge_dialog(base, &delta);
+                    }
+                }
+            }
+        }
+
+        // Disabled items come from the enabled presets, not from whichever preset is open in the editor.
+        let disabled = self.collect_loot_disabled();
+        self.sas1.item_disabled = disabled.clone();
+        if !disabled.is_empty() {
+            for category in &mut merged_loot.categories {
+                category.items.retain(|item| !disabled.contains(&item.name));
+            }
+        }
+        if let Err(error) = self.sas1.write_catalogs(&merged_loot, &merged_monsters) {
+            self.error_message = Some(error);
+            return;
+        }
+        if let Some(dialog) = &merged_dialog
+            && let Err(error) = self.sas1.write_dialog(dialog)
+        {
+            self.error_message = Some(error);
+            return;
+        }
+        if let Some(root) = self.sas1.root.clone() {
+            match crate::sas1_resalinated::write_upgrade_rules_file(
+                &root,
+                &merged_loot,
+                &merged_rules,
+            ) {
+                Ok(warnings) => {
+                    if !warnings.is_empty() {
+                        let message = format!("Upgrade rules skipped: {}", warnings.join("; "));
+                        self.error_message = Some(match self.error_message.take() {
+                            Some(existing) => format!("{existing}\n{message}"),
+                            None => message,
+                        });
+                    }
+                    self.sas1.upgrade_rules = merged_rules;
+                }
+                Err(error) => {
+                    self.error_message = Some(format!("Failed to write upgrade rules: {error}"));
+                    return;
+                }
+            }
+        }
+
+        // Texture cell metadata and pixel overrides follow the enabled-preset merge too.
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            crate::assets::remove_dir_if_exists(&loader.join("texturesheet"));
+            crate::assets::remove_dir_if_exists(&loader.join("textures"));
+            let presets_dir = self.preset_manager.presets_dir().to_path_buf();
+            for folder_name in self.preset_manager.enabled_presets() {
+                if folder_name == "Vanilla (Base)" {
+                    continue;
+                }
+                let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
+                let _ = crate::assets::copy_dir_all(
+                    &assets.join("texturesheet"),
+                    &loader.join("texturesheet"),
+                );
+                let _ =
+                    crate::assets::copy_dir_all(&assets.join("textures"), &loader.join("textures"));
+            }
+        }
+
+        // Character definitions follow the same enabled-preset merge as the other assets.
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            let char_dir = loader.join("character");
+            crate::assets::remove_dir_if_exists(&char_dir);
+            let presets_dir = self.preset_manager.presets_dir().to_path_buf();
+            for folder_name in self.preset_manager.enabled_presets() {
+                if folder_name == "Vanilla (Base)" {
+                    continue;
+                }
+                let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
+                let _ = crate::assets::copy_dir_all(&assets.join("character"), &char_dir);
+            }
+        }
+
+        // Composite the custom icon atlas from the enabled presets and the current working icons.
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            let merged_icons = loader.join("icons_merged");
+            crate::assets::remove_dir_if_exists(&merged_icons);
+            let _ = std::fs::create_dir_all(&merged_icons);
+            for folder_name in self.preset_manager.enabled_presets() {
+                if folder_name == "Vanilla (Base)" {
+                    continue;
+                }
+                let icons = crate::assets::preset_assets_root(
+                    &self.preset_manager.presets_dir().join(folder_name),
+                )
+                .join(crate::assets::ICONS_DIR);
+                let _ = crate::assets::copy_dir_all(&icons, &merged_icons);
+            }
+            let working_icons =
+                crate::assets::working_root_for(Game::Sas1).join(crate::assets::ICONS_DIR);
+            let _ = crate::assets::copy_dir_all(&working_icons, &merged_icons);
+            let atlas = loader.join("textures/custom_items.png");
+            if let Err(error) = crate::image_editor::build_custom_atlas(&merged_icons, &atlas) {
+                self.error_message = Some(error);
+            }
+            crate::assets::remove_dir_if_exists(&merged_icons);
+        }
+
+        self.sas1.loot = Some(merged_loot);
+        self.sas1.monsters = Some(merged_monsters);
+        self.sas1.item_selected = None;
+        self.sas1.item_selected_many.clear();
+        self.sas1.monster_selected = None;
+        self.sas1.monster_selected_many.clear();
+        self.sas1.monster_textures.clear();
+        self.sas1.monster_texture_failed.clear();
+    }
+
     pub(crate) fn apply_enabled_presets(&mut self) {
+        if self.active_game == Some(Game::Sas1) {
+            self.apply_sas1_presets();
+            return;
+        }
         // Loot: working view keeps the full merge (disabled items stay, re-enableable)
         // The exported loot.zls has disabled items removed so the game does not load them.
         match self.merge_enabled_presets() {
@@ -1511,10 +1970,8 @@ impl ResalinatedApp {
                         if let Err(e) =
                             std::fs::write(config_dir.join("monster_field_mults.json"), json)
                         {
-                            self.error_message = Some(format!(
-                                "Failed to write monster_field_mults.json: {}",
-                                e
-                            ));
+                            self.error_message =
+                                Some(format!("Failed to write monster_field_mults.json: {}", e));
                         }
                     }
                     Err(e) => self.error_message = Some(e.to_string()),
@@ -1559,8 +2016,7 @@ impl ResalinatedApp {
             } else {
                 match serde_json::to_string_pretty(&merged_charm) {
                     Ok(json) => {
-                        if let Err(e) = std::fs::write(config_dir.join("charm_boosts.json"), json)
-                        {
+                        if let Err(e) = std::fs::write(config_dir.join("charm_boosts.json"), json) {
                             self.error_message =
                                 Some(format!("Failed to write charm_boosts.json: {}", e));
                         }
@@ -1592,10 +2048,8 @@ impl ResalinatedApp {
                         if let Err(e) =
                             std::fs::write(config_dir.join("artifact_boosts.json"), json)
                         {
-                            self.error_message = Some(format!(
-                                "Failed to write artifact_boosts.json: {}",
-                                e
-                            ));
+                            self.error_message =
+                                Some(format!("Failed to write artifact_boosts.json: {}", e));
                         }
                     }
                     Err(e) => self.error_message = Some(e.to_string()),
@@ -1642,10 +2096,8 @@ impl ResalinatedApp {
                             if let Err(e) =
                                 std::fs::write(config_dir.join("hazeburnt_spawns.json"), json)
                             {
-                                self.error_message = Some(format!(
-                                    "Failed to write hazeburnt_spawns.json: {}",
-                                    e
-                                ));
+                                self.error_message =
+                                    Some(format!("Failed to write hazeburnt_spawns.json: {}", e));
                             }
                         }
                         Err(e) => self.error_message = Some(e),
@@ -1729,6 +2181,10 @@ impl ResalinatedApp {
     /// Load a preset folder into the working catalog by merging it on top of vanilla.
     /// This keeps all vanilla items and only changes the ones the preset modifies.
     pub fn load_preset(&mut self, folder_name: &str) {
+        if self.active_game == Some(Game::Sas1) {
+            self.load_sas1_preset(folder_name);
+            return;
+        }
         // Sync the working-assets folder to this preset's assets (resets the asset editors).
         self.load_assets_from_preset(folder_name);
 
@@ -1846,7 +2302,7 @@ impl ResalinatedApp {
                         if data.is_empty() {
                             self.working_dialog = self.vanilla_dialog.clone();
                         } else {
-                            match sas2_parser::dialog::DialogCatalog::load_from_bytes(&data) {
+                            match sas_parser::dialog::DialogCatalog::load_from_bytes(&data) {
                                 Ok(delta) => {
                                     let mut merged =
                                         self.vanilla_dialog.clone().unwrap_or_default();
@@ -2054,6 +2510,61 @@ impl ResalinatedApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.vertical(|ui| {
+                    ui.heading("Game Folder");
+                    match &self.config.game_path {
+                        Some(path) => {
+                            let game = detect_game_folder(path)
+                                .or(self.active_game)
+                                .unwrap_or(self.edition.default_game());
+                            ui.label(format!("{}: {}", game.label(), path.display()));
+                        }
+                        None => {
+                            ui.colored_label(
+                                egui::Color32::YELLOW,
+                                format!(
+                                    "{}: not set",
+                                    self.edition.default_game().label()
+                                ),
+                            );
+                        }
+                    };
+                    if ui.button("Set Game Folder").clicked() {
+                        self.choose_game_folder();
+                    }
+                    ui.label("Both games can be edited in either edition. The edition only decides which game starts first.");
+                    ui.separator();
+                    ui.heading("Salt and Sanctuary Mode");
+                    ui.label("Salt and Sanctuary ships two data sets. Enhanced is the current mode added in patch 1.0.1.0: it has the rebalanced stats, new items and every later balance change. Classic is the legacy pre-patch balance, kept only for old characters.");
+                    ui.label("The editor opens Enhanced by default. Enable this to show the Classic/Enhanced switch in the Salt and Sanctuary tab bar.");
+                    let mut show_classic = self.config.sas1_show_classic_toggle;
+                    if ui
+                        .checkbox(&mut show_classic, "Show the Classic/Enhanced switch")
+                        .changed()
+                    {
+                        self.config.sas1_show_classic_toggle = show_classic;
+                        self.config_save_timer = 0.1;
+                        if !show_classic
+                            && self.sas1.classic
+                            && let Some(root) = self.sas1.root.clone()
+                        {
+                            let _ = self.sas1.load(&root, false);
+                            self.reset_preset_editor();
+                            self.refresh_sas1_vanilla_preset();
+                        }
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.config.show_unused_language_slots,
+                            "Show unused language slots in localization selectors",
+                        )
+                        .on_hover_text(
+                            "SaS2 stores 20 title slots but only the first 12 are real languages. Leave this off to see only the named languages.",
+                        )
+                        .changed()
+                    {
+                        self.config_save_timer = 0.1;
+                    }
+                    ui.separator();
                     ui.heading("Item Display Settings");
 
                     ui.horizontal(|ui| {
@@ -2360,7 +2871,7 @@ impl ResalinatedApp {
             self.config_save_timer -= ctx.input(|i| i.stable_dt);
 
             if self.config_save_timer <= 0.01 {
-                self.config.save();
+                self.config.save(self.edition);
                 eprintln!("Config saved.");
                 self.config_save_timer = 0.0;
             }
@@ -2389,7 +2900,7 @@ impl eframe::App for ResalinatedApp {
         self.update_runtime(ctx);
         self.update_window_state(ctx);
 
-        if self.item_atlas.is_none() {
+        if self.active_game != Some(Game::Sas1) && self.item_atlas.is_none() {
             if let Some(game_path) = self.config.game_path.clone() {
                 match ItemAtlas::load(&game_path, ui.ctx()) {
                     Ok(atlas) => self.item_atlas = Some(atlas),
@@ -2398,11 +2909,10 @@ impl eframe::App for ResalinatedApp {
             }
         }
 
-        if self.projectile_icons.is_none() {
+        if self.active_game != Some(Game::Sas1) && self.projectile_icons.is_none() {
             if let Some(game_path) = self.config.game_path.clone() {
-                self.projectile_icons = Some(crate::projectile_icons::ProjectileIcons::new(
-                    &game_path,
-                ));
+                self.projectile_icons =
+                    Some(crate::projectile_icons::ProjectileIcons::new(&game_path));
             }
         }
 
@@ -2436,11 +2946,22 @@ impl eframe::App for ResalinatedApp {
             self.show_settings_window(ui.ctx());
             self.show_theme_window(ui.ctx());
 
-            // Game folder status line
+            // Game folder status line for the game that is currently open.
+            let current_game = self.active_game.unwrap_or(self.edition.default_game());
             if let Some(game_path) = &self.config.game_path {
-                ui.label(format!("Game folder: {}", game_path.display()));
+                ui.label(format!(
+                    "{} game folder: {}",
+                    current_game.label(),
+                    game_path.display()
+                ));
             } else {
-                ui.colored_label(egui::Color32::YELLOW, "Game folder not set (needed for item names/icons, and bestiary textures/names)", );
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    format!(
+                        "{} game folder not set (needed for item names/icons, and bestiary textures/names).",
+                        current_game.label()
+                    ),
+                );
                 if ui.button("Set Game Folder").clicked() {
                     self.choose_game_folder();
                 }
@@ -2455,28 +2976,116 @@ impl eframe::App for ResalinatedApp {
 
             ui.separator();
 
+            if self.active_game == Some(Game::Sas1) {
+                self.sas1.ensure_atlas(ui.ctx());
+                let sas1_ctx = ui.ctx().clone();
+                let external_editor = self.config.external_image_editor.clone();
+
+                // The SaS1 tab set is the game-appropriate subset of the SaS2 tabs.
+                if !matches!(
+                    self.active_tab,
+                    Tab::Manager
+                        | Tab::PresetInfo
+                        | Tab::Items
+                        | Tab::Monsters
+                        | Tab::Shop
+                        | Tab::Images
+                        | Tab::Textures
+                        | Tab::Animations
+                ) {
+                    self.active_tab = Tab::Manager;
+                }
+
+                ui.horizontal(|ui| {
+                    crate::tabs::tab_bar(
+                        ui,
+                        self.config.tabs_font_size,
+                        &mut self.active_tab,
+                        &[
+                            (Tab::Manager, "Manager"),
+                            (Tab::PresetInfo, "Preset Info"),
+                            (Tab::Items, "Items"),
+                            (Tab::Monsters, "Monsters"),
+                            (Tab::Textures, "Textures"),
+                            (Tab::Animations, "Animations"),
+                            (Tab::Images, "Images"),
+                            (Tab::Shop, "Shop"),
+                        ],
+                    );
+                    ui.separator();
+                    if self.config.sas1_show_classic_toggle {
+                        let mut classic = self.sas1.classic;
+                        let enhanced_hint = "Enhanced is the current Salt and Sanctuary mode added in patch 1.0.1.0. It has the rebalanced stats, new items and all later balance updates. Switching reloads the selected data set and discards unsaved edits.";
+                        let classic_hint = "Classic is the legacy pre-patch balance, kept only for old characters. The game still ships Classic data, so it can be edited, but it no longer receives balance updates. Switching reloads the selected data set and discards unsaved edits.";
+                        if ui
+                            .selectable_label(!classic, "Enhanced")
+                            .on_hover_text(enhanced_hint)
+                            .clicked()
+                        {
+                            classic = false;
+                        }
+                        if ui
+                            .selectable_label(classic, "Classic")
+                            .on_hover_text(classic_hint)
+                            .clicked()
+                        {
+                            classic = true;
+                        }
+                        if classic != self.sas1.classic
+                            && let Some(root) = self.sas1.root.clone()
+                        {
+                            let _ = self.sas1.load(&root, classic);
+                            self.reset_preset_editor();
+                            self.refresh_sas1_vanilla_preset();
+                        }
+                        ui.separator();
+                    }
+                    if !self.sas1.status.is_empty() {
+                        ui.label(&self.sas1.status);
+                    }
+                });
+                ui.separator();
+
+                match self.active_tab {
+                    Tab::Manager => manager::show(self, ui),
+                    Tab::PresetInfo => preset_info::show(self, ui),
+                    Tab::Items => self.sas1.show_items(ui, &self.config),
+                    Tab::Monsters => self.sas1.show_monsters(ui, &self.config),
+                    Tab::Shop => shop::sas1::show(&mut self.sas1, ui, &self.config),
+                    Tab::Images => images::show_sas1(&mut self.sas1, ui),
+                    Tab::Textures => self.sas1.show_textures(ui, &sas1_ctx, &external_editor),
+                    Tab::Animations => self.sas1.show_animations(ui, &sas1_ctx),
+                    _ => {}
+                }
+            } else {
             // Tab bar
             ui.horizontal(|ui| {
-                let tabs = self.config.tabs_font_size;
-                ui.selectable_value(&mut self.active_tab, Tab::Manager, egui::RichText::new("Manager").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::PresetInfo, egui::RichText::new("Preset Info").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Items, egui::RichText::new("Items").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Monsters, egui::RichText::new("Monsters").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Textures, egui::RichText::new("Textures").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Animations, egui::RichText::new("Animations").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Images, egui::RichText::new("Images").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Shop, egui::RichText::new("Shop").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Talismans, egui::RichText::new("Talisman Boosts").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Artifacts, egui::RichText::new("Artifact Boosts").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::Projectiles, egui::RichText::new("Projectiles").size(tabs));
-                ui.selectable_value(&mut self.active_tab, Tab::HazeburntSpawns, egui::RichText::new("Hazeburnt Spawns").size(tabs));
+                crate::tabs::tab_bar(
+                    ui,
+                    self.config.tabs_font_size,
+                    &mut self.active_tab,
+                    &[
+                        (Tab::Manager, "Manager"),
+                        (Tab::PresetInfo, "Preset Info"),
+                        (Tab::Items, "Items"),
+                        (Tab::Monsters, "Monsters"),
+                        (Tab::Textures, "Textures"),
+                        (Tab::Animations, "Animations"),
+                        (Tab::Images, "Images"),
+                        (Tab::Shop, "Shop"),
+                        (Tab::Talismans, "Talisman Boosts"),
+                        (Tab::Artifacts, "Artifact Boosts"),
+                        (Tab::Projectiles, "Projectiles"),
+                        (Tab::HazeburntSpawns, "Hazeburnt Spawns"),
+                    ],
+                );
 
                 ui.vertical(|ui| {
                     // progress bar while textures are loading
                     if let Some((loaded, total)) = self.monster_texture_cache.progress() {
                         let fraction = loaded as f32 / total as f32;
                         ui.add(egui::ProgressBar::new(fraction.min(1.0)).show_percentage());
-                        ui.label(format!("{}/{} textures loaded…", loaded, total));
+                        ui.label(format!("{}/{} textures loaded...", loaded, total));
                     }
                 });
             });
@@ -2498,14 +3107,199 @@ impl eframe::App for ResalinatedApp {
                 Tab::Projectiles => projectiles::show(self, ui),
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
             }
+            }
         });
 
         if frame_log {
             let ms = frame_start.elapsed().as_secs_f64() * 1000.0;
             if frame_log_all || ms > 8.0 {
                 let dt_ms = ui.input(|i| i.stable_dt) * 1000.0;
-                eprintln!("[frame] ui {:>7.2}ms dt {:>7.2}ms {}", ms, dt_ms, self.active_tab.name());
+                eprintln!(
+                    "[frame] ui {:>7.2}ms dt {:>7.2}ms {}",
+                    ms,
+                    dt_ms,
+                    self.active_tab.name()
+                );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preset::PresetManager;
+    use sas_parser::sas1::catalog::{LOOT_CATEGORIES, LootCategory, LootDef as Sas1LootDef};
+    use sas_parser::sas1::dialog::{DialogCatalog, DialogNode, NpcDialog};
+
+    #[test]
+    fn sas1_preset_round_trip_and_apply() {
+        let dir = std::env::temp_dir().join(format!("sas1-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("loot/data/enhanced")).unwrap();
+        std::fs::create_dir_all(game.join("monsters/data/enhanced")).unwrap();
+
+        let vanilla_loot = Sas1LootCatalog {
+            categories: vec![LootCategory::default(); LOOT_CATEGORIES],
+        };
+        let vanilla_monsters = Sas1MonsterCatalog::default();
+        let loot_path = game.join("loot/data/enhanced/loot.zlx");
+        let monster_path = game.join("monsters/data/enhanced/monsters.zox");
+        let vanilla_loot_bytes = vanilla_loot.to_bytes().unwrap();
+        let vanilla_monster_bytes = vanilla_monsters.to_bytes().unwrap();
+        std::fs::write(&loot_path, &vanilla_loot_bytes).unwrap();
+        std::fs::write(&monster_path, &vanilla_monster_bytes).unwrap();
+
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas1);
+        app.active_game = Some(Game::Sas1);
+        app.preset_manager = PresetManager::new_at(Game::Sas1, presets.clone());
+        app.sas1 = crate::sas1_resalinated::Sas1State {
+            root: Some(game.clone()),
+            loot_variant: "enhanced",
+            monster_variant: "enhanced",
+            ..Default::default()
+        };
+        app.sas1.vanilla_loot = Some(vanilla_loot.clone());
+        app.sas1.vanilla_monsters = Some(vanilla_monsters.clone());
+
+        let mut loot = vanilla_loot;
+        loot.categories[0].items.push(Sas1LootDef {
+            name: "test_item".into(),
+            category: 0,
+            ..Default::default()
+        });
+        loot.categories[7].items.push(Sas1LootDef {
+            name: "white_spark".into(),
+            category: 7,
+            loot_type: 2,
+            flags: 0,
+            ..Default::default()
+        });
+        app.sas1.loot = Some(loot);
+        app.sas1.upgrade_rules.insert(
+            "test_item".into(),
+            crate::sas1_resalinated::UpgradeRule {
+                levels: vec![
+                    crate::sas1_resalinated::UpgradeLevelRule {
+                        material: "white_spark".into(),
+                        count: 9,
+                        salt: 777,
+                    };
+                    7
+                ],
+            },
+        );
+        app.sas1.monsters = Some(vanilla_monsters);
+
+        let vanilla_dialog = DialogCatalog {
+            npcs: vec![NpcDialog {
+                name: "merchant_iron".into(),
+                nodes: vec![DialogNode {
+                    name: "store".into(),
+                    store_script: vec!["sword".into()],
+                    ..Default::default()
+                }],
+            }],
+        };
+        let mut dialog = vanilla_dialog.clone();
+        dialog.npcs[0].nodes[0].set_store_script(vec!["sword".into(), "shield".into()]);
+        std::fs::create_dir_all(game.join("dialog/data/enhanced")).unwrap();
+        std::fs::write(
+            game.join("dialog/data/enhanced/dialog.zdx"),
+            vanilla_dialog.to_bytes().unwrap(),
+        )
+        .unwrap();
+        app.sas1.vanilla_dialog = Some(vanilla_dialog);
+        app.sas1.dialog = Some(dialog);
+
+        let meta = PresetMeta {
+            name: "Test".into(),
+            version: "1.0.0".into(),
+            author: "A".into(),
+            description: String::new(),
+            editor_version: None,
+            folder_override: true,
+        };
+        app.save_preset("Test", meta).unwrap();
+        assert!(presets.join("Test/loot.zlx").exists());
+        assert!(presets.join("Test/monsters.zox").exists());
+        assert!(presets.join("Test/shop_edits.zdx").exists());
+        assert!(presets.join("Test/upgrade_rules.json").exists());
+
+        // A character definition in the preset assets must reach the loader on Apply.
+        let char = sas_parser::sas1::char_def::Sas1CharDef {
+            name: "hero".into(),
+            path: "hero".into(),
+            tex_name: "hero".into(),
+            ..Default::default()
+        };
+        let char_path = presets.join("Test/assets/character/data/enhanced/hero.zsx");
+        std::fs::create_dir_all(char_path.parent().unwrap()).unwrap();
+        std::fs::write(&char_path, char.to_bytes().unwrap()).unwrap();
+
+        // Texture metadata and pixel overrides in the preset assets must reach the loader.
+        let sheets = sas_parser::sas1::TextureSheetCatalog {
+            sheets: vec![sas_parser::sas1::TextureSheet {
+                name: "hero".into(),
+                kind: 0,
+                cells: vec![],
+            }],
+            by_name: Default::default(),
+        };
+        let master_path = presets.join("Test/assets/texturesheet/data/master.zcm");
+        std::fs::create_dir_all(master_path.parent().unwrap()).unwrap();
+        std::fs::write(&master_path, sheets.to_bytes().unwrap()).unwrap();
+        let png_path = presets.join("Test/assets/textures/hero.png");
+        std::fs::create_dir_all(png_path.parent().unwrap()).unwrap();
+        image::RgbaImage::new(1, 1).save(&png_path).unwrap();
+
+        app.preset_manager.enable_preset("Test");
+        app.apply_enabled_presets();
+        assert!(
+            app.error_message.is_none(),
+            "apply failed: {:?}",
+            app.error_message
+        );
+
+        let override_root = crate::sas1_resalinated::loader_root(&game);
+        let written =
+            Sas1LootCatalog::load(&override_root.join("loot/data/enhanced/loot.zlx")).unwrap();
+        assert!(written.find("test_item").is_some());
+        assert!(
+            override_root
+                .join("monsters/data/enhanced/monsters.zox")
+                .exists()
+        );
+        let loaded_char = sas_parser::sas1::char_def::Sas1CharDef::load(
+            &override_root.join("character/data/enhanced/hero.zsx"),
+        )
+        .unwrap();
+        assert_eq!(loaded_char.name, "hero");
+        let loaded_sheets = sas_parser::sas1::TextureSheetCatalog::load(
+            &override_root.join("texturesheet/data/master.zcm"),
+        )
+        .unwrap();
+        assert_eq!(loaded_sheets.sheets.len(), 1);
+        assert_eq!(loaded_sheets.sheets[0].name, "hero");
+        assert!(override_root.join("textures/hero.png").exists());
+        let rules_text = std::fs::read_to_string(override_root.join("upgrade_rules.txt")).unwrap();
+        assert!(rules_text.contains("I test_item 2\n"), "{rules_text}");
+        assert!(rules_text.contains("L 0 0 9 777\n"), "{rules_text}");
+        assert!(rules_text.contains("L 6 0 9 777\n"), "{rules_text}");
+        let written_dialog =
+            DialogCatalog::load(&override_root.join("dialog/data/enhanced/dialog.zdx")).unwrap();
+        assert_eq!(
+            written_dialog.npcs[0].nodes[0].store_script,
+            vec!["sword".to_string(), "shield".to_string()]
+        );
+        // The game files themselves must stay untouched.
+        assert_eq!(std::fs::read(&loot_path).unwrap(), vanilla_loot_bytes);
+        assert_eq!(std::fs::read(&monster_path).unwrap(), vanilla_monster_bytes);
+        assert!(!loot_path.with_extension("bak").exists());
+        assert!(!monster_path.with_extension("bak").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

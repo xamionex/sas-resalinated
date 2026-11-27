@@ -3,7 +3,7 @@ use crate::charm_boost::{CharmBoostRange, CharmBoostUnit, charm_boost_unit};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
-use sas2_parser::loot_names;
+use sas_parser::loot_names;
 
 /// Number of charm (talisman) boost flags in the game (0..=54).
 const CHARM_FLAG_COUNT: i32 = 55;
@@ -83,7 +83,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 .suffix(&suffix),
                         );
 
-                        if changed && ui.button("↺").on_hover_text("Reset to vanilla").clicked() {
+                        if changed
+                            && ui
+                                .button("Reset")
+                                .on_hover_text("Reset to vanilla")
+                                .clicked()
+                        {
                             resets.push(flag);
                         } else if !changed {
                             ui.label("");

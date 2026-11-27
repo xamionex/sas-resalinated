@@ -33,10 +33,18 @@ pub fn upgrade_label(style: UpgradeStyle, level: i32) -> String {
 }
 
 /// Paint a small badge with `text` in a corner of `rect`.
-/// `corner`: 0 = bottom-right, 1 = bottom-left.
-fn paint_badge(ui: &egui::Ui, rect: Rect, text: &str, corner: u8) {
-    if text.is_empty() {
-        return;
+/// `corner`: 0 = bottom-right, 1 = bottom-left, 2 = top-right, 3 = top-left.
+/// `icon` draws an atlas cell (texture id and uv rect) at the left of the text.
+pub fn paint_badge(
+    ui: &egui::Ui,
+    rect: Rect,
+    text: &str,
+    corner: u8,
+    text_color: egui::Color32,
+    icon: Option<(egui::TextureId, Rect)>,
+) -> Rect {
+    if text.is_empty() && icon.is_none() {
+        return rect;
     }
     let font_size = ui
         .style()
@@ -44,23 +52,29 @@ fn paint_badge(ui: &egui::Ui, rect: Rect, text: &str, corner: u8) {
         .get(&egui::TextStyle::Body)
         .map(|f| f.size)
         .unwrap_or(13.0)
-        * 0.9;
+        * 0.8;
     let font = egui::FontId::proportional(font_size);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_string(), font, egui::Color32::WHITE);
+        .layout_no_wrap(text.to_string(), font, text_color);
     let pad = 2.0;
-    let badge_size = galley.size() + egui::vec2(pad * 2.0, pad);
-    let badge_rect = if corner == 0 {
-        Rect::from_min_max(
+    let icon_h = galley.size().y.max(8.0);
+    let icon_w = if icon.is_some() { icon_h + 2.0 } else { 0.0 };
+    let badge_size = galley.size() + egui::vec2(pad * 2.0 + icon_w, pad);
+    let badge_rect = match corner {
+        0 => Rect::from_min_max(
             egui::pos2(rect.max.x - badge_size.x, rect.max.y - badge_size.y),
             rect.max,
-        )
-    } else {
-        Rect::from_min_max(
+        ),
+        1 => Rect::from_min_max(
             egui::pos2(rect.min.x, rect.max.y - badge_size.y),
             egui::pos2(rect.min.x + badge_size.x, rect.max.y),
-        )
+        ),
+        2 => Rect::from_min_max(
+            egui::pos2(rect.max.x - badge_size.x, rect.min.y),
+            egui::pos2(rect.max.x, rect.min.y + badge_size.y),
+        ),
+        _ => Rect::from_min_size(rect.min, badge_size),
     };
     let painter = ui.painter();
     painter.rect_filled(badge_rect, 3.0, egui::Color32::from_black_alpha(180));
@@ -70,11 +84,22 @@ fn paint_badge(ui: &egui::Ui, rect: Rect, text: &str, corner: u8) {
         egui::Stroke::new(1.0_f32, egui::Color32::from_gray(120)),
         egui::StrokeKind::Inside,
     );
+    if let Some((texture_id, uv)) = icon {
+        let icon_rect = Rect::from_min_size(
+            egui::pos2(badge_rect.min.x + pad, badge_rect.center().y - icon_h * 0.5),
+            egui::vec2(icon_h, icon_h),
+        );
+        painter.image(texture_id, icon_rect, uv, egui::Color32::WHITE);
+    }
     painter.galley(
-        egui::pos2(badge_rect.min.x + pad, badge_rect.min.y + pad * 0.5),
+        egui::pos2(
+            badge_rect.min.x + pad + icon_w,
+            badge_rect.min.y + pad * 0.5,
+        ),
         galley,
-        egui::Color32::WHITE,
+        text_color,
     );
+    badge_rect
 }
 
 /// Paint the upgrade level badge in the bottom-right corner of the icon rect.
@@ -82,7 +107,14 @@ pub fn paint_upgrade_badge(ui: &egui::Ui, rect: Rect, style: UpgradeStyle, level
     if style == UpgradeStyle::Off || level <= 0 {
         return;
     }
-    paint_badge(ui, rect, &upgrade_label(style, level), 0);
+    paint_badge(
+        ui,
+        rect,
+        &upgrade_label(style, level),
+        0,
+        egui::Color32::WHITE,
+        None,
+    );
 }
 
 /// Paint the artifact seed badge in the bottom-left corner of the icon rect.
@@ -90,7 +122,7 @@ pub fn paint_seed_badge(ui: &egui::Ui, rect: Rect, style: UpgradeStyle, seed: i3
     if style == UpgradeStyle::Off {
         return;
     }
-    paint_badge(ui, rect, &seed.to_string(), 1);
+    paint_badge(ui, rect, &seed.to_string(), 1, egui::Color32::WHITE, None);
 }
 
 /// Movement beyond this distance turns a press into a drag (pan or selection box).
@@ -159,11 +191,21 @@ impl<K: Clone + Eq + std::hash::Hash> GridSel<K> {
         self.cells.clear();
 
         if pressed {
-            // Only start the gesture when the press lands inside the grid area.
-            if latest.is_some_and(|p| ui.clip_rect().contains(p)) {
+            // Only start the gesture when the press lands on this layer and inside the grid area.
+            // Higher layers (modal icon picker, other windows) must not leak clicks into the grid.
+            let on_this_layer =
+                latest.is_some_and(|p| ui.ctx().layer_id_at(p) == Some(ui.layer_id()));
+            if on_this_layer && latest.is_some_and(|p| ui.clip_rect().contains(p)) {
                 self.press_pos = latest;
                 self.press_shift = shift;
                 self.press_ctrl = ctrl;
+                self.box_active = false;
+                self.box_rect = None;
+                self.last_target.clear();
+            } else {
+                self.press_pos = None;
+                self.press_shift = false;
+                self.press_ctrl = false;
                 self.box_active = false;
                 self.box_rect = None;
                 self.last_target.clear();
@@ -411,7 +453,7 @@ pub fn paint_sel_outline(ui: &egui::Ui, rect: Rect, selected: bool) {
     }
 }
 
-/// Same as `paint_sel_outline` with an explicit colour, so a tile can show two states at once
+/// Same as `paint_sel_outline` with an explicit color, so a tile can show two states at once
 /// (e.g. enabled in the game plus selected in the UI).
 pub fn paint_outline_colored(ui: &egui::Ui, rect: Rect, color: Option<egui::Color32>) {
     if let Some(color) = color {
@@ -490,4 +532,17 @@ pub fn mouse_help_button(ui: &mut Ui, extra_lines: &[&str]) {
         }
     });
     let _ = open;
+}
+
+/// A help button for the shop grid indicator overlays.
+pub fn indicators_help_button(ui: &mut Ui) {
+    ui.menu_button("Indicators help", |ui| {
+        ui.label(
+            egui::RichText::new(
+                "Top-left: the number of shops that sell this item.\n\
+                 Bottom-right: the buy cost. A token icon means the item costs that token instead of silver.",
+            )
+            .weak(),
+        );
+    });
 }

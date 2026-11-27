@@ -1,6 +1,9 @@
 use crate::app::ResalinatedApp;
+use crate::image_editor::ImageEditor;
+use crate::sas1_resalinated::Sas1State;
 use eframe::egui;
 use egui::{Color32, Ui};
+use sas_parser::Game;
 
 /// Images tab: import custom item icons into a separate custom atlas.
 /// An item uses one by setting its Img field to the shown value (vanilla capacity + the icon's local index); the loader draws it from the custom atlas.
@@ -10,9 +13,27 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.label("Game folder not set. Set it in Settings to manage icons.");
         return;
     };
+    let game = app.active_game.unwrap_or(Game::Sas2);
+    let base_dir = crate::assets::working_root_for(game);
+    app.image_editor
+        .ensure_loaded(ui.ctx(), &game_path, game, &base_dir);
+    show_editor(&mut app.image_editor, &game_path, ui);
+}
 
-    app.image_editor.ensure_loaded(ui.ctx(), &game_path);
+/// SaS1 Images tab. Uses its own working-assets folder so custom icons never mix with SaS2.
+pub fn show_sas1(state: &mut Sas1State, ui: &mut Ui) {
+    let Some(game_path) = state.root.clone() else {
+        ui.label("Game folder not set. Set it in Settings to manage icons.");
+        return;
+    };
+    let base_dir = crate::assets::working_root_for(Game::Sas1);
+    state
+        .image_editor
+        .ensure_loaded(ui.ctx(), &game_path, Game::Sas1, &base_dir);
+    show_editor(&mut state.image_editor, &game_path, ui);
+}
 
+fn show_editor(editor: &mut ImageEditor, game_path: &std::path::Path, ui: &mut Ui) {
     ui.heading("Custom item icons");
     ui.label(
         "Custom icons live in their own atlas. \
@@ -21,7 +42,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     );
 
     ui.horizontal(|ui| {
-        let can_import = app.image_editor.next_free_local().is_some();
+        let can_import = editor.next_free_local().is_some();
         if ui
             .add_enabled(can_import, egui::Button::new("Import Icon"))
             .on_hover_text("Pick a PNG (resized to 128x128); it takes the next free custom slot")
@@ -31,24 +52,24 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .add_filter("Image", &["png", "jpg", "jpeg", "bmp", "gif", "tga"])
                 .pick_file()
             {
-                match app.image_editor.import_icon(ui.ctx(), &game_path, &path) {
+                match editor.import_icon(ui.ctx(), game_path, &path) {
                     Ok(local) => {
-                        let img = app.image_editor.global_img(local);
-                        app.image_editor.status =
+                        let img = editor.global_img(local);
+                        editor.status =
                             Some(format!("Imported custom icon (set item Img = {})", img));
                     }
-                    Err(e) => app.image_editor.status = Some(e),
+                    Err(e) => editor.status = Some(e),
                 }
             }
         }
     });
 
-    if let Some(s) = &app.image_editor.status {
+    if let Some(s) = &editor.status {
         ui.colored_label(Color32::LIGHT_BLUE, s);
     }
     ui.separator();
 
-    if app.image_editor.icons.is_empty() {
+    if editor.icons.is_empty() {
         ui.label("No custom icons yet. Import one to get started.");
         return;
     }
@@ -71,11 +92,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             egui::Grid::new("custom_icons")
                 .spacing([12.0, 12.0])
                 .show(ui, |ui| {
-                    let cap = app.image_editor.capacity as i32;
+                    let cap = editor.capacity as i32;
                     let mut col = 0;
                     let mut row_y = 0.0f32;
                     let mut row_h = 0.0f32;
-                    for (local, handle) in &app.image_editor.icons {
+                    for (local, handle) in &editor.icons {
                         let item_w = icon_size + pad_x;
                         let item_h = icon_size + pad_y + label_h + spacing_y;
                         row_h = row_h.max(item_h);
@@ -105,7 +126,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         });
 
     if let Some(local) = to_delete {
-        app.image_editor.delete_icon(ui.ctx(), &game_path, local);
-        app.image_editor.status = Some("Deleted custom icon".to_string());
+        editor.delete_icon(ui.ctx(), game_path, local);
+        editor.status = Some("Deleted custom icon".to_string());
     }
 }

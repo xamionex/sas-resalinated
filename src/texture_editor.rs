@@ -1,7 +1,7 @@
 use egui::TextureHandle;
-use sas2_parser::subflags::SubFlagDefCatalog;
-use sas2_parser::xnb_loader::load_texture_from_path;
-use sas2_parser::xtexture::{MasterTextures, XTextureRaw};
+use sas_parser::subflags::SubFlagDefCatalog;
+use sas_parser::xnb_loader::load_texture_from_path;
+use sas_parser::xtexture::{MasterTextures, XTextureRaw};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -11,9 +11,10 @@ use std::time::SystemTime;
 /// This owns its own lossless copy of `master.zcm` (cell rectangles + origins) and renders the matching sprite sheet so cells can be inspected and adjusted numerically.
 /// Texture pixels are edited externally (import a PNG or open in the user's image editor), this tool does not paint pixels in-app, by design.
 ///
-/// All edits land in the config mirror that the loader reads:
-///   - cell metadata -> `BepInEx/config/amione.SaS2Resalter/Content/gfx/master.zcm`
-///   - texture pixels -> `BepInEx/config/amione.SaS2Resalter/textures/<name>.png`
+/// All edits land in the shared working-assets folder, which Preset Info snapshots and the
+/// Manager merges into the loader config:
+///   - cell metadata -> `Content/gfx/master.zcm`
+///   - texture pixels -> `textures/<name>.png`
 #[derive(Default)]
 pub struct TextureEditor {
     /// Subflag defs, needed to (de)serialize master.zcm losslessly.
@@ -24,7 +25,7 @@ pub struct TextureEditor {
     pub vanilla_master: Option<MasterTextures>,
     /// Set once a load has been attempted so we do not retry every frame.
     pub load_attempted: bool,
-    /// Whether cell metadata has unsaved edits.
+    /// Whether cell metadata has edits pending the next preset save.
     pub dirty: bool,
 
     pub search: String,
@@ -395,7 +396,7 @@ impl TextureEditor {
         }
     }
 
-    /// Copy an imported image into the config mirror as `textures/<name>.png`, re-encoding to PNG so any supported input format works.
+    /// Copy an imported image into the working assets as `textures/<name>.png`, re-encoding to PNG so any supported input format works.
     /// This is the loader-visible pixel override.
     pub fn import_png(&mut self, game_path: &Path, idx: usize, src: &Path) -> Result<(), String> {
         let name = self.texture_name(idx);
@@ -446,7 +447,15 @@ impl TextureEditor {
         Ok(dest)
     }
 
-    /// Persist edited cell metadata to the config-mirror master.zcm.
+    /// Persist edited cell metadata into the working assets before a preset snapshot.
+    pub fn flush_to_working(&mut self) -> Result<(), String> {
+        if !self.dirty {
+            return Ok(());
+        }
+        self.save_master(Path::new(""))
+    }
+
+    /// Persist edited cell metadata to the working-assets master.zcm.
     pub fn save_master(&mut self, game_path: &Path) -> Result<(), String> {
         let master = self.master.as_ref().ok_or("No master.zcm loaded")?;
         let flag_defs = self.flag_defs.as_ref().ok_or("No flag defs loaded")?;

@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 /// Layout (identical under the working folder, each preset's `assets/` folder, and the live config folder so copies/merges are a straight mirror):
 ///   textures/<name>.png            texture pixel overrides
 ///   icons/<index>.png              custom item icons
-///   Content/gfx/master.zcm         sprite-cell metadata
-///   Character/data/<name>.zsx      character definitions
+///   Content/gfx/master.zcm         SaS2 sprite-cell metadata
+///   texturesheet/data/master.zcm   SaS1 sprite-cell metadata
+///   Character/data/<name>.zsx      SaS2 character definitions
+///   character/data/<variant>/<name>.zsx  SaS1 character definitions
 pub const TEXTURES_DIR: &str = "textures";
 pub const ICONS_DIR: &str = "icons";
 pub const MASTER_REL: &str = "Content/gfx/master.zcm";
@@ -17,10 +19,19 @@ pub const CUSTOM_ITEMS_REL: &str = "textures/custom_items.png";
 
 /// The single working-assets folder the editors read and write.
 pub fn working_root() -> PathBuf {
+    working_root_for(sas_parser::Game::Sas2)
+}
+
+/// Working-assets folder for one game. The two games keep separate icon/master/char-def edits.
+pub fn working_root_for(game: sas_parser::Game) -> PathBuf {
+    let name = match game {
+        sas_parser::Game::Sas2 => "working_assets",
+        sas_parser::Game::Sas1 => "sas1-working_assets",
+    };
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("sas2-resalinated")
-        .join("working_assets")
+        .join("sas-resalinated")
+        .join(name)
 }
 
 /// The live config folder the loader reads from in the game install.

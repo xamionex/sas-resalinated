@@ -1,16 +1,16 @@
 use crate::atlas::{PartRenderInfo, assemble_frame_with_parts};
 use egui::TextureHandle;
 use image::RgbaImage;
-use sas2_parser::char_def::{Animation, CharDef, KeyFrame, Part};
-use sas2_parser::subflags::SubFlagDefCatalog;
-use sas2_parser::xnb_loader::load_texture_from_path;
-use sas2_parser::xtexture::XTextureMeta;
+use sas_parser::char_def::{Animation, CharDef, KeyFrame, Part};
+use sas_parser::subflags::SubFlagDefCatalog;
+use sas_parser::xnb_loader::load_texture_from_path;
+use sas_parser::xtexture::XTextureMeta;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Editor state for the animation timeline tab (Phase 4).
 ///
-/// Loads a character definition (`.zsx`), lets the user edit its animations (keyframe timing, frame references, scripts) and the per-part transforms of each frame, previews any frame by reusing the bestiary sprite assembly, and saves the result into the loader's config mirror at `BepInEx/config/amione.SaS2Resalter/Character/data/<name>.zsx`.
+/// Loads a character definition (`.zsx`), lets the user edit its animations (keyframe timing, frame references, scripts) and the per-part transforms of each frame, and previews any frame by reusing the bestiary sprite assembly. Edits are written into the shared working-assets folder, so Preset Info snapshots them and the Manager applies them with the rest of the preset assets.
 #[derive(Default)]
 pub struct AnimEditor {
     pub files: Vec<String>,
@@ -101,6 +101,13 @@ impl AnimEditor {
 
     /// Load a character def (override copy preferred) plus its sheet and cell metadata for preview.
     pub fn load_char(&mut self, game_path: &Path, stem: &str) {
+        // Keep edits when switching files; the working folder is what preset save snapshots.
+        if self.dirty
+            && let Err(error) = self.flush_to_working()
+        {
+            self.status = Some(error);
+            return;
+        }
         let path = {
             let o = Self::override_zsx(game_path, stem);
             if o.exists() {
@@ -269,11 +276,7 @@ impl AnimEditor {
     }
 
     /// Restore the whole part at `frame_idx`/`part_idx` from the vanilla file.
-    pub fn revert_frame_part(
-        &mut self,
-        frame_idx: usize,
-        part_idx: usize,
-    ) -> Result<(), String> {
+    pub fn revert_frame_part(&mut self, frame_idx: usize, part_idx: usize) -> Result<(), String> {
         let vanilla = self
             .vanilla_part_clone(frame_idx, part_idx)
             .ok_or("This part has no vanilla version to revert to")?;
@@ -377,6 +380,16 @@ impl AnimEditor {
     }
 
     /// Save the working char def to the config override mirror.
+    /// Persist the in-memory character definition into the shared working-assets folder.
+    /// Preset save calls this, so animation edits follow the same snapshot and apply flow as
+    /// the other assets.
+    pub fn flush_to_working(&mut self) -> Result<(), String> {
+        if self.char_def.is_none() || !self.dirty {
+            return Ok(());
+        }
+        self.save(Path::new(""))
+    }
+
     pub fn save(&mut self, game_path: &Path) -> Result<(), String> {
         let cd = self.char_def.as_ref().ok_or("No character loaded")?;
         let stem = self.loaded_stem.as_ref().ok_or("No file loaded")?;

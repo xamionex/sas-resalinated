@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT="sas2-resalinated"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
 OUT_DIR="out"
-
 WIN_TARGET="x86_64-pc-windows-gnu"
+WIN_DIR="target/$WIN_TARGET/release"
+LINUX_DIR="target/release"
 
-WIN_BIN="target/$WIN_TARGET/release/${PROJECT}.exe"
-LINUX_BIN="target/release/${PROJECT}"
-
-WIN_ZIP="$OUT_DIR/${PROJECT}-windows.zip"
-LINUX_ZIP="$OUT_DIR/${PROJECT}-linux.zip"
-
-# Windows needs zigbuild for the cross-compile, the Linux binary is a native build
 cargo zigbuild --target "$WIN_TARGET" --release &
 PID_WIN=$!
 
@@ -22,17 +18,32 @@ PID_LINUX=$!
 wait $PID_WIN
 wait $PID_LINUX
 
-strip "$LINUX_BIN"
-x86_64-w64-mingw32-strip "$WIN_BIN"
+mkdir -p "$OUT_DIR"
+rm -rf staging
+mkdir -p staging
 
-mkdir -p "$OUT_DIR" staging/win staging/linux
-cp "$WIN_BIN" "staging/win/"
-cp "$LINUX_BIN" "staging/linux/"
+for edition in sas1 sas2; do
+    BIN="${edition}-resalinated"
+    WIN_BIN="$WIN_DIR/${BIN}.exe"
+    LINUX_BIN="$LINUX_DIR/${BIN}"
+    WIN_ZIP="$OUT_DIR/${BIN}-windows.zip"
+    LINUX_ZIP="$OUT_DIR/${BIN}-linux.zip"
 
-(cd staging/win && 7z a -tzip -mx=9 -mpass=15 "../../$WIN_ZIP" *)
-(cd staging/linux && 7z a -tzip -mx=9 -mpass=15 "../../$LINUX_ZIP" *)
+    strip "$LINUX_BIN"
+    x86_64-w64-mingw32-strip "$WIN_BIN"
+
+    mkdir -p "staging/$edition/win" "staging/$edition/linux"
+    for stage in "staging/$edition/win" "staging/$edition/linux"; do
+        cp README.md LICENSE "$stage/"
+    done
+    cp "$WIN_BIN" "staging/$edition/win/"
+    cp "$LINUX_BIN" "staging/$edition/linux/"
+
+    rm -f "$WIN_ZIP" "$LINUX_ZIP"
+    (cd "staging/$edition/win" && 7z a -tzip -mx=9 -mpass=15 "../../../$WIN_ZIP" . >/dev/null)
+    (cd "staging/$edition/linux" && 7z a -tzip -mx=9 -mpass=15 "../../../$LINUX_ZIP" . >/dev/null)
+    echo "  - $WIN_ZIP"
+    echo "  - $LINUX_ZIP"
+done
 
 rm -rf staging
-
-echo "  - $WIN_ZIP"
-echo "  - $LINUX_ZIP"

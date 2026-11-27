@@ -1,3 +1,4 @@
+use sas_parser::Edition;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -94,6 +95,16 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub hazeburnt_show_all_monsters: bool,
 
+    /// Salt and Sanctuary: show the Classic/Enhanced switch in the SaS1 tab bar.
+    /// Enhanced is the current mode and is always the default; Classic is the legacy pre-patch balance.
+    #[serde(default)]
+    pub sas1_show_classic_toggle: bool,
+
+    /// Show the unused language slots (13..19 in SaS2, none in SaS1) in the item and monster
+    /// localization selectors. Off by default so the selector only shows real language names.
+    #[serde(default)]
+    pub show_unused_language_slots: bool,
+
     /// Custom UI theme (Settings -> UI Theme). None = follow the system / egui default theme.
     #[serde(default)]
     pub theme: Option<crate::theme::Theme>,
@@ -129,6 +140,8 @@ impl Default for ResalinatedConfig {
             projectile_toggle_on_click: false,
             hazeburnt_toggle_on_click: false,
             hazeburnt_show_all_monsters: false,
+            sas1_show_classic_toggle: false,
+            show_unused_language_slots: false,
             theme: None,
         }
     }
@@ -154,30 +167,52 @@ pub fn default_drag_sensitivity() -> f32 {
 }
 
 impl ResalinatedConfig {
-    pub fn load() -> Self {
-        let config_path = Self::config_path();
+    pub fn config_path(edition: Edition) -> PathBuf {
+        let name = match edition {
+            Edition::Sas1 => "sas1-resalinated",
+            Edition::Sas2 => "sas2-resalinated",
+        };
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(name)
+            .join("config.json")
+    }
+
+    fn legacy_config_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("sas-resalinated")
+            .join("config.json")
+    }
+
+    pub fn load(edition: Edition) -> Self {
+        let config_path = Self::config_path(edition);
         if let Ok(data) = fs::read_to_string(&config_path) {
-            if let Ok(cfg) = serde_json::from_str(&data) {
+            if let Ok(cfg) = serde_json::from_str::<Self>(&data) {
                 return cfg;
             }
         }
-        Self::default()
+        let legacy = Self::legacy_config_path();
+        if legacy.exists() {
+            if let Ok(data) = fs::read_to_string(&legacy) {
+                if let Ok(cfg) = serde_json::from_str::<Self>(&data) {
+                    cfg.save(edition);
+                    return cfg;
+                }
+            }
+        }
+        let cfg = Self::default();
+        cfg.save(edition);
+        cfg
     }
 
-    pub fn save(&self) {
-        let config_path = Self::config_path();
+    pub fn save(&self, edition: Edition) {
+        let config_path = Self::config_path(edition);
         if let Some(parent) = config_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = fs::write(config_path, json);
         }
-    }
-
-    fn config_path() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("sas2-resalinated")
-            .join("config.json")
     }
 }

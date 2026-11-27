@@ -1,3 +1,4 @@
+use sas_parser::Game;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::fs::File;
@@ -116,32 +117,121 @@ impl Preset {
 }
 
 pub struct PresetManager {
+    /// Which game's preset store is open. The two games have separate folders and file formats.
+    game: Game,
     /// Directory where all presets are stored.
     presets_dir: PathBuf,
-    /// Mod config file (BepInEx/config/SaS2Salter.ini)
+    /// Mod config file (BepInEx/config/amione.SaS2Resalter.cfg), SaS2 only.
     cfg_path: Option<PathBuf>,
+    /// SaS1 enabled list JSON, because the game has no loader config to read it from.
+    enabled_file: Option<PathBuf>,
     /// Ordered list of enabled preset folder names (as read from config).
     enabled_presets: Vec<String>,
     /// Cache of all installed presets, keyed by folder name.
     installed_presets: Vec<Preset>,
     vanilla_data: Option<Vec<u8>>,
+    /// Vanilla SaS1 monster catalog, stored in the Vanilla preset alongside the loot catalog.
+    vanilla_monster_data: Option<Vec<u8>>,
+}
+
+impl Default for PresetManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PresetManager {
-    /// Create a new manager. Call `set_game_path` afterwards to set the INI location.
+    /// Create a new manager for Salt and Sacrifice. Call `set_game` or `set_game_path` afterwards.
     pub fn new() -> Self {
         let presets_dir = dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("sas2-resalinated")
+            .join("sas-resalinated")
             .join("presets");
         fs::create_dir_all(&presets_dir).ok();
 
         Self {
+            game: Game::Sas2,
             presets_dir,
             cfg_path: None,
+            enabled_file: None,
             enabled_presets: Vec::new(),
             installed_presets: Vec::new(),
             vanilla_data: None,
+            vanilla_monster_data: None,
+        }
+    }
+
+    /// Create a manager rooted at a custom presets folder. Used by the game-aware app and tests.
+    pub fn new_at(game: Game, presets_dir: PathBuf) -> Self {
+        let enabled_file = match game {
+            Game::Sas1 => Some(presets_dir.join("enabled.json")),
+            Game::Sas2 => None,
+        };
+        let mut manager = Self {
+            game,
+            presets_dir,
+            cfg_path: None,
+            enabled_file,
+            enabled_presets: Vec::new(),
+            installed_presets: Vec::new(),
+            vanilla_data: None,
+            vanilla_monster_data: None,
+        };
+        fs::create_dir_all(&manager.presets_dir).ok();
+        manager.refresh();
+        manager
+    }
+
+    /// Point the manager at a game's preset paths without reading anything from disk yet.
+    /// Used at startup, before a game folder is chosen, so a preset save always targets the right store.
+    pub fn set_game_paths(&mut self, game: Game) {
+        self.game = game;
+        self.presets_dir = match game {
+            Game::Sas2 => dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("sas-resalinated")
+                .join("presets"),
+            Game::Sas1 => dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("sas-resalinated")
+                .join("sas1-presets"),
+        };
+        self.cfg_path = None;
+        self.enabled_file = match game {
+            Game::Sas1 => Some(self.presets_dir.join("enabled.json")),
+            Game::Sas2 => None,
+        };
+        self.vanilla_data = None;
+        self.vanilla_monster_data = None;
+        self.installed_presets.clear();
+        self.enabled_presets.clear();
+        fs::create_dir_all(&self.presets_dir).ok();
+    }
+
+    /// Point the manager at a game. SaS1 and SaS2 use separate preset folders and file formats,
+    /// and their enabled lists are stored differently.
+    pub fn set_game(&mut self, game: Game) {
+        self.set_game_paths(game);
+        self.refresh();
+    }
+
+    pub fn game(&self) -> Game {
+        self.game
+    }
+
+    /// Loot file name of the active game. SaS2 presets store `loot.zls`, SaS1 presets store `loot.zlx`.
+    pub fn loot_file_name(&self) -> &'static str {
+        match self.game {
+            Game::Sas1 => "loot.zlx",
+            Game::Sas2 => "loot.zls",
+        }
+    }
+
+    /// Monster file name of the active game. SaS2 presets use `monsters.zms`, SaS1 presets use `monsters.zox`.
+    pub fn monster_file_name(&self) -> &'static str {
+        match self.game {
+            Game::Sas1 => "monsters.zox",
+            Game::Sas2 => "monsters.zms",
         }
     }
 
@@ -150,7 +240,14 @@ impl PresetManager {
         self.ensure_vanilla_preset_exists();
     }
 
+    /// Vanilla SaS1 monster catalog. Kept so the Vanilla preset is a complete restore point.
+    pub fn set_vanilla_monster_data(&mut self, data: Vec<u8>) {
+        self.vanilla_monster_data = Some(data);
+        self.ensure_vanilla_preset_exists();
+    }
+
     /// Set the game folder and read the current enabled presets from the mod config.
+    /// For SaS1 the enabled list lives in the preset folder, so only `refresh` is needed.
     pub fn set_game_path(&mut self, game_path: &Path) {
         self.cfg_path = Some(game_path.join("BepInEx/config/amione.SaS2Resalter.cfg"));
         self.refresh();
@@ -234,12 +331,21 @@ impl PresetManager {
             let _ = fs::create_dir_all(&dir);
             let meta_json = serde_json::to_string_pretty(&meta).unwrap_or_default();
             let _ = fs::write(dir.join("preset.json"), meta_json);
-            let _ = fs::write(dir.join("loot.zls"), data);
+            let _ = fs::write(dir.join(self.loot_file_name()), data);
+            if self.game == Game::Sas1
+                && let Some(ref monsters) = self.vanilla_monster_data
+            {
+                let _ = fs::write(dir.join(self.monster_file_name()), monsters);
+            }
         }
         // Reload installed presets to pick up the new/updated vanilla
         self.load_installed_presets();
-        // Ensure vanilla is always first in enabled list if not already present
-        if !self.enabled_presets.contains(&vanilla_name.to_string()) {
+        // Ensure vanilla is first in the enabled list only when its folder actually exists.
+        // Before a game folder is chosen there is no vanilla data, so this must not create a
+        // fresh enabled list or touch an existing one.
+        let vanilla_exists =
+            dir.join("preset.json").exists() && dir.join(self.loot_file_name()).exists();
+        if vanilla_exists && !self.enabled_presets.contains(&vanilla_name.to_string()) {
             self.enabled_presets.insert(0, vanilla_name.to_string());
             self.save_enabled_presets();
         }
@@ -263,7 +369,7 @@ impl PresetManager {
     fn read_preset(&self, folder_name: &str) -> Option<Preset> {
         let dir = self.presets_dir.join(folder_name);
         let meta_path = dir.join("preset.json");
-        let loot_path = dir.join("loot.zls");
+        let loot_path = dir.join(self.loot_file_name());
         if !meta_path.exists() || !loot_path.exists() {
             return None;
         }
@@ -279,6 +385,17 @@ impl PresetManager {
 
     fn load_enabled_presets(&mut self) {
         self.enabled_presets.clear();
+        if self.game == Game::Sas1 {
+            let Some(path) = &self.enabled_file else {
+                return;
+            };
+            if let Ok(data) = fs::read(path)
+                && let Ok(list) = serde_json::from_slice::<Vec<String>>(&data)
+            {
+                self.enabled_presets = list;
+            }
+            return;
+        }
         let Some(ini_path) = &self.cfg_path else {
             return;
         };
@@ -302,8 +419,19 @@ impl PresetManager {
         }
     }
 
-    /// Write the enabled presets back to the INI file.
+    /// Write the enabled presets back to the INI file (SaS2) or the JSON sidecar (SaS1).
     pub fn save_enabled_presets(&self) {
+        if self.game == Game::Sas1 {
+            if let Some(path) = &self.enabled_file {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if let Ok(json) = serde_json::to_string_pretty(&self.enabled_presets) {
+                    let _ = fs::write(path, json);
+                }
+            }
+            return;
+        }
         let Some(ini_path) = &self.cfg_path else {
             return;
         };
@@ -408,6 +536,11 @@ impl PresetManager {
         if folder_name.is_empty() {
             return Err("No top-level folder found in zip".to_string());
         }
+        if folder_name == "Vanilla (Base)" {
+            return Err(
+                "The Vanilla preset is generated by the editor and cannot be imported.".to_string(),
+            );
+        }
 
         let dest_dir = self.presets_dir.join(&folder_name);
         if dest_dir.exists() {
@@ -445,6 +578,17 @@ impl PresetManager {
                 let mut outfile = File::create(&out_path).map_err(|e| e.to_string())?;
                 std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
             }
+        }
+
+        // A preset must contain the active game's loot file. Reject a SaS2 pack dropped on the
+        // SaS1 store (and the other way round) instead of silently listing a broken preset.
+        if !dest_dir.join(self.loot_file_name()).exists() {
+            let _ = fs::remove_dir_all(&dest_dir);
+            return Err(format!(
+                "This is not a {} preset (missing {}).",
+                self.game.label(),
+                self.loot_file_name()
+            ));
         }
 
         // Stamp the current editor version so presets exported by an older editor are treated as current format from here on.
@@ -552,8 +696,20 @@ impl PresetManager {
 
     /// Read the loot data for an installed preset.
     pub fn get_preset_loot(&self, folder_name: &str) -> Option<Vec<u8>> {
-        let loot_path = self.presets_dir.join(folder_name).join("loot.zls");
+        let loot_path = self
+            .presets_dir
+            .join(folder_name)
+            .join(self.loot_file_name());
         fs::read(&loot_path).ok()
+    }
+
+    /// Read the monster data for an installed preset, if it has one.
+    pub fn get_preset_monsters(&self, folder_name: &str) -> Option<Vec<u8>> {
+        let path = self
+            .presets_dir
+            .join(folder_name)
+            .join(self.monster_file_name());
+        fs::read(&path).ok()
     }
 
     // Returns the presets directory
@@ -577,7 +733,7 @@ impl PresetManager {
     pub fn save_preset_loot(&self, folder_name: &str, data: &[u8]) -> Result<(), String> {
         let dir = self.presets_dir.join(folder_name);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let loot_path = dir.join("loot.zls");
+        let loot_path = dir.join(self.loot_file_name());
         fs::write(&loot_path, data).map_err(|e| e.to_string())
     }
 
@@ -612,6 +768,23 @@ mod tests {
             description: String::new(),
             editor_version: None,
             folder_override: false,
+        }
+    }
+
+    fn manager(game: Game, presets_dir: PathBuf, cfg_path: Option<PathBuf>) -> PresetManager {
+        let enabled_file = match game {
+            Game::Sas1 => Some(presets_dir.join("enabled.json")),
+            Game::Sas2 => None,
+        };
+        PresetManager {
+            game,
+            presets_dir,
+            cfg_path,
+            enabled_file,
+            enabled_presets: Vec::new(),
+            installed_presets: Vec::new(),
+            vanilla_data: None,
+            vanilla_monster_data: None,
         }
     }
 
@@ -661,13 +834,7 @@ mod tests {
     fn save_meta_stamps_editor_version() {
         let dir = std::env::temp_dir().join(format!("sas2-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let manager = PresetManager {
-            presets_dir: dir.clone(),
-            cfg_path: None,
-            enabled_presets: Vec::new(),
-            installed_presets: Vec::new(),
-            vanilla_data: None,
-        };
+        let manager = manager(Game::Sas2, dir.clone(), None);
         let m = meta("Ska Studios", "Balance", "1.0.0");
         manager.save_preset_meta("test", &m).unwrap();
         let saved: PresetMeta =
@@ -703,13 +870,7 @@ mod tests {
         zip.write_all(b"lootdata").unwrap();
         zip.finish().unwrap();
 
-        let mut manager = PresetManager {
-            presets_dir: dir.join("presets"),
-            cfg_path: Some(dir.join("test.cfg")),
-            enabled_presets: Vec::new(),
-            installed_presets: Vec::new(),
-            vanilla_data: None,
-        };
+        let mut manager = manager(Game::Sas2, dir.join("presets"), Some(dir.join("test.cfg")));
         manager.import_preset(&zip_path).unwrap();
 
         // Old user-defined folders are migrated to the GUID name on import.
@@ -750,13 +911,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("test.cfg"), "[General]\nenabledPresets = \n").unwrap();
 
-        let mut manager = PresetManager {
-            presets_dir: dir.join("presets"),
-            cfg_path: Some(dir.join("test.cfg")),
-            enabled_presets: Vec::new(),
-            installed_presets: Vec::new(),
-            vanilla_data: None,
-        };
+        let mut manager = manager(Game::Sas2, dir.join("presets"), Some(dir.join("test.cfg")));
         manager.set_vanilla_data(b"vanilla-loot".to_vec());
 
         let vanilla_dir = dir.join("presets/Vanilla (Base)");
@@ -771,6 +926,58 @@ mod tests {
                 .enabled_presets
                 .contains(&"Vanilla (Base)".to_string())
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sas1_presets_use_zlx_and_enabled_json() {
+        let dir = std::env::temp_dir().join(format!("sas1-preset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        fs::create_dir_all(presets.join("Pack")).unwrap();
+        fs::write(
+            presets.join("Pack/preset.json"),
+            r#"{"name":"Pack","version":"1.0.0","author":"A","description":"d","folder_override":true}"#,
+        )
+        .unwrap();
+        fs::write(presets.join("Pack/loot.zlx"), b"loot").unwrap();
+        fs::write(presets.join("Pack/monsters.zox"), b"monsters").unwrap();
+
+        let mut manager = manager(Game::Sas1, presets.clone(), None);
+        manager.refresh();
+        assert!(
+            manager
+                .installed_presets()
+                .iter()
+                .any(|p| p.folder_name == "Pack")
+        );
+        manager.enable_preset("Pack");
+        let enabled_json = fs::read_to_string(presets.join("enabled.json")).unwrap();
+        assert!(enabled_json.contains("Pack"));
+
+        manager.set_vanilla_data(b"vanilla-loot".to_vec());
+        manager.set_vanilla_monster_data(b"vanilla-monsters".to_vec());
+        let vanilla = presets.join("Vanilla (Base)");
+        assert_eq!(fs::read(vanilla.join("loot.zlx")).unwrap(), b"vanilla-loot");
+        assert_eq!(
+            fs::read(vanilla.join("monsters.zox")).unwrap(),
+            b"vanilla-monsters"
+        );
+
+        // A SaS2 pack must not be accepted by the SaS1 store.
+        let zip_path = dir.join("sas2.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let options: FileOptions<'_, '_, ()> =
+            FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("Sas2 Pack/preset.json", options).unwrap();
+        zip.write_all(br#"{"name":"Sas2","version":"1","author":"A","description":""}"#)
+            .unwrap();
+        zip.start_file("Sas2 Pack/loot.zls", options).unwrap();
+        zip.write_all(b"loot").unwrap();
+        zip.finish().unwrap();
+        assert!(manager.import_preset(&zip_path).is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -803,13 +1010,7 @@ mod tests {
         .unwrap();
         fs::write(override_dir.join("loot.zls"), b"loot").unwrap();
 
-        let mut manager = PresetManager {
-            presets_dir: dir.clone(),
-            cfg_path: Some(dir.join("test.cfg")),
-            enabled_presets: Vec::new(),
-            installed_presets: Vec::new(),
-            vanilla_data: None,
-        };
+        let mut manager = manager(Game::Sas2, dir.clone(), Some(dir.join("test.cfg")));
         fs::write(
             dir.join("test.cfg"),
             "[General]\nenabledPresets = My Cool Preset, Custom Name\n",

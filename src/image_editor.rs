@@ -1,23 +1,29 @@
 use egui::TextureHandle;
 use image::RgbaImage;
 use image::imageops::FilterType;
-use sas2_parser::xnb_loader::load_texture_from_path;
+use sas_parser::Game;
+use sas_parser::xnb_loader::load_texture_from_path;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Editor state for the Images tab: add custom item icons so custom items don't reuse a vanilla
 /// icon.
 ///
-/// Vanilla icons live in `items.xnb` (a 32-col grid of 128x128 tiles, `LootDef.img`).
-/// That atlas can't grow (a taller texture exceeds the runtime max), so custom icons live in a SEPARATE atlas (`custom_items.png`) at their own local indices, an item references one with `img = vanilla_capacity + local_index`, and the loader redirects those draws to the custom atlas.
-/// Icons are edited in the working-assets folder and only composited into the live config (`textures/custom_items.png`) on Apply.
+/// Vanilla icons live in `items.xnb` (128x128 tiles). That atlas can't grow (a taller texture
+/// exceeds the runtime max), so custom icons live in a SEPARATE atlas (`custom_items.png`) at their
+/// own local indices, an item references one with `img = vanilla_capacity + local_index`, and the
+/// loader redirects those draws to the custom atlas.
+/// Icons are edited in the game's working-assets folder and only composited into the live config
+/// (`textures/custom_items.png`) on Apply.
 const COLS: u32 = 32;
 const TILE: u32 = 128;
 
 #[derive(Default)]
 pub struct ImageEditor {
     pub loaded: bool,
-    /// Vanilla atlas slot count (rows * 32). An item's custom icon is `capacity + local`.
+    pub game: Option<Game>,
+    pub base_dir: PathBuf,
+    /// Vanilla atlas slot count. An item's custom icon is `capacity + local`.
     pub capacity: u32,
     pub vanilla_size: (u32, u32),
     /// (local index, preview handle) for each custom icon in the working folder.
@@ -26,27 +32,43 @@ pub struct ImageEditor {
 }
 
 impl ImageEditor {
-    fn icons_dir() -> PathBuf {
-        crate::assets::working_root().join(crate::assets::ICONS_DIR)
+    pub fn icons_dir(&self) -> PathBuf {
+        self.base_dir.join(crate::assets::ICONS_DIR)
     }
+
     fn items_xnb(game_path: &Path) -> PathBuf {
         game_path.join("Content").join("gfx").join("items.xnb")
     }
 
-    pub fn ensure_loaded(&mut self, ctx: &egui::Context, game_path: &Path) {
+    pub fn ensure_loaded(
+        &mut self,
+        ctx: &egui::Context,
+        game_path: &Path,
+        game: Game,
+        base_dir: &Path,
+    ) {
         if self.loaded {
             return;
         }
         self.loaded = true;
+        self.game = Some(game);
+        self.base_dir = base_dir.to_path_buf();
         self.reload(ctx, game_path);
     }
 
     pub fn reload(&mut self, ctx: &egui::Context, game_path: &Path) {
+        let game = self.game.unwrap_or(Game::Sas2);
         match load_texture_from_path(Self::items_xnb(game_path).to_str().unwrap_or("")) {
             Ok(img) => {
                 self.vanilla_size = (img.width(), img.height());
-                let rows = (img.height() / TILE).max(1);
-                self.capacity = rows * COLS;
+                self.capacity = match game {
+                    Game::Sas1 => {
+                        let blocks = ((img.width() + 2047) / 2048).max(1);
+                        let rows = (img.height() / TILE).max(1);
+                        blocks * rows * 16
+                    }
+                    Game::Sas2 => (img.height() / TILE).max(1) * COLS,
+                };
             }
             Err(e) => {
                 self.status = Some(format!("Could not read items.xnb: {}", e));
@@ -55,10 +77,10 @@ impl ImageEditor {
         }
 
         self.icons.clear();
-        let mut found = icon_indices(&Self::icons_dir());
+        let mut found = icon_indices(&self.icons_dir());
         found.sort();
         for index in found {
-            let png = Self::icons_dir().join(format!("{}.png", index));
+            let png = self.icons_dir().join(format!("{}.png", index));
             if let Ok(img) = image::open(&png) {
                 let rgba = img.to_rgba8();
                 let (w, h) = (rgba.width() as usize, rgba.height() as usize);
@@ -91,7 +113,7 @@ impl ImageEditor {
         let local = self
             .next_free_local()
             .ok_or("No free custom-icon slots left")?;
-        let dir = Self::icons_dir();
+        let dir = self.icons_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create icons dir: {}", e))?;
         let img = image::open(src).map_err(|e| format!("Failed to read image: {}", e))?;
         let icon = image::imageops::resize(&img.to_rgba8(), TILE, TILE, FilterType::Lanczos3);
@@ -102,7 +124,7 @@ impl ImageEditor {
     }
 
     pub fn delete_icon(&mut self, ctx: &egui::Context, game_path: &Path, local: i32) {
-        let png = Self::icons_dir().join(format!("{}.png", local));
+        let png = self.icons_dir().join(format!("{}.png", local));
         let _ = std::fs::remove_file(&png);
         self.reload(ctx, game_path);
     }
@@ -156,4 +178,53 @@ pub fn build_custom_atlas(icons_dir: &Path, dest: &Path) -> Result<(), String> {
         .save(dest)
         .map_err(|e| format!("Failed to write custom atlas: {}", e))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("sas_resalinated_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn custom_atlas_places_icons_on_a_32_column_grid() {
+        let dir = temp_dir("custom_atlas");
+        let icons = dir.join(crate::assets::ICONS_DIR);
+        std::fs::create_dir_all(&icons).unwrap();
+        image::RgbaImage::from_pixel(128, 128, image::Rgba([255, 0, 0, 255]))
+            .save(icons.join("0.png"))
+            .unwrap();
+        image::RgbaImage::from_pixel(128, 128, image::Rgba([0, 255, 0, 255]))
+            .save(icons.join("33.png"))
+            .unwrap();
+        let dest = dir.join("custom_items.png");
+
+        build_custom_atlas(&icons, &dest).unwrap();
+
+        let atlas = image::open(&dest).unwrap().to_rgba8();
+        assert_eq!(atlas.dimensions(), (COLS * TILE, 2 * TILE));
+        assert_eq!(atlas.get_pixel(0, 0), &image::Rgba([255, 0, 0, 255]));
+        assert_eq!(atlas.get_pixel(TILE, TILE), &image::Rgba([0, 255, 0, 255]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_icon_folder_removes_the_atlas() {
+        let dir = temp_dir("empty_atlas");
+        let icons = dir.join(crate::assets::ICONS_DIR);
+        std::fs::create_dir_all(&icons).unwrap();
+        let dest = dir.join("custom_items.png");
+        std::fs::write(&dest, b"stale").unwrap();
+
+        build_custom_atlas(&icons, &dest).unwrap();
+
+        assert!(!dest.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
