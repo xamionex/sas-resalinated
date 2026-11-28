@@ -66,6 +66,7 @@ pub fn game_icon_groups(
                         extra_lines: 0,
                     })
                     .collect(),
+                ..Default::default()
             }
         })
         .collect()
@@ -157,6 +158,7 @@ pub fn show(
                             groups.push(TileGroup {
                                 title: group.title.clone(),
                                 entries,
+                                ..Default::default()
                             });
                         }
                     }
@@ -173,6 +175,7 @@ pub fn show(
                                 display_name: "Current icon".to_string(),
                                 extra_lines: 0,
                             }],
+                            ..Default::default()
                         });
                         used.insert(current);
                     }
@@ -195,6 +198,7 @@ pub fn show(
                             groups.push(TileGroup {
                                 title: format!("Unused icons ({})", unused.len()),
                                 entries: unused,
+                                ..Default::default()
                             });
                         }
                     }
@@ -231,6 +235,7 @@ pub fn show(
                                         extra_lines: 0,
                                     })
                                     .collect(),
+                                ..Default::default()
                             });
                         }
                     }

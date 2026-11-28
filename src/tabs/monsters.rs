@@ -890,7 +890,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         extra_lines: if app.monster_disabled.contains(&def.name) { 1 } else { 0 },
                     })
                     .collect();
-                crate::tabs::monster_grid::TileGroup { title, entries }
+                crate::tabs::monster_grid::TileGroup { title, entries, ..Default::default() }
             })
             .collect();
         // Look up what each tile draws by monster index.
@@ -3118,6 +3118,7 @@ pub mod sas1 {
                 .map(|title| TileGroup {
                     title: title.to_string(),
                     entries: grouped.remove(title).unwrap_or_default(),
+                    ..Default::default()
                 })
                 .collect();
 

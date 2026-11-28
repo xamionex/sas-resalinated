@@ -3053,7 +3053,11 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup { title, entries }
+                TileGroup {
+                    title,
+                    entries,
+                    ..Default::default()
+                }
             })
             .collect();
 
@@ -3199,7 +3203,11 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup { title, entries }
+                TileGroup {
+                    title,
+                    entries,
+                    ..Default::default()
+                }
             })
             .collect();
 
@@ -3458,7 +3466,11 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup { title, entries }
+                TileGroup {
+                    title,
+                    entries,
+                    ..Default::default()
+                }
             })
             .collect();
 

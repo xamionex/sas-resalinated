@@ -594,7 +594,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             let note = entry_note(entry, area);
                             let item_size = metrics.tile_size(
                                 &entry.display,
-                                !entry.texture.is_empty(),
                                 if note.is_some() { 1 } else { 0 },
                             );
                             let start = x;

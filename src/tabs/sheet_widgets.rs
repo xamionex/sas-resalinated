@@ -119,7 +119,7 @@ pub fn sheet_viewer(
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible)
-        .show(ui, |ui| {
+        .show_viewport(ui, |ui, viewport| {
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             let image_rect = Rect::from_min_size(rect.min, image_size);
 
@@ -131,9 +131,26 @@ pub fn sheet_viewer(
             let to_screen =
                 |x: f32, y: f32| Pos2::new(rect.min.x + x * zoom, rect.min.y + y * zoom);
 
+            // Source-space area under the scroll viewport, with a small overscan so partially
+            // visible cells and their outlines are still drawn.
+            let view_min = (viewport.min - rect.min) / zoom;
+            let view_max = (viewport.max - rect.min) / zoom;
+            let visible = Rect::from_min_max(
+                Pos2::new(view_min.x, view_min.y),
+                Pos2::new(view_max.x, view_max.y),
+            )
+            .expand(8.0);
+
             for cell in cells {
                 let (sx, sy, sw, sh) = cell.rect;
                 if sw <= 0 || sh <= 0 {
+                    continue;
+                }
+                let source_rect = Rect::from_min_max(
+                    Pos2::new(sx as f32, sy as f32),
+                    Pos2::new((sx + sw) as f32, (sy + sh) as f32),
+                );
+                if !visible.intersects(source_rect) {
                     continue;
                 }
                 let cell_rect = Rect::from_min_max(

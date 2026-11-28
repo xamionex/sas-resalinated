@@ -363,6 +363,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         groups.push(TileGroup {
             title: format!("{} ({})", title, list.len()),
             entries,
+            ..Default::default()
         });
         base += list.len();
     }
@@ -392,6 +393,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         groups.push(TileGroup {
             title: format!("{} ({})", group, entries.len()),
             entries,
+            ..Default::default()
         });
     }
 

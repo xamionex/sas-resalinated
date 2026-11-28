@@ -115,8 +115,9 @@ For Linux and Windows release zips:
 
     ./build_and_zip.sh
 
-The local `Cargo.toml` uses path dependencies on `../sas-parser` and `../sas-ui-theme`. Replace
-them with the git URLs when building a standalone checkout.
+The `Cargo.toml` uses git dependencies on `sas-parser` and `sas-ui` with local `[patch]`
+blocks pointing at `../sas-parser` and `../sas-ui` for development. Comment out the patches
+when building a standalone checkout.
 
 ## Run
 

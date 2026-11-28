@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 sas-parser = { git = "https://github.com/xamionex/sas-parser.git" }
-sas-ui-theme = { git = "https://github.com/xamionex/sas-ui-theme.git" }
+sas-ui = { git = "https://github.com/xamionex/sas-ui.git" }
 eframe = { version = "0.36.2", features = ["glow"] }
 rfd = "0.18.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -25,8 +25,8 @@ winres = "0.1.12"
 [patch."https://github.com/xamionex/sas-parser.git"]
 sas-parser = { path = "../sas-parser" }
 
-[patch."https://github.com/xamionex/sas-ui-theme.git"]
-sas-ui-theme = { path = "../sas-ui-theme" }
+[patch."https://github.com/xamionex/sas-ui.git"]
+sas-ui = { path = "../sas-ui" }
 
 [profile.release]
 opt-level = "z"
