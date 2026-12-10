@@ -33,9 +33,6 @@ for edition in sas1 sas2; do
     x86_64-w64-mingw32-strip "$WIN_BIN"
 
     mkdir -p "staging/$edition/win" "staging/$edition/linux"
-    for stage in "staging/$edition/win" "staging/$edition/linux"; do
-        cp README.md LICENSE "$stage/"
-    done
     cp "$WIN_BIN" "staging/$edition/win/"
     cp "$LINUX_BIN" "staging/$edition/linux/"
 

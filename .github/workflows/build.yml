@@ -95,7 +95,6 @@ jobs:
 
             New-Item -ItemType Directory -Force -Path $stage | Out-Null
             Copy-Item $binPath -Destination $stage
-            Copy-Item "README.md", "LICENSE" -Destination $stage
 
             Push-Location $stage
             7z a -tzip -mx=9 -mpass=15 (Join-Path $root $zipName) * | Out-Null
