@@ -25,7 +25,6 @@ jobs:
           - os: windows-latest
             platform: windows
             target: x86_64-pc-windows-msvc
-            bin: ".exe"
 
           - os: macos-latest
             platform: macos
@@ -59,35 +58,49 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      - name: Build (Linux)
+      - name: Build sas1 edition (Linux)
         if: matrix.platform == 'linux'
-        run: cargo zigbuild --release --target ${{ matrix.zig_target }}
+        run: cargo zigbuild --release --target ${{ matrix.zig_target }} --bin sas1-resalinated
 
-      - name: Build (Windows/macOS)
+      - name: Build sas2 edition (Linux)
+        if: matrix.platform == 'linux'
+        run: cargo zigbuild --release --target ${{ matrix.zig_target }} --bin sas2-resalinated
+
+      - name: Build sas1 edition (Windows/macOS)
         if: matrix.platform != 'linux'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --target ${{ matrix.target }} --bin sas1-resalinated
 
-      - name: Strip binary
+      - name: Build sas2 edition (Windows/macOS)
+        if: matrix.platform != 'linux'
+        run: cargo build --release --target ${{ matrix.target }} --bin sas2-resalinated
+
+      - name: Strip binaries
         if: matrix.platform != 'windows'
-        run: strip "target/${{ matrix.target }}/release/${{ github.event.repository.name }}"
+        run: |
+          strip "target/${{ matrix.target }}/release/sas1-resalinated"
+          strip "target/${{ matrix.target }}/release/sas2-resalinated"
 
-      - name: Package Standard ZIP (Ultra Compression)
+      - name: Package edition ZIPs (Ultra Compression)
         shell: pwsh
         run: |
-          $name = "${{ github.event.repository.name }}"
-          $binName = if ("${{ matrix.platform }}" -eq "windows") { "$name.exe" } else { "$name" }
-          $binPath = "target/${{ matrix.target }}/release/$binName"
-          $zipName = "$name-${{ matrix.platform }}.zip"
+          $platform = "${{ matrix.platform }}"
+          $exe = if ($platform -eq "windows") { ".exe" } else { "" }
+          $root = (Get-Location).Path
 
-          New-Item -ItemType Directory -Force staging | Out-Null
-          Copy-Item $binPath -Destination "staging/$binName"
+          foreach ($edition in @("sas1", "sas2")) {
+            $binName = "$edition-resalinated"
+            $binPath = "target/${{ matrix.target }}/release/$binName$exe"
+            $zipName = "$binName-$platform.zip"
+            $stage = "staging/$edition"
 
-          Get-ChildItem -Path "." -Include "README*", "LICENSE*" -File |
-            Copy-Item -Destination "staging/" -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Copy-Item $binPath -Destination $stage
+            Copy-Item "README.md", "LICENSE" -Destination $stage
 
-          Push-Location staging
-          7z a -tzip -mx=9 -mpass=15 "../$zipName" *
-          Pop-Location
+            Push-Location $stage
+            7z a -tzip -mx=9 -mpass=15 (Join-Path $root $zipName) * | Out-Null
+            Pop-Location
+          }
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
