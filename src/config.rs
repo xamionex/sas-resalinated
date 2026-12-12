@@ -62,10 +62,11 @@ pub struct ResalinatedConfig {
     #[serde(default = "default_true")]
     pub save_window_position: bool,
 
-    /// On Wayland, run through XWayland so the window position can be saved.
-    /// Native Wayland does not let clients read their own position, this only matters on Wayland sessions and is off by default.
+    /// Force the app through XWayland on Wayland so window position saving works.
+    /// Native Wayland cannot query the window position in the current winit version.
+    /// Off by default.
     #[serde(default)]
-    pub force_x11_for_position: bool,
+    pub force_x11: bool,
 
     /// Remember and restore the window state (maximized) on startup.
     #[serde(default = "default_true")]
@@ -132,7 +133,7 @@ impl Default for ResalinatedConfig {
             auto_type_fields: true,
             ignore_overwrite_warning: false,
             save_window_position: true,
-            force_x11_for_position: false,
+            force_x11: false,
             save_window_state: true,
             window_pos: None,
             window_size: None,

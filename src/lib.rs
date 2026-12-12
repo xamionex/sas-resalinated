@@ -87,11 +87,11 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
         ..Default::default()
     };
 
-    // On Wayland, winit cannot query the window position, so position saving would never work.
-    // When the user opts in (force_x11_for_position) and an X11 display (XWayland) is available, force the X11 backend so position can be saved and restored.
+    // Native Wayland cannot query the window position in the current winit version. When position
+    // saving is on, force_x11 is on and XWayland is available, use X11 so position can be saved.
     #[cfg(target_os = "linux")]
     if config.save_window_position
-        && config.force_x11_for_position
+        && config.force_x11
         && std::env::var("WAYLAND_DISPLAY").is_ok()
         && std::env::var("DISPLAY").is_ok()
     {

@@ -134,3 +134,5 @@ or when it returns to the main menu. Restart the game or return to the main menu
   counts required by the new category.
 - SaS1 `master.zcm` uses the simpler cell format without subflags; SaS2 keeps its subflag format.
 - XNB loading supports DXT1, DXT3 and DXT5 textures.
+- On Wayland, enable `Force XWayland on Wayland` in Settings if the saved window position is not
+  restored. Native Wayland cannot query the window position with the current UI library.

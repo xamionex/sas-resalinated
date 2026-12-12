@@ -2727,16 +2727,28 @@ impl ResalinatedApp {
                     }
                     if ui
                         .checkbox(
-                            &mut self.config.force_x11_for_position,
-                            "Force XWayland for position saving (Wayland only)",
+                            &mut self.config.force_x11,
+                            "Force XWayland on Wayland (window position)",
                         )
                         .on_hover_text(
-                            "Native Wayland cannot read the window position. \
-                             Enabling this runs the app through XWayland so the position can be saved",
+                            "Native Wayland cannot query the window position in the current UI \
+                             library. Enable this to run the app through XWayland so the saved \
+                             window position can be restored. May affect fractional scaling.",
                         )
                         .changed()
                     {
                         self.config_save_timer = 0.1;
+                    }
+                    #[cfg(target_os = "linux")]
+                    if self.config.save_window_position
+                        && self.config.force_x11
+                        && std::env::var("WAYLAND_DISPLAY").is_ok()
+                        && std::env::var("DISPLAY").is_err()
+                    {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "XWayland is not available. Disable Force XWayland or install XWayland.",
+                        );
                     }
                     if ui
                         .checkbox(
