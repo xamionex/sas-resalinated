@@ -3741,8 +3741,8 @@ pub mod sas1 {
                     "Custom material choices, counts and salt costs are applied by SaS1Resalter. Without the updated plugin the game uses its hardcoded tier materials and costs.",
                 );
                 if custom
-                    && let Some(root) = state.root.as_ref()
-                    && !crate::sas1_resalinated::loader_installed(root)
+                    && state.root.is_some()
+                    && !state.loader_installed_cached()
                 {
                     ui.colored_label(
                         egui::Color32::YELLOW,

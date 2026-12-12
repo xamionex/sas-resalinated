@@ -137,12 +137,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             }
         });
         if app.active_game == Some(sas_parser::Game::Sas1) {
-            let installed = app
-                .sas1
-                .root
-                .as_deref()
-                .map(crate::sas1_resalinated::loader_installed)
-                .unwrap_or(false);
+            let installed = app.sas1.loader_installed_cached();
             if !installed {
                 ui.colored_label(
                     egui::Color32::YELLOW,

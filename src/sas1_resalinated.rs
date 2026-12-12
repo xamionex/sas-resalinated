@@ -87,6 +87,10 @@ pub struct NewUpgradeMaterialState {
 
 pub struct Sas1State {
     pub root: Option<PathBuf>,
+    /// True when the loader plugin DLL was found in the game's BepInEx plugins folder.
+    pub loader_installed: bool,
+    /// Last time the loader plugin presence was checked, used to refresh the cached value.
+    pub loader_checked: Option<std::time::Instant>,
     /// True when editing the legacy Classic data set. Enhanced is the default.
     pub classic: bool,
     /// Data folder of the loaded loot catalog.
@@ -221,6 +225,8 @@ impl Default for Sas1State {
     fn default() -> Self {
         Sas1State {
             root: None,
+            loader_installed: false,
+            loader_checked: None,
             classic: false,
             loot_variant: "enhanced",
             monster_variant: "enhanced",
@@ -325,10 +331,30 @@ pub fn loader_root(game_root: &Path) -> PathBuf {
 }
 
 /// True when the loader plugin is installed in the game's BepInEx plugins folder.
+/// BepInEx scans plugin subfolders, so an install inside e.g. BepInEx/plugins/SaS1Resalter counts.
 pub fn loader_installed(game_root: &Path) -> bool {
-    game_root
-        .join("BepInEx/plugins/amione.SaS1Resalter.dll")
-        .exists()
+    fn contains_loader(dir: &Path) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() && contains_loader(&entry.path()) {
+                return true;
+            } else if file_type.is_file()
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("amione.SaS1Resalter.dll")
+            {
+                return true;
+            }
+        }
+        false
+    }
+    contains_loader(&game_root.join("BepInEx/plugins"))
 }
 fn variant_name(classic: bool) -> &'static str {
     if classic { "classic" } else { "enhanced" }
@@ -731,6 +757,8 @@ impl Sas1State {
         self.vanilla_dialog = dialog;
         self.renderer = Some(SpriteRenderer::new(root, sheets));
         self.root = Some(root.to_path_buf());
+        self.loader_installed = loader_installed(root);
+        self.loader_checked = Some(std::time::Instant::now());
         self.classic = classic;
         self.loot_variant = loot_variant;
         self.monster_variant = monster_variant;
@@ -813,6 +841,22 @@ impl Sas1State {
             Ok(atlas) => self.item_atlas = Some(atlas),
             Err(error) => self.status = format!("Item atlas: {error}"),
         }
+    }
+
+    /// Cached loader presence. Rechecks a few seconds after the last check so installing the
+    /// plugin while the editor is open clears the warning without a restart.
+    pub fn loader_installed_cached(&mut self) -> bool {
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        if self
+            .loader_checked
+            .is_none_or(|checked| checked.elapsed().as_secs() >= 2)
+        {
+            self.loader_installed = loader_installed(&root);
+            self.loader_checked = Some(std::time::Instant::now());
+        }
+        self.loader_installed
     }
 
     fn finish_override(&mut self, root: &Path, path: PathBuf) {
@@ -1709,6 +1753,22 @@ mod tests {
         assert_eq!(rule.levels[0].material, "white_nova");
         assert_eq!(rule.levels[0].count, 9);
         assert_eq!(rule.levels[0].salt, 9);
+    }
+
+    #[test]
+    fn loader_installed_finds_the_plugin_anywhere_under_plugins() {
+        let dir = std::env::temp_dir().join(format!("sas1-loader-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let nested = dir.join("BepInEx/plugins/SaS1Resalter");
+        fs::create_dir_all(&nested).unwrap();
+
+        assert!(!loader_installed(&dir));
+
+        // BepInEx scans plugin subfolders, and Windows file names are case-insensitive.
+        fs::write(nested.join("AMIONE.SaS1RESALTER.DLL"), b"dll").unwrap();
+        assert!(loader_installed(&dir));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
