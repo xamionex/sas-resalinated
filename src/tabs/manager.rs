@@ -101,6 +101,25 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     }
                 }
             }
+            if app.active_game == Some(sas_parser::Game::Sas1)
+                && ui
+                    .button("Import Desalinated Folder")
+                    .on_hover_text(
+                        "Read a Desalinated 3.0 or 2.1 mod folder into a new SaS1 preset",
+                    )
+                    .clicked()
+                && let Some(path) = rfd::FileDialog::new().pick_folder()
+            {
+                match crate::desalinated_import::import_folder_into_preset(app, &path) {
+                    Ok(folder) => {
+                        app.error_message = None;
+                        app.manager_selected_available = None;
+                        app.manager_selected_enabled = None;
+                        let _ = folder;
+                    }
+                    Err(error) => app.error_message = Some(error),
+                }
+            }
         });
 
     // Save left panel width
@@ -118,6 +137,19 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         )
         .show(ui, |ui| {
         ui.heading("Enabled Presets (ordered)");
+        if let Some(report) = app.desalinated_import_report.clone() {
+            egui::CollapsingHeader::new("Desalinated import report")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(report).monospace())
+                            .wrap_mode(egui::TextWrapMode::Wrap),
+                    );
+                    if ui.button("Close report").clicked() {
+                        app.desalinated_import_report = None;
+                    }
+                });
+        }
 
         ui.horizontal(|ui| {
             if ui.button("Apply Now").clicked() {

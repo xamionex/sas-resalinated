@@ -13,6 +13,7 @@ pub mod charclass;
 pub mod character_sheet;
 pub mod charm_boost;
 pub mod config;
+pub mod desalinated_import;
 pub mod globals;
 pub mod hit_table_defaults;
 pub mod image_editor;

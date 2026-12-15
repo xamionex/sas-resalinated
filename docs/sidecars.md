@@ -397,6 +397,14 @@ the previous valid data on parse errors, resolves named groups against the loade
 catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
 upgrade compare preview.
 
+## Desalinated importer
+
+Manager -> Import Desalinated Folder reads a Desalinated 3.0 or 2.1 gamedata folder and creates
+a new available SaS1 preset. It maps the SJSON files into the sidecars documented here,
+converts loot and skill tree data to their binary formats, and writes unsupported keys into an
+import report shown in Manager. Credentials are not read; only the local mod data folder is
+used.
+
 ## item_ext.json (schema version 1)
 
 Extended item fields and affix lists keyed by the loot item's internal name. The `fields` map

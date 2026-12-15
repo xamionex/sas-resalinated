@@ -359,6 +359,7 @@ pub struct ResalinatedApp {
     pub character_sheet: sas_parser::sidecars::CharacterSheetFile,
     pub character_sheet_ui: crate::tabs::character_sheet::CharacterSheetUi,
     pub item_ext: sas_parser::sidecars::ItemExtFile,
+    pub desalinated_import_report: Option<String>,
 }
 
 impl ResalinatedApp {
@@ -518,6 +519,7 @@ impl ResalinatedApp {
             character_sheet: sas_parser::sidecars::CharacterSheetFile::default(),
             character_sheet_ui: crate::tabs::character_sheet::CharacterSheetUi::default(),
             item_ext: sas_parser::sidecars::ItemExtFile::default(),
+            desalinated_import_report: None,
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -585,6 +587,7 @@ impl ResalinatedApp {
         self.character_sheet = Default::default();
         self.character_sheet_ui = Default::default();
         self.item_ext = Default::default();
+        self.desalinated_import_report = None;
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
