@@ -51,6 +51,7 @@ pub struct SpellEditorState {
     pub add_menu: Option<AddMenuState>,
     pub buffers: HashMap<String, String>,
     pub field_errors: HashMap<String, String>,
+    pub asset_warnings: Vec<String>,
     pub highlight_modified: bool,
     pub history: EditHistory,
     pub pending_undo: bool,
@@ -85,6 +86,7 @@ impl Default for SpellEditorState {
             add_menu: None,
             buffers: HashMap::new(),
             field_errors: HashMap::new(),
+            asset_warnings: Vec::new(),
             highlight_modified: true,
             history: EditHistory::default(),
             pending_undo: false,
@@ -3070,6 +3072,7 @@ fn overlay_ui(
     let validation = validate_graph_script(script);
     let mut error_lines: Vec<String> = validation.iter().map(|e| e.message.clone()).collect();
     error_lines.extend(state.field_errors.values().cloned());
+    error_lines.extend(state.asset_warnings.iter().cloned());
     let modified = {
         let snapshot_graph = current_snapshot_graph(state.snapshot.as_ref(), state);
         if let Some((graph, _)) = current_graph(script, state) {
@@ -3236,6 +3239,8 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
         app.spell_editor.dry_log.clear();
         app.spell_editor.status = None;
     }
+    app.spell_editor.asset_warnings =
+        crate::script::graph_validate::asset_reference_warnings(&script, &app.spell_assets);
     app.spell_editor
         .history
         .set_limit(app.config.spell_editor_history_limit);

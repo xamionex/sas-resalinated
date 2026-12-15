@@ -338,10 +338,101 @@ fn validate_expr(
     }
 }
 
+/// Non-blocking script asset reference warnings shown in the spell editor.
+pub fn asset_reference_warnings(
+    script: &GraphScript,
+    assets: &crate::spell_assets::SpellAssetsFile,
+) -> Vec<String> {
+    fn check_expr(
+        expr: &Expr,
+        assets: &crate::spell_assets::SpellAssetsFile,
+        out: &mut Vec<String>,
+    ) {
+        match expr {
+            Expr::Call { name, args } => {
+                if name == "spawn_effect" {
+                    if let Some(Expr::Str { value }) = args.first() {
+                        if !value.is_empty() && !assets.sheets.contains_key(value) {
+                            let message = format!(
+                                "spawn_effect: '{}' is not in spell_assets.json; the vanilla effect fallback will be used",
+                                value
+                            );
+                            if !out.contains(&message) {
+                                out.push(message);
+                            }
+                        }
+                    }
+                }
+                for arg in args {
+                    check_expr(arg, assets, out);
+                }
+            }
+            Expr::List { items } => {
+                for item in items {
+                    check_expr(item, assets, out);
+                }
+            }
+            Expr::Unary { expr, .. } => check_expr(expr, assets, out),
+            Expr::Binary { left, right, .. } => {
+                check_expr(left, assets, out);
+                check_expr(right, assets, out);
+            }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                check_expr(cond, assets, out);
+                check_expr(then_expr, assets, out);
+                check_expr(else_expr, assets, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut graphs: Vec<&NodeGraph> = vec![&script.graph];
+    for function in script.functions.values() {
+        graphs.push(&function.graph);
+    }
+    for graph in graphs {
+        for node in graph.nodes.values() {
+            if node.kind == NodeKind::Call && node.function == "spawn_effect" {
+                if let Some(Expr::Str { value }) = node.inputs.get("arg0") {
+                    if !value.is_empty() && !assets.sheets.contains_key(value) {
+                        let message = format!(
+                            "spawn_effect: '{}' is not in spell_assets.json; the vanilla effect fallback will be used",
+                            value
+                        );
+                        if !out.contains(&message) {
+                            out.push(message);
+                        }
+                    }
+                }
+            }
+            for expr in node.inputs.values() {
+                check_expr(expr, assets, &mut out);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::script::parse_script;
+
+    #[test]
+    fn asset_warnings_report_unknown_spawn_effect_sheet() {
+        let source = "event cast:\n  spawn_effect(\"my_sheet\", 0, 0, 0, 1)\n  spawn_effect(\"missing_sheet\", 0, 0, 0, 1)\n";
+        let legacy = parse_script("s", "S", source).unwrap();
+        let script = migrate_legacy_script("s", "S", &legacy);
+        let mut assets = crate::spell_assets::SpellAssetsFile::default();
+        assets.sheets.insert("my_sheet".into(), crate::spell_assets::SpellSheet::default());
+        let warnings = asset_reference_warnings(&script, &assets);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("missing_sheet"));
+    }
 
     #[test]
     fn migrated_script_validates() {

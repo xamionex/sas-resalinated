@@ -4267,4 +4267,100 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn spell_asset_sidecars_merge_apply_and_remove_stale_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "resalinated-spell-assets-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("Loot/data")).unwrap();
+        let presets = dir.join("presets");
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.active_game = Some(Game::Sas2);
+        app.game_path = Some(game.clone());
+        app.preset_manager = PresetManager::new_at(Game::Sas2, presets.clone());
+
+        let mut textures = crate::spell_assets::TextureListFile::default();
+        textures.textures.insert(
+            "sheet_tex".into(),
+            crate::spell_assets::TextureEntry {
+                file: "sheet_tex".into(),
+                description: "sheet texture".into(),
+            },
+        );
+        let mut assets = crate::spell_assets::SpellAssetsFile::default();
+        assets.sheets.insert(
+            "burst".into(),
+            crate::spell_assets::SpellSheet {
+                texture: "sheet_tex".into(),
+                fps: 10.0,
+                looping: false,
+                cells: vec![crate::spell_assets::SpellSheetCell {
+                    name: "0".into(),
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 8,
+                    origin_x: 4.0,
+                    origin_y: 4.0,
+                }],
+            },
+        );
+        app.preset_manager
+            .save_preset_file(
+                "P1",
+                crate::spell_assets::SPELL_ASSETS_FILE,
+                &serde_json::to_vec(&assets).unwrap(),
+            )
+            .unwrap();
+        app.preset_manager
+            .save_preset_file(
+                "P1",
+                crate::spell_assets::TEXTURE_LIST_FILE,
+                &serde_json::to_vec(&textures).unwrap(),
+            )
+            .unwrap();
+        app.preset_manager.enable_preset("P1");
+
+        let mut disabled_assets = crate::spell_assets::SpellAssetsFile::default();
+        disabled_assets.sheets.insert("disabled".into(), crate::spell_assets::SpellSheet::default());
+        app.preset_manager
+            .save_preset_file(
+                "P2",
+                crate::spell_assets::SPELL_ASSETS_FILE,
+                &serde_json::to_vec(&disabled_assets).unwrap(),
+            )
+            .unwrap();
+
+        let (merged_textures, merged_assets) = app.merged_asset_sidecars().unwrap();
+        assert!(merged_textures.textures.contains_key("sheet_tex"));
+        assert!(merged_assets.sheets.contains_key("burst"));
+        assert!(!merged_assets.sheets.contains_key("disabled"));
+
+        let config_dir = game.join("BepInEx/config/amione.SaS2Resalter");
+        app.write_asset_sidecars(&config_dir, &merged_textures, &merged_assets)
+            .unwrap();
+        assert!(config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL).exists());
+        assert!(config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL).exists());
+        assert!(!game.join("Loot/data/loot.zls").exists());
+
+        let loaded = crate::spell_assets::load_spell_assets(
+            &config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL),
+        )
+        .unwrap();
+        assert!(loaded.sheets.contains_key("burst"));
+
+        app.write_asset_sidecars(
+            &config_dir,
+            &crate::spell_assets::TextureListFile::default(),
+            &crate::spell_assets::SpellAssetsFile::default(),
+        )
+        .unwrap();
+        assert!(!config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL).exists());
+        assert!(!config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
