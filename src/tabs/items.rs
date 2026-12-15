@@ -2600,10 +2600,16 @@ pub mod sas1 {
     use sas_parser::Game;
     use sas_parser::sas1::catalog::{LootDef, upgrade_path_count, value_count};
     use sas_parser::sas1::loot_names;
+    use sas_parser::sidecars::ItemExtFile;
     use std::collections::{HashMap, HashSet};
 
     impl Sas1State {
-        pub fn show_items(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+        pub fn show_items(
+            &mut self,
+            ui: &mut Ui,
+            config: &ResalinatedConfig,
+            item_ext: &mut ItemExtFile,
+        ) {
             if self.loot.is_none() {
                 ui.label("Load the game folder first.");
                 return;
@@ -2681,7 +2687,7 @@ pub mod sas1 {
                     if self.item_selected_many.len() > 1 {
                         self.show_items_multi_edit(ui, config);
                     } else {
-                        self.show_item_details(ui, config);
+                        self.show_item_details(ui, config, item_ext);
                     }
                 });
 
@@ -2694,7 +2700,7 @@ pub mod sas1 {
             if let Some(loot) = self.loot.as_ref() {
                 for (category_index, category) in loot.categories.iter().enumerate() {
                     for (position, item) in category.items.iter().enumerate() {
-                        if !self.item_matches_filter(item, &filter) {
+                        if !self.item_matches_filter(item, &filter, item_ext) {
                             continue;
                         }
                         let Some(flat_id) = loot.flat_id(category_index, position) else {
@@ -2706,7 +2712,7 @@ pub mod sas1 {
                         if disabled {
                             disabled_ids.insert(flat_id);
                         }
-                        if self.item_is_modified(item) {
+                        if self.item_is_modified(item, item_ext) {
                             modified_ids.insert(flat_id);
                         }
                         grouped
@@ -2923,7 +2929,12 @@ pub mod sas1 {
             }
         }
 
-        fn item_matches_filter(&self, item: &LootDef, filter: &str) -> bool {
+        fn item_matches_filter(
+            &self,
+            item: &LootDef,
+            filter: &str,
+            item_ext: &ItemExtFile,
+        ) -> bool {
             if !filter.is_empty() {
                 let matches_name = item.name.to_lowercase().contains(filter);
                 let matches_title = item
@@ -2935,12 +2946,15 @@ pub mod sas1 {
                 }
             }
             if self.item_show_modified {
-                return self.item_is_modified(item);
+                return self.item_is_modified(item, item_ext);
             }
             true
         }
 
-        fn item_is_modified(&self, item: &LootDef) -> bool {
+        fn item_is_modified(&self, item: &LootDef, item_ext: &ItemExtFile) -> bool {
+            if item_ext.items.contains_key(&item.name) {
+                return true;
+            }
             match self.vanilla_loot_index.get(&item.name) {
                 Some(&(category, position)) => self
                     .vanilla_loot
@@ -3165,7 +3179,12 @@ pub mod sas1 {
             }
         }
 
-        fn show_item_details(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+        fn show_item_details(
+            &mut self,
+            ui: &mut Ui,
+            config: &ResalinatedConfig,
+            item_ext: &mut ItemExtFile,
+        ) {
             let Some(flat_id) = self.item_selected else {
                 ui.label("Select an item.");
                 return;
@@ -3176,6 +3195,7 @@ pub mod sas1 {
             };
             let is_vanilla = self.vanilla_loot_index.get(&source.name).copied();
             let vanilla = self.vanilla_item(&source.name).cloned();
+            let source_name = source.name.clone();
             let mut def = source;
             let mut move_to: Option<usize> = None;
             let mut reset = false;
@@ -3664,6 +3684,28 @@ pub mod sas1 {
                     });
 
                     ui.separator();
+                    let mut ext = item_ext
+                        .items
+                        .get(&source_name)
+                        .cloned()
+                        .unwrap_or_default();
+                    crate::tabs::item_ext::show_section(ui, &def, &mut ext);
+                    if ext.fields.is_empty() && ext.affixes.is_empty() {
+                        item_ext.items.remove(&source_name);
+                    } else {
+                        item_ext.items.insert(source_name.clone(), ext);
+                    }
+                    if item_ext
+                        .items
+                        .get(&source_name)
+                        .is_some_and(|ext| !ext.fields.is_empty() || !ext.affixes.is_empty())
+                    {
+                        ui.colored_label(
+                            crate::tabs::utils::CHANGED_COLOR,
+                            "Item extension modified",
+                        );
+                    }
+                    ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("Clone").clicked() {
                             clone = true;
@@ -3694,6 +3736,13 @@ pub mod sas1 {
                 }
             }
 
+            let final_name = def.name.clone();
+            if final_name != source_name
+                && let Some(ext) = item_ext.items.remove(&source_name)
+                && (!ext.fields.is_empty() || !ext.affixes.is_empty())
+            {
+                item_ext.items.insert(final_name, ext);
+            }
             if let Some((category, position)) = self.item_position(flat_id)
                 && let Some(loot) = self.loot.as_mut()
                 && position < loot.categories[category].items.len()

@@ -358,6 +358,7 @@ pub struct ResalinatedApp {
     pub hit_table_ui: crate::tabs::hit_table::HitTableUi,
     pub character_sheet: sas_parser::sidecars::CharacterSheetFile,
     pub character_sheet_ui: crate::tabs::character_sheet::CharacterSheetUi,
+    pub item_ext: sas_parser::sidecars::ItemExtFile,
 }
 
 impl ResalinatedApp {
@@ -516,6 +517,7 @@ impl ResalinatedApp {
             hit_table_ui: crate::tabs::hit_table::HitTableUi::default(),
             character_sheet: sas_parser::sidecars::CharacterSheetFile::default(),
             character_sheet_ui: crate::tabs::character_sheet::CharacterSheetUi::default(),
+            item_ext: sas_parser::sidecars::ItemExtFile::default(),
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -582,6 +584,7 @@ impl ResalinatedApp {
         self.hit_table_ui = Default::default();
         self.character_sheet = Default::default();
         self.character_sheet_ui = Default::default();
+        self.item_ext = Default::default();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
@@ -1590,7 +1593,7 @@ impl ResalinatedApp {
 
     /// Planned sidecar files that flow through presets and Apply. Relative path is both the
     /// preset path and the loader config path.
-    const GENERIC_SIDECARS: [&'static str; 2] = ["item_ext.json", "randomizer.json"];
+    const GENERIC_SIDECARS: [&'static str; 1] = ["randomizer.json"];
 
     fn merge_generic_value(base: &mut serde_json::Value, overlay: &serde_json::Value) {
         if let (serde_json::Value::Object(base_obj), serde_json::Value::Object(overlay_obj)) =
@@ -1841,6 +1844,35 @@ impl ResalinatedApp {
                     )
                 })?;
             crate::sidecars::merge_character_sheet(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_item_ext(&self) -> Result<sas_parser::sidecars::ItemExtFile, String> {
+        let mut merged = sas_parser::sidecars::ItemExtFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::ITEM_EXT_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::ItemExtFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::ITEM_EXT_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_item_ext(&mut merged, &overlay);
         }
         Ok(merged)
     }
@@ -2289,6 +2321,22 @@ impl ResalinatedApp {
             }
             _ => Default::default(),
         };
+        self.item_ext = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::ITEM_EXT_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load item extensions: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
         let mut dialog = self.sas1.vanilla_dialog.clone();
         if let Some(data) = self
             .preset_manager
@@ -2436,6 +2484,13 @@ impl ResalinatedApp {
             folder_name,
             crate::sidecars::CHARACTER_SHEET_FILE,
             &character_sheet_bytes,
+        )?;
+        let item_ext_bytes = serde_json::to_vec_pretty(&self.item_ext)
+            .map_err(|e| format!("Failed to save item extensions: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::ITEM_EXT_FILE,
+            &item_ext_bytes,
         )?;
         let spell_defs_bytes = serde_json::to_vec_pretty(&self.spell_defs)
             .map_err(|e| format!("Failed to save spell definitions: {e}"))?;
@@ -2662,6 +2717,13 @@ impl ResalinatedApp {
                 Default::default()
             }
         };
+        let merged_item_ext = match self.merged_item_ext() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge item extensions: {error}"));
+                Default::default()
+            }
+        };
         let mut validation_rules = merged_rules.clone();
         let mut upgrade_warnings = crate::sas1_resalinated::expand_loot_upgrade_groups(
             &merged_loot,
@@ -2725,6 +2787,10 @@ impl ResalinatedApp {
                 self.error_message = Some(format!("Failed to write character sheet: {error}"));
                 return;
             }
+            if let Err(error) = crate::sidecars::write_item_ext(&config_dir, &merged_item_ext) {
+                self.error_message = Some(format!("Failed to write item extensions: {error}"));
+                return;
+            }
         } else if !upgrade_warnings.is_empty() {
             let message = format!("Upgrade rules skipped: {}", upgrade_warnings.join("; "));
             self.error_message = Some(match self.error_message.take() {
@@ -2739,6 +2805,7 @@ impl ResalinatedApp {
         self.globals = merged_globals;
         self.hit_table = merged_hit_table;
         self.character_sheet = merged_character_sheet;
+        self.item_ext = merged_item_ext;
 
         // Texture cell metadata and pixel overrides follow the enabled-preset merge too.
         if let Some(root) = self.sas1.root.clone() {
@@ -4374,7 +4441,7 @@ impl eframe::App for ResalinatedApp {
                 match self.active_tab {
                     Tab::Manager => manager::show(self, ui),
                     Tab::PresetInfo => preset_info::show(self, ui),
-                    Tab::Items => self.sas1.show_items(ui, &self.config),
+                    Tab::Items => self.sas1.show_items(ui, &self.config, &mut self.item_ext),
                     Tab::Monsters => self.sas1.show_monsters(ui, &self.config),
                     Tab::Shop => shop::sas1::show(&mut self.sas1, ui, &self.config),
                     Tab::Images => images::show_sas1(&mut self.sas1, ui),
@@ -4603,6 +4670,23 @@ mod tests {
             "charAffixes".into(),
             serde_json::json!([{ "eid": "ADD_MAX_HP", "value": "10", "duration": "0", "property": "0" }]),
         );
+        app.item_ext.items.insert(
+            "test_item".into(),
+            sas_parser::sidecars::ItemExt {
+                fields: [(
+                    "weaponShieldLink".to_string(),
+                    serde_json::json!("WeaponBlockHeavy_Base"),
+                )]
+                .into_iter()
+                .collect(),
+                affixes: vec![sas_parser::sidecars::AffixDef {
+                    eid: "MULT_ALL_TYPE_ATK".into(),
+                    value: "0.1".into(),
+                    duration: "0".into(),
+                    property: "0".into(),
+                }],
+            },
+        );
 
         let vanilla_dialog = DialogCatalog {
             npcs: vec![NpcDialog {
@@ -4672,6 +4756,7 @@ mod tests {
         assert!(presets.join("Test/rules/globals.json").exists());
         assert!(presets.join("Test/rules/hitstable.json").exists());
         assert!(presets.join("Test/rules/charactersheet.json").exists());
+        assert!(presets.join("Test/item_ext.json").exists());
         assert!(presets.join("Test/spell_defs.json").exists());
         assert!(presets.join("Test/spell_scripts.json").exists());
         assert!(presets.join("Test/rules/charclass.json").exists());
@@ -4830,6 +4915,18 @@ mod tests {
             "lvl*2+100"
         );
         assert_eq!(written_sheet.groups["charAffixes"][0]["eid"], "ADD_MAX_HP");
+        let written_item_ext: sas_parser::sidecars::ItemExtFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::ITEM_EXT_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            written_item_ext.items["test_item"].fields["weaponShieldLink"],
+            "WeaponBlockHeavy_Base"
+        );
+        assert_eq!(
+            written_item_ext.items["test_item"].affixes[0].eid,
+            "MULT_ALL_TYPE_ATK"
+        );
         let written_defs =
             crate::spells::load_spell_defs(&override_root.join("spell_defs.json")).unwrap();
         assert_eq!(
@@ -4886,6 +4983,7 @@ mod tests {
         assert!(!override_root.join(crate::sidecars::GLOBALS_FILE).exists());
         assert!(!override_root.join(crate::sidecars::HIT_TABLE_FILE).exists());
         assert!(!override_root.join(crate::sidecars::CHARACTER_SHEET_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::ITEM_EXT_FILE).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5129,6 +5227,18 @@ mod tests {
                 "charAffixes": [{ "eid": "ADD_MAX_HP", "value": "10", "duration": "0", "property": "0" }]
             }
         });
+        let p1_item_ext = serde_json::json!({
+            "schema_version": 1,
+            "items": {
+                "sword": {
+                    "fields": {
+                        "StatScalingPhysical": { "strength": 0.5, "dexterity": 2.0 },
+                        "weaponSpellDamage": 2.0
+                    },
+                    "affixes": [{ "eid": "ADD_MAX_HP", "value": "10", "duration": "0", "property": "0" }]
+                }
+            }
+        });
         let p1_upgrades = serde_json::json!({
             "schema_version": 1,
             "groups": {
@@ -5184,6 +5294,18 @@ mod tests {
                 "charAffixes": [{ "eid": "ADD_MAX_MP", "value": "5", "duration": "0", "property": "0" }]
             }
         });
+        let p2_item_ext = serde_json::json!({
+            "schema_version": 1,
+            "items": {
+                "sword": {
+                    "fields": {
+                        "StatScalingPhysical": { "dexterity": null, "wisdom": 1.0 },
+                        "weaponSpellDamage": null
+                    },
+                    "affixes": [{ "eid": "MULT_ALL_TYPE_ATK", "value": "0.1", "duration": "0", "property": "0" }]
+                }
+            }
+        });
         let p2_upgrades = serde_json::json!({
             "schema_version": 1,
             "groups": {
@@ -5196,9 +5318,9 @@ mod tests {
                 }
             }
         });
-        for (folder, creeds, letters, upgrades, globals_json, hit_json, sheet_json) in [
-            ("P1", &p1_creeds, &p1_letters, &p1_upgrades, &p1_globals, &p1_hit, &p1_sheet),
-            ("P2", &p2_creeds, &p2_letters, &p2_upgrades, &p2_globals, &p2_hit, &p2_sheet),
+        for (folder, creeds, letters, upgrades, globals_json, hit_json, sheet_json, item_ext_json) in [
+            ("P1", &p1_creeds, &p1_letters, &p1_upgrades, &p1_globals, &p1_hit, &p1_sheet, &p1_item_ext),
+            ("P2", &p2_creeds, &p2_letters, &p2_upgrades, &p2_globals, &p2_hit, &p2_sheet, &p2_item_ext),
         ] {
             app.preset_manager
                 .save_preset_file(
@@ -5242,6 +5364,13 @@ mod tests {
                     &serde_json::to_vec(sheet_json).unwrap(),
                 )
                 .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::ITEM_EXT_FILE,
+                    &serde_json::to_vec(item_ext_json).unwrap(),
+                )
+                .unwrap();
             app.preset_manager.enable_preset(folder);
         }
 
@@ -5282,6 +5411,20 @@ mod tests {
             9.0
         );
         assert_eq!(sheet.groups["charAffixes"][0]["eid"], "ADD_MAX_MP");
+        let item_ext = app.merged_item_ext().unwrap();
+        assert_eq!(
+            item_ext.items["sword"].fields["StatScalingPhysical"]["strength"],
+            0.5
+        );
+        assert!(item_ext.items["sword"].fields["StatScalingPhysical"]
+            .get("dexterity")
+            .is_none());
+        assert_eq!(
+            item_ext.items["sword"].fields["StatScalingPhysical"]["wisdom"],
+            1.0
+        );
+        assert!(!item_ext.items["sword"].fields.contains_key("weaponSpellDamage"));
+        assert_eq!(item_ext.items["sword"].affixes[0].eid, "MULT_ALL_TYPE_ATK");
 
         let config_dir = game.join("BepInEx/config/amione.SaS1Resalter");
         crate::sidecars::write_creed_items(&config_dir, &creeds).unwrap();
@@ -5290,12 +5433,14 @@ mod tests {
         crate::sidecars::write_globals(&config_dir, &globals).unwrap();
         crate::sidecars::write_hit_table(&config_dir, &hit_table).unwrap();
         crate::sidecars::write_character_sheet(&config_dir, &sheet).unwrap();
+        crate::sidecars::write_item_ext(&config_dir, &item_ext).unwrap();
         assert!(config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
         assert!(config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
         assert!(config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
         assert!(config_dir.join(crate::sidecars::GLOBALS_FILE).exists());
         assert!(config_dir.join(crate::sidecars::HIT_TABLE_FILE).exists());
         assert!(config_dir.join(crate::sidecars::CHARACTER_SHEET_FILE).exists());
+        assert!(config_dir.join(crate::sidecars::ITEM_EXT_FILE).exists());
         assert!(!game.join("loot.zls").exists());
 
         crate::sidecars::write_creed_items(
@@ -5325,12 +5470,18 @@ mod tests {
             &sas_parser::sidecars::CharacterSheetFile::default(),
         )
         .unwrap();
+        crate::sidecars::write_item_ext(
+            &config_dir,
+            &sas_parser::sidecars::ItemExtFile::default(),
+        )
+        .unwrap();
         assert!(!config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::GLOBALS_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::HIT_TABLE_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::CHARACTER_SHEET_FILE).exists());
+        assert!(!config_dir.join(crate::sidecars::ITEM_EXT_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5356,38 +5507,38 @@ mod tests {
 
         let p1 = serde_json::json!({
             "schema_version": 1,
-            "items": { "sword": { "fields": { "baseHP": 100, "dropRate": 1.0 } } }
+            "settings": { "baseHP": 100, "dropRate": 1.0 }
         });
         let p2 = serde_json::json!({
             "schema_version": 1,
-            "items": { "sword": { "fields": { "baseHP": 120 } } }
+            "settings": { "baseHP": 120 }
         });
         app.preset_manager
-            .save_preset_file("P1", "item_ext.json", &serde_json::to_vec(&p1).unwrap())
+            .save_preset_file("P1", "randomizer.json", &serde_json::to_vec(&p1).unwrap())
             .unwrap();
         app.preset_manager.enable_preset("P1");
         app.preset_manager
-            .save_preset_file("P2", "item_ext.json", &serde_json::to_vec(&p2).unwrap())
+            .save_preset_file("P2", "randomizer.json", &serde_json::to_vec(&p2).unwrap())
             .unwrap();
         app.preset_manager.enable_preset("P2");
         app.preset_manager
-            .save_preset_file("P3", "randomizer.json", &serde_json::to_vec(&serde_json::json!({"schema_version":1,"settings":{"x":1}})).unwrap())
+            .save_preset_file("P3", "item_ext.json", &serde_json::to_vec(&serde_json::json!({"schema_version":1,"items":{"sword":{}}})).unwrap())
             .unwrap();
 
         let merged = app.merged_generic_sidecars().unwrap();
-        let sheet = &merged["item_ext.json"];
-        assert_eq!(sheet["items"]["sword"]["fields"]["baseHP"], 120);
-        assert_eq!(sheet["items"]["sword"]["fields"]["dropRate"], 1.0);
-        assert!(!merged.contains_key("randomizer.json"));
+        let sheet = &merged["randomizer.json"];
+        assert_eq!(sheet["settings"]["baseHP"], 120);
+        assert_eq!(sheet["settings"]["dropRate"], 1.0);
+        assert!(!merged.contains_key("item_ext.json"));
 
         let config_dir = game.join("BepInEx/config/amione.SaS2Resalter");
         app.write_generic_sidecars(&config_dir, &merged).unwrap();
-        assert!(config_dir.join("item_ext.json").exists());
-        assert!(!config_dir.join("randomizer.json").exists());
+        assert!(config_dir.join("randomizer.json").exists());
+        assert!(!config_dir.join("item_ext.json").exists());
         assert_eq!(std::fs::read(&loot_file).unwrap(), before);
 
         app.write_generic_sidecars(&config_dir, &BTreeMap::new()).unwrap();
-        assert!(!config_dir.join("item_ext.json").exists());
+        assert!(!config_dir.join("randomizer.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

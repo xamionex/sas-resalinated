@@ -1,3 +1,4 @@
+pub mod affix_names;
 pub mod anim_editor;
 pub mod anim_history;
 pub mod anim_scripts;
@@ -15,6 +16,7 @@ pub mod config;
 pub mod globals;
 pub mod hit_table_defaults;
 pub mod image_editor;
+pub mod item_ext;
 pub mod magic_slot;
 pub mod preset;
 pub mod projectile_icons;

@@ -397,6 +397,48 @@ the previous valid data on parse errors, resolves named groups against the loade
 catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
 upgrade compare preview.
 
+## item_ext.json (schema version 1)
+
+Extended item fields and affix lists keyed by the loot item's internal name. The `fields` map
+uses Desalinated names for data the binary loot catalog cannot hold:
+
+- Weapons: `weaponSpellDamage`, `weaponShieldLink`, `StatScalingPhysical`,
+  `StatScalingElemental`, `requirements`, `transmutePath`, `swooshColors`
+- Shields: `parryTime`, `parryAnim`, `equipReqs`, `transmutePath`
+- Armor: `cosmeticFlag`, `requirements`, `transmutePath`
+- Rings and charms: `charmTexture`
+- Consumables: `type`, `actionEffect`, `missileSpeed`, `focusCost`, `staminaCost`,
+  `consumeDepletes`, `itemDamage`, `statScaling`, `equipReqs`
+- Magic: `actionEffect`, `missileSpeed`, `focusCost`, `staminaCost`, `balanceType`,
+  `balanceValue`, `spellDamage`, `statScaling`, `equipReqs`
+
+`affixes` holds the item affix list (`eid`, `value`, `duration`, `property`). The editor offers
+an eid picker with Desalinated descriptions, a value expression field validated by the shared
+evaluator, keyword reference, resets and modified markers.
+
+```json
+{
+  "schema_version": 1,
+  "items": {
+    "sword": {
+      "fields": {
+        "weaponSpellDamage": 2.0,
+        "weaponShieldLink": "WeaponBlockHeavy_Base",
+        "StatScalingPhysical": { "strength": 0.5, "dexterity": 2.0, "wisdom": 0.0, "magic": 0.0 }
+      },
+      "affixes": [
+        { "eid": "MULT_ALL_TYPE_ATK", "value": "0.1", "duration": "0", "property": "0" }
+      ]
+    }
+  }
+}
+```
+
+Later enabled presets merge item fields field by field (nested objects by key, `null` removes
+a field), replace the affix list when provided and remove the item entry when both fields and
+affixes are empty. Runtime consumption of item fields and affixes is handled by the
+SaS1Resalter rules and affix engines.
+
 ## rules/charactersheet.json (schema version 1)
 
 Desalinated character sheet groups keyed by group name. The editor includes `charStats`,
@@ -500,5 +542,4 @@ removed, and sidecars without a dedicated editor are round-tripped through prese
 
 ## Planned sidecars (later phases)
 
-- `item_ext.json`: extended loot fields and affix lists keyed by item name.
 - `randomizer.json`, `map/data/...zax`.

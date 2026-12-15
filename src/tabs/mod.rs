@@ -9,6 +9,7 @@ pub mod helpers;
 pub mod hit_table;
 pub mod icon_picker;
 pub mod images;
+pub mod item_ext;
 pub mod items;
 pub mod manager;
 pub mod monster_grid;

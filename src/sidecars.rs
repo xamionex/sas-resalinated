@@ -1,7 +1,8 @@
 //! Typed sidecar merge and deploy helpers for Creed Items, Letter Scaling and Loot Upgrades.
 use sas_parser::sidecars::{
-    CharacterSheetFile, CreedItem, CreedItemsFile, GlobalsFile, HitRow, HitTableFile,
-    LetterScalingFile, LootUpgradeGroup, LootUpgradesFile, SIDECAR_SCHEMA_VERSION, merge_map,
+    CharacterSheetFile, CreedItem, CreedItemsFile, GlobalsFile, HitRow, HitTableFile, ItemExt,
+    ItemExtFile, LetterScalingFile, LootUpgradeGroup, LootUpgradesFile, SIDECAR_SCHEMA_VERSION,
+    merge_map,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,6 +13,7 @@ pub const LOOT_UPGRADES_FILE: &str = "rules/lootupgrades.json";
 pub const GLOBALS_FILE: &str = "rules/globals.json";
 pub const HIT_TABLE_FILE: &str = "rules/hitstable.json";
 pub const CHARACTER_SHEET_FILE: &str = "rules/charactersheet.json";
+pub const ITEM_EXT_FILE: &str = "item_ext.json";
 
 /// Scaling letter rows in display order: label, sidecar key and vanilla game threshold.
 pub const LETTER_ROWS: [(&str, &str, f32); 6] = [
@@ -190,6 +192,55 @@ fn merge_json_object(
     }
 }
 
+fn item_ext_is_empty(ext: &ItemExt) -> bool {
+    ext.fields.is_empty() && ext.affixes.is_empty()
+}
+
+pub fn merge_item_ext(base: &mut ItemExtFile, overlay: &ItemExtFile) {
+    for (item_name, overlay_ext) in &overlay.items {
+        if item_ext_is_empty(overlay_ext) {
+            base.items.remove(item_name);
+            continue;
+        }
+        let entry = base.items.entry(item_name.clone()).or_default();
+        for (key, value) in &overlay_ext.fields {
+            if value.is_null()
+                || value.as_object().is_some_and(|object| object.is_empty())
+                || value.as_array().is_some_and(|array| array.is_empty())
+            {
+                entry.fields.remove(key);
+                continue;
+            }
+            if let Some(overlay_object) = value.as_object() {
+                let existing = entry
+                    .fields
+                    .entry(key.clone())
+                    .or_insert_with(|| serde_json::Value::Object(Default::default()));
+                if !existing.is_object() {
+                    *existing = serde_json::Value::Object(Default::default());
+                }
+                let mut empty = false;
+                if let Some(base_object) = existing.as_object_mut() {
+                    merge_json_object(base_object, overlay_object);
+                    empty = base_object.is_empty();
+                }
+                if empty {
+                    entry.fields.remove(key);
+                }
+            } else {
+                entry.fields.insert(key.clone(), value.clone());
+            }
+        }
+        if !overlay_ext.affixes.is_empty() {
+            entry.affixes = overlay_ext.affixes.clone();
+        }
+        if item_ext_is_empty(entry) {
+            base.items.remove(item_name);
+        }
+    }
+    base.schema_version = SIDECAR_SCHEMA_VERSION;
+}
+
 pub fn merge_character_sheet(base: &mut CharacterSheetFile, overlay: &CharacterSheetFile) {
     for (group_key, overlay_value) in &overlay.groups {
         if overlay_value.is_null()
@@ -290,6 +341,16 @@ pub fn write_character_sheet(config_dir: &Path, file: &CharacterSheetFile) -> Re
     }
 }
 
+pub fn write_item_ext(config_dir: &Path, file: &ItemExtFile) -> Result<(), String> {
+    let path = config_dir.join(ITEM_EXT_FILE);
+    if file.items.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        Ok(())
+    } else {
+        write_json(&path, file)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +399,63 @@ mod tests {
         merge_letter_scaling(&mut base, &remove);
         assert!(!base.entries.contains_key("S_Tier"));
         assert_eq!(base.entries["A_Tier"], 3.125);
+    }
+
+    #[test]
+    fn item_ext_merge_handles_fields_and_affix_replacement() {
+        let mut base = ItemExtFile::default();
+        let mut first = ItemExtFile::default();
+        let mut sword = ItemExt::default();
+        sword.fields.insert(
+            "StatScalingPhysical".into(),
+            serde_json::json!({ "strength": 0.5, "dexterity": 2.0 }),
+        );
+        sword.fields.insert("weaponSpellDamage".into(), serde_json::json!(2.0));
+        sword.affixes.push(sas_parser::sidecars::AffixDef {
+            eid: "ADD_MAX_HP".into(),
+            value: "10".into(),
+            duration: "0".into(),
+            property: "0".into(),
+        });
+        first.items.insert("sword".into(), sword);
+        merge_item_ext(&mut base, &first);
+        assert_eq!(
+            base.items["sword"].fields["StatScalingPhysical"]["strength"],
+            0.5
+        );
+        assert_eq!(base.items["sword"].affixes[0].eid, "ADD_MAX_HP");
+        let mut second = ItemExtFile::default();
+        let mut sword2 = ItemExt::default();
+        sword2.fields.insert(
+            "StatScalingPhysical".into(),
+            serde_json::json!({ "dexterity": null, "wisdom": 1.0 }),
+        );
+        sword2.fields.insert("weaponSpellDamage".into(), serde_json::Value::Null);
+        sword2.affixes.push(sas_parser::sidecars::AffixDef {
+            eid: "MULT_ALL_TYPE_ATK".into(),
+            value: "0.1".into(),
+            duration: "0".into(),
+            property: "0".into(),
+        });
+        second.items.insert("sword".into(), sword2);
+        merge_item_ext(&mut base, &second);
+        assert_eq!(
+            base.items["sword"].fields["StatScalingPhysical"]["strength"],
+            0.5
+        );
+        assert!(base.items["sword"].fields["StatScalingPhysical"]
+            .get("dexterity")
+            .is_none());
+        assert_eq!(
+            base.items["sword"].fields["StatScalingPhysical"]["wisdom"],
+            1.0
+        );
+        assert!(!base.items["sword"].fields.contains_key("weaponSpellDamage"));
+        assert_eq!(base.items["sword"].affixes[0].eid, "MULT_ALL_TYPE_ATK");
+        let mut remove = ItemExtFile::default();
+        remove.items.insert("sword".into(), ItemExt::default());
+        merge_item_ext(&mut base, &remove);
+        assert!(!base.items.contains_key("sword"));
     }
 
     #[test]

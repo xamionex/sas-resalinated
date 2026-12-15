@@ -101,15 +101,20 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     ui.end_row();
                     for field in group.fields {
                         let stored = stored_value(app, group.key, field.key);
-                        let mut modified = false;
+                        let modified = match field.default {
+                            GlobalValue::Bool(default) => stored
+                                .as_ref()
+                                .and_then(Value::as_bool)
+                                .is_some_and(|stored| stored != default),
+                            GlobalValue::Number(default) => stored
+                                .as_ref()
+                                .and_then(Value::as_f64)
+                                .is_some_and(|stored| stored != default),
+                        };
                         let default_text = match field.default {
                             GlobalValue::Bool(default) => {
                                 let mut value =
                                     effective_bool(app, group.key, field.key, default);
-                                modified = stored
-                                    .as_ref()
-                                    .and_then(Value::as_bool)
-                                    .is_some_and(|stored| stored != default);
                                 if modified {
                                     ui.colored_label(CHANGED_COLOR, field.key);
                                 } else {
@@ -129,10 +134,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             GlobalValue::Number(default) => {
                                 let mut value =
                                     effective_number(app, group.key, field.key, default);
-                                modified = stored
-                                    .as_ref()
-                                    .and_then(Value::as_f64)
-                                    .is_some_and(|stored| stored != default);
                                 if modified {
                                     ui.colored_label(CHANGED_COLOR, field.key);
                                 } else {

@@ -14,12 +14,15 @@ struct World {
     state: Sas1State,
     config: ResalinatedConfig,
     tab: Tab,
+    item_ext: sas_parser::sidecars::ItemExtFile,
 }
 
 fn run(ui: &mut egui::Ui, world: &mut World) {
     let ctx = ui.ctx().clone();
     match world.tab {
-        Tab::Items => world.state.show_items(ui, &world.config),
+        Tab::Items => world
+            .state
+            .show_items(ui, &world.config, &mut world.item_ext),
         Tab::Monsters => world.state.show_monsters(ui, &world.config),
         Tab::Textures => world.state.show_textures(ui, &ctx, ""),
         Tab::Animations => world.state.show_animations(ui, &ctx),
@@ -42,7 +45,12 @@ fn world(screen: &Screen) -> World {
         cell_nonempty: vec![true; 64],
     });
     state.char_defs = vec!["hero".into(), "drowned_def".into(), "rat_def".into()];
-    World { state, config: ResalinatedConfig::default(), tab: Tab::Items }
+    World {
+        state,
+        config: ResalinatedConfig::default(),
+        tab: Tab::Items,
+        item_ext: Default::default(),
+    }
 }
 
 #[test]
@@ -74,7 +82,12 @@ fn every_tab_draws_with_and_without_a_selection() {
 #[test]
 fn every_tab_draws_before_the_game_folder_is_loaded() {
     let mut screen = Screen::new();
-    let mut w = World { state: Sas1State::default(), config: ResalinatedConfig::default(), tab: Tab::Items };
+    let mut w = World {
+        state: Sas1State::default(),
+        config: ResalinatedConfig::default(),
+        tab: Tab::Items,
+        item_ext: Default::default(),
+    };
     for tab in [Tab::Items, Tab::Monsters, Tab::Textures, Tab::Animations, Tab::Images, Tab::Shop] {
         w.tab = tab;
         screen.settle(&mut w, &run);
