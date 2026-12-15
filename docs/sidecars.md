@@ -44,10 +44,21 @@ the entry from the merged result. `script_id` is the key in `spell_scripts.json`
 and exists, the loader runs the script for that spell. When it is empty, the loader uses a
 built-in action effect when `action_effect` matches one of LitBolt, LitBoltSingle, LitArc,
 FlashFire, FireBall, DarkCoil, DarkCoilSingle, DarkSwarm, DarkSwarmSingle, PoisonGas,
-PoisonGasInstant, HolyRay or Revive. Built-in effects run through the same ScriptVm cast host
-and cost path as custom scripts. Item `actionEffect` values support built-ins for Sip, Crush,
-Eat, Rub, Enchant, Stomp, CallingHorn, WillHorn, CoopBell, Torch, EggWrath and CrystalSphere.
-Unknown names or missing files fall back to the vanilla behavior and log once.
+PoisonGasInstant, HolyRay, Revive, LitBall, LitBarrage, LitStorm, DragonFire, WildFire,
+FlameBarrage, DarkReach, FlameGuardian, FlameOrbiters, HolyOrbiters, GuardianBlade or
+StaticGeist. Built-in effects run through the same ScriptVm cast host and cost path as custom
+scripts. Item `actionEffect` values support built-ins for Sip, Crush, Eat, Rub, Enchant,
+Expunge_Enchant, Stomp, CallingHorn, WillHorn, CoopBell, Torch, EggWrath, CrystalSphere,
+BellReturn, BOTTLE_MSG, BloodPot, WaterPot, FirePot, Grenado, LitPod, FireDagger,
+PoisonDagger, CreedPoisonDagger, Dagger, FlyingAxe, FireStar and Potato, plus ammo effects
+Arrow, ArrowFire, ArrowPoison, ArrowSteel, Bolt, BoltFire, BoltPoison, DarkArrows,
+FlintShot, FlintShotLit and FlintShotPoison. Ammo action effects consume the ammo slot and
+spawn the vanilla arrow particle with the ammo flags. Thrown items run through the thrown
+item hook. BLOCK_LIGHT_ART and BLOCK_STRONG_ART weapon affix properties trigger weapon arts on
+block plus light/strong, and ON_CHARGE_RELEASE_THROW_PROJECTILE triggers on bow charge release.
+Unknown names or missing files fall back to the vanilla behavior and log once. Icon_N
+overlays remain on the vanilla path, and thrown/ammo built-ins approximate Desalinated
+projectile timing and elemental extras from the item flags.
 
 ## spell_scripts.json (schema version 2)
 
