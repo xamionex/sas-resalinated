@@ -340,6 +340,8 @@ pub struct ResalinatedApp {
     /// Working spell sidecar state for the active game (loaded from the open preset or merged on Apply).
     pub spell_defs: crate::spells::SpellDefsFile,
     pub spell_scripts: crate::spells::SpellScriptsFile,
+    pub spell_assets: crate::spell_assets::SpellAssetsFile,
+    pub texture_list: crate::spell_assets::TextureListFile,
     pub spells_ui: crate::tabs::spells::SpellUiState,
     pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
     pub charclasses: crate::charclass::CharacterClassesFile,
@@ -487,6 +489,8 @@ impl ResalinatedApp {
             image_editor: crate::image_editor::ImageEditor::default(),
             spell_defs: crate::spells::SpellDefsFile::default(),
             spell_scripts: crate::spells::SpellScriptsFile::default(),
+            spell_assets: crate::spell_assets::SpellAssetsFile::default(),
+            texture_list: crate::spell_assets::TextureListFile::default(),
             spells_ui: crate::tabs::spells::SpellUiState::default(),
             spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
             charclasses: crate::charclass::CharacterClassesFile::default(),
@@ -543,6 +547,8 @@ impl ResalinatedApp {
     fn load_catalogs(&mut self, game_path: &Path) {
         self.spell_defs = Default::default();
         self.spell_scripts = Default::default();
+        self.spell_assets = Default::default();
+        self.texture_list = Default::default();
         self.spells_ui = Default::default();
         self.spell_editor = Default::default();
         self.charclasses = Default::default();
@@ -1486,6 +1492,74 @@ impl ResalinatedApp {
         Ok(())
     }
 
+    fn merged_asset_sidecars(
+        &self,
+    ) -> Result<(crate::spell_assets::TextureListFile, crate::spell_assets::SpellAssetsFile), String> {
+        let mut textures = crate::spell_assets::TextureListFile::default();
+        let mut assets = crate::spell_assets::SpellAssetsFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::spell_assets::TEXTURE_LIST_FILE)
+            {
+                if !data.iter().all(|b| b.is_ascii_whitespace()) {
+                    let overlay: crate::spell_assets::TextureListFile =
+                        serde_json::from_slice(&data).map_err(|e| {
+                            format!(
+                                "Invalid {} in '{}': {}",
+                                crate::spell_assets::TEXTURE_LIST_FILE,
+                                folder,
+                                e
+                            )
+                        })?;
+                    crate::spell_assets::merge_texture_list(&mut textures, &overlay);
+                }
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::spell_assets::SPELL_ASSETS_FILE)
+            {
+                if !data.iter().all(|b| b.is_ascii_whitespace()) {
+                    let overlay: crate::spell_assets::SpellAssetsFile =
+                        serde_json::from_slice(&data).map_err(|e| {
+                            format!(
+                                "Invalid {} in '{}': {}",
+                                crate::spell_assets::SPELL_ASSETS_FILE,
+                                folder,
+                                e
+                            )
+                        })?;
+                    crate::spell_assets::merge_spell_assets(&mut assets, &overlay);
+                }
+            }
+        }
+        Ok((textures, assets))
+    }
+
+    fn write_asset_sidecars(
+        &self,
+        config_dir: &Path,
+        textures: &crate::spell_assets::TextureListFile,
+        assets: &crate::spell_assets::SpellAssetsFile,
+    ) -> Result<(), String> {
+        let texture_path = config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL);
+        if textures.is_empty() {
+            let _ = std::fs::remove_file(&texture_path);
+        } else {
+            crate::spell_assets::write_texture_list(&texture_path, textures)?;
+        }
+        let assets_path = config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL);
+        if assets.is_empty() {
+            let _ = std::fs::remove_file(&assets_path);
+        } else {
+            crate::spell_assets::write_spell_assets(&assets_path, assets)?;
+        }
+        Ok(())
+    }
+
     fn load_spell_sidecars_from_preset(&mut self, folder_name: &str) {
         self.spell_editor.open = false;
         self.spell_editor.snapshot = None;
@@ -1527,6 +1601,36 @@ impl ResalinatedApp {
                     Ok(scripts) => scripts,
                     Err(e) => {
                         self.error_message = Some(format!("Failed to load spell scripts: {}", e));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.spell_assets = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::spell_assets::SPELL_ASSETS_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice::<crate::spell_assets::SpellAssetsFile>(&data) {
+                    Ok(assets) => assets,
+                    Err(e) => {
+                        self.error_message = Some(format!("Failed to load spell assets: {}", e));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.texture_list = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::spell_assets::TEXTURE_LIST_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice::<crate::spell_assets::TextureListFile>(&data) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        self.error_message = Some(format!("Failed to load texture list: {}", e));
                         Default::default()
                     }
                 }
@@ -1596,6 +1700,20 @@ impl ResalinatedApp {
             folder_name,
             crate::spells::SPELL_SCRIPTS_FILE,
             &spell_scripts_bytes,
+        )?;
+        let spell_assets_bytes = serde_json::to_vec_pretty(&self.spell_assets)
+            .map_err(|e| format!("Failed to serialize spell assets: {}", e))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spell_assets::SPELL_ASSETS_FILE,
+            &spell_assets_bytes,
+        )?;
+        let texture_list_bytes = serde_json::to_vec_pretty(&self.texture_list)
+            .map_err(|e| format!("Failed to serialize texture list: {}", e))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spell_assets::TEXTURE_LIST_FILE,
+            &texture_list_bytes,
         )?;
         let charclass_bytes = self
             .charclasses_sas2
@@ -1911,6 +2029,20 @@ impl ResalinatedApp {
             folder_name,
             crate::spells::SPELL_SCRIPTS_FILE,
             &spell_scripts_bytes,
+        )?;
+        let spell_assets_bytes = serde_json::to_vec_pretty(&self.spell_assets)
+            .map_err(|e| format!("Failed to save spell assets: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spell_assets::SPELL_ASSETS_FILE,
+            &spell_assets_bytes,
+        )?;
+        let texture_list_bytes = serde_json::to_vec_pretty(&self.texture_list)
+            .map_err(|e| format!("Failed to save texture list: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spell_assets::TEXTURE_LIST_FILE,
+            &texture_list_bytes,
         )?;
         let charclass_bytes = self
             .charclasses
@@ -2235,6 +2367,22 @@ impl ResalinatedApp {
             }
         }
 
+        match self.merged_asset_sidecars() {
+            Ok((textures, assets)) => {
+                if let Some(root) = self.sas1.root.clone() {
+                    let config_dir = crate::sas1_resalinated::loader_root(&root);
+                    if let Err(error) = self.write_asset_sidecars(&config_dir, &textures, &assets) {
+                        self.error_message = Some(format!("Failed to write spell assets: {error}"));
+                    }
+                }
+                self.texture_list = textures;
+                self.spell_assets = assets;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge spell assets: {error}"));
+            }
+        }
+
         let mut merged_charclasses = crate::charclass::CharacterClassesFile::default();
         for folder_name in self.preset_manager.enabled_presets().to_vec() {
             if folder_name == "Vanilla (Base)" {
@@ -2421,6 +2569,22 @@ impl ResalinatedApp {
             }
             Err(error) => {
                 self.error_message = Some(format!("Failed to merge spell sidecars: {error}"));
+            }
+        }
+
+        match self.merged_asset_sidecars() {
+            Ok((textures, assets)) => {
+                if let Some(gp) = self.game_path.clone() {
+                    let config_dir = gp.join("BepInEx/config/amione.SaS2Resalter");
+                    if let Err(error) = self.write_asset_sidecars(&config_dir, &textures, &assets) {
+                        self.error_message = Some(format!("Failed to write spell assets: {error}"));
+                    }
+                }
+                self.texture_list = textures;
+                self.spell_assets = assets;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge spell assets: {error}"));
             }
         }
 

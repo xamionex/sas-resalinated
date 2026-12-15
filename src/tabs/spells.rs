@@ -2,6 +2,7 @@
 
 use crate::app::ResalinatedApp;
 use crate::script::graph::starter_graph_script;
+use crate::spell_assets::SpellSheetCell;
 use crate::spell_weapons::{
     WEAPON_MAGIC_SLOT_LABELS, assign_spell_to_weapon_slot, clear_spell_from_all_weapons,
     clear_weapon_slot, has_weapon_magic_slots, slot_letter, weapon_slots, weapons_using_spell,
@@ -25,6 +26,16 @@ pub struct SpellUiState {
     pub icon_picker_spell: Option<String>,
     /// Search filter of the SaS2 "Equip on weapon" panel.
     pub weapon_search: String,
+    /// Spell Assets editor window state.
+    pub assets_open: bool,
+    pub assets_new_texture: String,
+    pub assets_new_sheet: String,
+    pub assets_selected_texture: Option<String>,
+    pub assets_selected_sheet: Option<String>,
+    pub assets_preview_playing: bool,
+    pub assets_preview_time: f64,
+    pub assets_preview_frame: usize,
+    pub assets_status: Option<String>,
 }
 
 #[derive(Clone)]
@@ -209,6 +220,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     action = Some("clone");
                 }
             });
+            if ui.button("Spell Assets...").on_hover_text("Edit custom spell textures and sprite sheets").clicked() {
+                app.spells_ui.assets_open = true;
+            }
             ui.checkbox(&mut app.spells_ui.show_modified_only, "Show only modified");
             if let Some(status) = &app.spells_ui.status {
                 ui.colored_label(Color32::LIGHT_GREEN, status);
@@ -336,6 +350,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
 
     show_spell_icon_picker(app, ui.ctx(), game);
+    show_spell_assets_window(app, ui.ctx(), game);
     crate::tabs::spell_nodes::show_overlay(app, ui.ctx());
 }
 
@@ -1436,3 +1451,252 @@ fn optional_f32(ui: &mut Ui, label: &str, value: &mut Option<f32>, speed: f32) {
     });
 }
 
+
+
+fn spell_assets_texture_dir(game: Game) -> std::path::PathBuf {
+    crate::assets::working_root_for(game).join(crate::assets::TEXTURES_DIR)
+}
+
+fn load_asset_preview(ctx: &egui::Context, path: &std::path::Path, key: &str) -> Option<egui::TextureHandle> {
+    let image = image::open(path).ok()?.to_rgba8();
+    let (w, h) = image.dimensions();
+    let pixels = image.into_raw();
+    Some(ctx.load_texture(
+        key.to_string(),
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+fn show_spell_assets_window(app: &mut ResalinatedApp, ctx: &egui::Context, game: Game) {
+    if !app.spells_ui.assets_open {
+        return;
+    }
+    let mut open = app.spells_ui.assets_open;
+    let tex_dir = spell_assets_texture_dir(game);
+    egui::Window::new("Spell Assets")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([920.0, 620.0])
+        .show(ctx, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(260.0);
+                    ui.heading("Textures");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut app.spells_ui.assets_new_texture).hint_text("texture name").desired_width(130.0));
+                        if ui.button("Add").clicked() {
+                            let name = app.spells_ui.assets_new_texture.trim().to_string();
+                            if !name.is_empty() {
+                                app.texture_list.textures.entry(name.clone()).or_default();
+                                app.spells_ui.assets_selected_texture = Some(name.clone());
+                                app.spells_ui.assets_new_texture.clear();
+                                app.spells_ui.assets_status = Some(format!("Added texture {}", name));
+                            }
+                        }
+                        if ui.button("Import PNG").clicked() {
+                            if let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).pick_file() {
+                                let name = if app.spells_ui.assets_new_texture.trim().is_empty() {
+                                    path.file_stem().and_then(|s| s.to_str()).unwrap_or("custom_texture").to_string()
+                                } else {
+                                    app.spells_ui.assets_new_texture.trim().to_string()
+                                };
+                                let stem = app.texture_list.textures.get(&name).map(|e| e.file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
+                                let dest = tex_dir.join(format!("{}.png", stem));
+                                let result = std::fs::create_dir_all(&tex_dir).map_err(|e| e.to_string()).and_then(|_| {
+                                    let img = image::open(&path).map_err(|e| format!("read image: {}", e))?;
+                                    img.to_rgba8().save(&dest).map_err(|e| format!("write PNG: {}", e))
+                                });
+                                match result {
+                                    Ok(()) => {
+                                        app.texture_list.textures.entry(name.clone()).or_default();
+                                        app.spells_ui.assets_selected_texture = Some(name.clone());
+                                        app.spells_ui.assets_status = Some(format!("Imported {}", dest.display()));
+                                    }
+                                    Err(e) => app.spells_ui.assets_status = Some(format!("Import failed: {}", e)),
+                                }
+                            }
+                        }
+                    });
+                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                        let mut remove_tex = None;
+                        for name in app.texture_list.textures.keys().cloned().collect::<Vec<_>>() {
+                            let selected = app.spells_ui.assets_selected_texture.as_deref() == Some(name.as_str());
+                            let stem = app.texture_list.textures.get(&name).map(|e| e.file.clone()).unwrap_or_default();
+                            let exists = tex_dir.join(format!("{}.png", if stem.is_empty() { &name } else { &stem })).exists();
+                            let label = if exists { name.clone() } else { format!("{} (missing PNG)", name) };
+                            if ui.selectable_label(selected, label).clicked() {
+                                app.spells_ui.assets_selected_texture = Some(name.clone());
+                            }
+                            if selected && ui.small_button("Remove").clicked() {
+                                remove_tex = Some(name.clone());
+                            }
+                        }
+                        if let Some(name) = remove_tex {
+                            app.texture_list.textures.remove(&name);
+                            app.spells_ui.assets_selected_texture = None;
+                        }
+                    });
+                    if let Some(name) = app.spells_ui.assets_selected_texture.clone() {
+                        let entry = app.texture_list.textures.entry(name.clone()).or_default();
+                        ui.separator();
+                        ui.label(format!("Texture: {}", name));
+                        ui.horizontal(|ui| {
+                            ui.label("PNG file stem:");
+                            ui.add(egui::TextEdit::singleline(&mut entry.file).desired_width(130.0));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Description:");
+                            ui.add(egui::TextEdit::singleline(&mut entry.description).desired_width(180.0));
+                        });
+                        let stem = if entry.file.is_empty() { name.clone() } else { entry.file.clone() };
+                        let path = tex_dir.join(format!("{}.png", stem));
+                        if let Some(tex) = load_asset_preview(ui.ctx(), &path, &format!("spell-tex-{}", stem)) {
+                            let size = tex.size_vec2();
+                            let scale = (220.0 / size.x.max(1.0)).min(160.0 / size.y.max(1.0)).min(2.0);
+                            ui.add(egui::Image::from_texture(&tex).fit_to_exact_size(size * scale));
+                        } else {
+                            ui.colored_label(Color32::YELLOW, format!("PNG not found: {}", path.display()));
+                        }
+                    }
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.heading("Sprite sheets");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut app.spells_ui.assets_new_sheet).hint_text("sheet name").desired_width(160.0));
+                        if ui.button("New sheet").clicked() {
+                            let name = app.spells_ui.assets_new_sheet.trim().to_string();
+                            if !name.is_empty() {
+                                app.spell_assets.sheets.entry(name.clone()).or_default();
+                                app.spells_ui.assets_selected_sheet = Some(name.clone());
+                                app.spells_ui.assets_new_sheet.clear();
+                                app.spells_ui.assets_status = Some(format!("Added sheet {}", name));
+                            }
+                        }
+                    });
+                    let sheet_names: Vec<String> = app.spell_assets.sheets.keys().cloned().collect();
+                    ui.horizontal_wrapped(|ui| {
+                        for name in &sheet_names {
+                            let selected = app.spells_ui.assets_selected_sheet.as_deref() == Some(name.as_str());
+                            if ui.selectable_label(selected, name).clicked() {
+                                app.spells_ui.assets_selected_sheet = Some(name.clone());
+                                app.spells_ui.assets_preview_time = 0.0;
+                                app.spells_ui.assets_preview_frame = 0;
+                            }
+                        }
+                    });
+                    let mut remove_sheet_request: Option<String> = None;
+                    if let Some(name) = app.spells_ui.assets_selected_sheet.clone() {
+                        let texture_names: Vec<String> = app.texture_list.textures.keys().cloned().collect();
+                        let stem_list = crate::assets::png_stems(&tex_dir);
+                        let sheet = app.spell_assets.sheets.entry(name.clone()).or_default();
+                        ui.horizontal(|ui| {
+                            ui.label("Texture:");
+                            egui::ComboBox::from_id_salt("spell_sheet_texture").selected_text(if sheet.texture.is_empty() { "(none)" } else { sheet.texture.as_str() }).show_ui(ui, |ui| {
+                                for tex_name in texture_names.iter().chain(stem_list.iter()) {
+                                    ui.selectable_value(&mut sheet.texture, tex_name.clone(), tex_name);
+                                }
+                            });
+                            ui.label("FPS:");
+                            ui.add(egui::DragValue::new(&mut sheet.fps).range(0.1..=120.0).speed(0.1));
+                            ui.checkbox(&mut sheet.looping, "Loop");
+                            if ui.button("Remove sheet").clicked() {
+                                remove_sheet_request = Some(name.clone());
+                            }
+                        });
+                        if sheet.cells.is_empty() {
+                            ui.label("No cells yet. Add a cell to define a frame or sprite region.");
+                        }
+                        let mut remove_cell = None;
+                        let mut move_cell: Option<(usize, i32)> = None;
+                        for (index, cell) in sheet.cells.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("Cell {}", index + 1));
+                                ui.add(egui::TextEdit::singleline(&mut cell.name).hint_text("name").desired_width(60.0));
+                                ui.label("X"); ui.add(egui::DragValue::new(&mut cell.x).speed(0.5));
+                                ui.label("Y"); ui.add(egui::DragValue::new(&mut cell.y).speed(0.5));
+                                ui.label("W"); ui.add(egui::DragValue::new(&mut cell.width).range(1..=8192));
+                                ui.label("H"); ui.add(egui::DragValue::new(&mut cell.height).range(1..=8192));
+                                ui.label("OX"); ui.add(egui::DragValue::new(&mut cell.origin_x).speed(0.1));
+                                ui.label("OY"); ui.add(egui::DragValue::new(&mut cell.origin_y).speed(0.1));
+                                if ui.small_button("Up").clicked() { move_cell = Some((index, -1)); }
+                                if ui.small_button("Down").clicked() { move_cell = Some((index, 1)); }
+                                if ui.small_button("x").clicked() { remove_cell = Some(index); }
+                            });
+                        }
+                        if let Some(index) = remove_cell {
+                            sheet.cells.remove(index);
+                        }
+                        if let Some((index, dir)) = move_cell {
+                            let target = index as i32 + dir;
+                            if target >= 0 && (target as usize) < sheet.cells.len() {
+                                sheet.cells.swap(index, target as usize);
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Add cell").clicked() {
+                                sheet.cells.push(SpellSheetCell { name: format!("{}", sheet.cells.len()), x: 0, y: 0, width: 32, height: 32, origin_x: 16.0, origin_y: 16.0 });
+                            }
+                            if ui.button(if app.spells_ui.assets_preview_playing { "Pause" } else { "Play" }).clicked() {
+                                app.spells_ui.assets_preview_playing = !app.spells_ui.assets_preview_playing;
+                                app.spells_ui.assets_preview_time = 0.0;
+                            }
+                        });
+                        // Preview.
+                        let texture_name = sheet.texture.clone();
+                        let fps = sheet.fps.max(0.1);
+                        let looping = sheet.looping;
+                        let cells = sheet.cells.clone();
+                        if !texture_name.is_empty() && !cells.is_empty() {
+                            let file_stem = app.texture_list.textures.get(&texture_name).map(|e| if e.file.is_empty() { texture_name.clone() } else { e.file.clone() }).unwrap_or(texture_name.clone());
+                            let path = tex_dir.join(format!("{}.png", file_stem));
+                            if let Some(handle) = load_asset_preview(ui.ctx(), &path, &format!("spell-sheet-{}", file_stem)) {
+                                let img_size = handle.size_vec2();
+                                if app.spells_ui.assets_preview_playing {
+                                    app.spells_ui.assets_preview_time += ui.input(|i| i.stable_dt).min(0.1) as f64;
+                                    let frames = ((app.spells_ui.assets_preview_time * fps as f64).floor() as usize) % cells.len();
+                                    app.spells_ui.assets_preview_frame = frames;
+                                    if !looping && (app.spells_ui.assets_preview_time * fps as f64).floor() as usize >= cells.len() {
+                                        app.spells_ui.assets_preview_playing = false;
+                                        app.spells_ui.assets_preview_frame = cells.len() - 1;
+                                    }
+                                    ui.ctx().request_repaint();
+                                }
+                                let cell_index = app.spells_ui.assets_preview_frame.min(cells.len() - 1);
+                                let cell = &cells[cell_index];
+                                if img_size.x > 0.0 && img_size.y > 0.0 {
+                                    let uv = egui::Rect::from_min_max(
+                                        egui::pos2(cell.x as f32 / img_size.x, cell.y as f32 / img_size.y),
+                                        egui::pos2((cell.x + cell.width) as f32 / img_size.x, (cell.y + cell.height) as f32 / img_size.y),
+                                    );
+                                    ui.label(format!("Preview cell {} / {} ({:.1} fps)", cell_index + 1, cells.len(), fps));
+                                    ui.add(egui::Image::from_texture(&handle).uv(uv).fit_to_exact_size(egui::vec2(cell.width as f32, cell.height as f32).max(egui::vec2(96.0, 96.0))));
+                                }
+                            } else {
+                                ui.colored_label(Color32::YELLOW, format!("Texture PNG not found: {}", path.display()));
+                            }
+                        }
+                    }
+                    if let Some(name) = remove_sheet_request {
+                        app.spell_assets.sheets.remove(&name);
+                        app.spells_ui.assets_selected_sheet = None;
+                    }
+                    let issues = crate::spell_assets::validate_spell_assets(&app.spell_assets, &app.texture_list);
+                    ui.separator();
+                    if issues.is_empty() {
+                        ui.colored_label(Color32::LIGHT_GREEN, "Spell assets are valid.");
+                    } else {
+                        ui.colored_label(Color32::YELLOW, format!("{} validation issue(s)", issues.len()));
+                        for issue in issues {
+                            ui.label(issue);
+                        }
+                    }
+                    if let Some(status) = &app.spells_ui.assets_status {
+                        ui.colored_label(Color32::LIGHT_GREEN, status);
+                    }
+                });
+            });
+        });
+    app.spells_ui.assets_open = open;
+}
