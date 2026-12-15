@@ -133,6 +133,13 @@ show-modified workflow as Salt and Sacrifice.
 Language selectors use short labels (EN, RU, and so on) and hide unused slots by default. Settings
 -> Configure UI has a "Show unused language slots" option to reveal every slot.
 
+The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
+Configure UI) groups related tabs under hover or click dropdowns: Equipment (Items, Talisman
+Boosts, Artifact Boosts) and Characters (Monsters, Animations, Character Classes, Hazeburnt
+Spawns). Turning it off shows every tab inline in the same grouped order, wrapping across lines.
+Groups with only one available tab in the current game show that tab directly. The save editor tab
+bars also wrap onto extra lines.
+
 
 ## Build
 

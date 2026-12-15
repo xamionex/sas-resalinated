@@ -22,7 +22,7 @@ pub mod talismans;
 pub mod textures;
 pub mod utils;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     PresetInfo,
     Items,
@@ -64,18 +64,411 @@ impl Tab {
     }
 }
 
-/// A row of tab buttons in the editor's tab style, shared by every game.
-pub fn tab_bar<T: PartialEq + Copy>(
+/// Group label for the Items, Talisman Boosts and Artifact Boosts tabs.
+pub const EQUIPMENT_TAB_GROUP: &str = "Equipment";
+/// Group label for the Monsters, Animations, Character Classes and Hazeburnt Spawns tabs.
+pub const CHARACTERS_TAB_GROUP: &str = "Characters";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TabEntry {
+    pub tab: Tab,
+    pub label: &'static str,
+    pub group: Option<&'static str>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TabControl {
+    Tab(TabEntry),
+    Group {
+        label: &'static str,
+        members: Vec<TabEntry>,
+    },
+}
+
+/// Rects of the tab widgets drawn this frame, used for hover hit testing in tests.
+#[derive(Clone, Debug, Default)]
+pub struct TabBarLayout {
+    pub tabs: Vec<(Tab, eframe::egui::Rect)>,
+    pub groups: Vec<(&'static str, eframe::egui::Rect)>,
+}
+
+const TAB_ENTRIES: [TabEntry; 15] = [
+    TabEntry {
+        tab: Tab::Manager,
+        label: "Manager",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::PresetInfo,
+        label: "Preset Info",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Items,
+        label: "Items",
+        group: Some(EQUIPMENT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Talismans,
+        label: "Talisman Boosts",
+        group: Some(EQUIPMENT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Artifacts,
+        label: "Artifact Boosts",
+        group: Some(EQUIPMENT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Monsters,
+        label: "Monsters",
+        group: Some(CHARACTERS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Animations,
+        label: "Animations",
+        group: Some(CHARACTERS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::CharClasses,
+        label: "Character Classes",
+        group: Some(CHARACTERS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::HazeburntSpawns,
+        label: "Hazeburnt Spawns",
+        group: Some(CHARACTERS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Textures,
+        label: "Textures",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::SkillTree,
+        label: "Skill Tree",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Images,
+        label: "Images",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Shop,
+        label: "Shop",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Spells,
+        label: "Spells",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Projectiles,
+        label: "Projectiles",
+        group: None,
+    },
+];
+
+fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
+    match game {
+        sas_parser::Game::Sas1 => !matches!(
+            tab,
+            Tab::Talismans | Tab::Artifacts | Tab::Projectiles | Tab::HazeburntSpawns
+        ),
+        sas_parser::Game::Sas2 => true,
+    }
+}
+
+/// Tab entries in fixed display order for a game. Group members stay adjacent to their group.
+pub fn game_tabs(game: sas_parser::Game) -> Vec<TabEntry> {
+    TAB_ENTRIES
+        .into_iter()
+        .filter(|entry| game_supports_tab(game, entry.tab))
+        .collect()
+}
+
+/// Collapse groups with at least two visible members into a dropdown control.
+/// A group with only one available member stays a normal tab.
+pub fn tab_controls(entries: &[TabEntry]) -> Vec<TabControl> {
+    let mut controls = Vec::new();
+    let mut seen_groups: Vec<&'static str> = Vec::new();
+    for entry in entries {
+        let Some(group) = entry.group else {
+            controls.push(TabControl::Tab(*entry));
+            continue;
+        };
+        if seen_groups.contains(&group) {
+            continue;
+        }
+        seen_groups.push(group);
+        let members: Vec<TabEntry> = entries
+            .iter()
+            .copied()
+            .filter(|candidate| candidate.group == Some(group))
+            .collect();
+        if members.len() >= 2 {
+            controls.push(TabControl::Group {
+                label: group,
+                members,
+            });
+        } else {
+            for member in members {
+                controls.push(TabControl::Tab(member));
+            }
+        }
+    }
+    controls
+}
+
+#[derive(Clone, Copy, Default)]
+struct TabBarState {
+    open: Option<&'static str>,
+    suppress_hover: Option<&'static str>,
+}
+
+/// Tab buttons for the active game. Expects a wrapping layout (for example
+/// `ui.horizontal_wrapped`) so inline tabs flow onto additional lines.
+///
+/// With `use_dropdown_tabs` on, grouped tabs collapse under one parent button
+/// ("Equipment" and "Characters") whose dropdown opens on hover or click.
+/// With it off, every tab is shown inline in the same grouped order.
+pub fn tab_bar(
     ui: &mut eframe::egui::Ui,
     font_size: f32,
-    active: &mut T,
-    tabs: &[(T, &str)],
-) {
-    for &(tab, label) in tabs {
-        ui.selectable_value(
-            active,
-            tab,
-            eframe::egui::RichText::new(label).size(font_size),
+    active: &mut Tab,
+    game: sas_parser::Game,
+    use_dropdown_tabs: bool,
+) -> TabBarLayout {
+    use eframe::egui::{self, Align, Layout, RichText};
+
+    let entries = game_tabs(game);
+    let mut layout = TabBarLayout::default();
+    let state_id = ui.make_persistent_id("resalinated_tab_bar_state");
+    if !use_dropdown_tabs {
+        ui.memory_mut(|memory| {
+            memory.data.insert_temp(state_id, TabBarState::default());
+        });
+        for entry in &entries {
+            let response = ui.selectable_value(
+                active,
+                entry.tab,
+                RichText::new(entry.label).size(font_size),
+            );
+            layout.tabs.push((entry.tab, response.rect));
+        }
+        return layout;
+    }
+
+    let controls = tab_controls(&entries);
+    let state: TabBarState = ui
+        .memory(|memory| memory.data.get_temp(state_id))
+        .unwrap_or_default();
+    let pointer_pos = ui.ctx().pointer_hover_pos();
+    let mut next_open = state.open;
+    let mut next_suppress = state.suppress_hover;
+    let mut selected_member = false;
+    let mut groups_to_render = Vec::new();
+
+    for control in controls {
+        match control {
+            TabControl::Tab(entry) => {
+                let response = ui.selectable_value(
+                    active,
+                    entry.tab,
+                    RichText::new(entry.label).size(font_size),
+                );
+                if response.clicked() {
+                    next_open = None;
+                    next_suppress = None;
+                }
+                layout.tabs.push((entry.tab, response.rect));
+            }
+            TabControl::Group { label, members } => {
+                let active_in_group = members.iter().any(|member| member.tab == *active);
+                let response =
+                    ui.selectable_label(active_in_group, RichText::new(label).size(font_size));
+                if next_suppress == Some(label) && !response.hovered() {
+                    next_suppress = None;
+                }
+                if response.clicked() {
+                    next_open = Some(label);
+                    next_suppress = None;
+                } else if response.hovered() && next_suppress != Some(label) {
+                    next_open = Some(label);
+                }
+                layout.groups.push((label, response.rect));
+                groups_to_render.push((label, response, members));
+            }
+        }
+    }
+
+    for (label, response, members) in groups_to_render {
+        let is_open = next_open == Some(label) && !selected_member;
+        let min_width = response.rect.width();
+        let popup = egui::Popup::from_response(&response)
+            .id(ui.make_persistent_id(("resalinated_tab_group_popup", label)))
+            .open(is_open)
+            .layout(Layout::top_down_justified(Align::Min))
+            .gap(0.0)
+            .frame(egui::Frame::popup(ui.style()))
+            .show(|ui| {
+                ui.set_min_width(min_width);
+                for member in &members {
+                    let selected = *active == member.tab;
+                    let member_response =
+                        ui.selectable_label(selected, RichText::new(member.label).size(font_size));
+                    if is_open {
+                        layout.tabs.push((member.tab, member_response.rect));
+                    }
+                    if member_response.clicked() {
+                        *active = member.tab;
+                        selected_member = true;
+                    }
+                }
+            });
+        if is_open && !selected_member {
+            let over_parent = pointer_pos.is_some_and(|pos| response.rect.contains(pos));
+            let over_popup = pointer_pos.is_some_and(|pos| {
+                popup
+                    .as_ref()
+                    .is_some_and(|inner| inner.response.rect.contains(pos))
+            });
+            if pointer_pos.is_some() && !over_parent && !over_popup {
+                if next_open == Some(label) {
+                    next_open = None;
+                }
+            }
+        }
+    }
+
+    if ui.input(|input| input.key_pressed(egui::Key::Escape)) && next_open.is_some() {
+        next_suppress = next_open;
+        next_open = None;
+    }
+    if selected_member {
+        next_open = None;
+        next_suppress = None;
+    }
+    ui.memory_mut(|memory| {
+        memory.data.insert_temp(
+            state_id,
+            TabBarState {
+                open: next_open,
+                suppress_hover: next_suppress,
+            },
+        );
+    });
+    layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sas_parser::Game;
+
+    fn labels(entries: &[TabEntry]) -> Vec<&'static str> {
+        entries.iter().map(|entry| entry.label).collect()
+    }
+
+    #[test]
+    fn sas2_inline_order_places_group_members_together() {
+        assert_eq!(
+            labels(&game_tabs(Game::Sas2)),
+            vec![
+                "Manager",
+                "Preset Info",
+                "Items",
+                "Talisman Boosts",
+                "Artifact Boosts",
+                "Monsters",
+                "Animations",
+                "Character Classes",
+                "Hazeburnt Spawns",
+                "Textures",
+                "Skill Tree",
+                "Images",
+                "Shop",
+                "Spells",
+                "Projectiles",
+            ]
+        );
+    }
+
+    #[test]
+    fn sas1_filters_unavailable_tabs_in_the_same_group_order() {
+        assert_eq!(
+            labels(&game_tabs(Game::Sas1)),
+            vec![
+                "Manager",
+                "Preset Info",
+                "Items",
+                "Monsters",
+                "Animations",
+                "Character Classes",
+                "Textures",
+                "Skill Tree",
+                "Images",
+                "Shop",
+                "Spells",
+            ]
+        );
+    }
+
+    #[test]
+    fn dropdown_controls_collapse_groups_and_keep_members_in_order() {
+        let controls = tab_controls(&game_tabs(Game::Sas2));
+        let summary: Vec<String> = controls
+            .iter()
+            .map(|control| match control {
+                TabControl::Tab(entry) => entry.label.to_string(),
+                TabControl::Group { label, members } => {
+                    format!("{label}: {}", labels(members).join(", "))
+                }
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                "Manager",
+                "Preset Info",
+                "Equipment: Items, Talisman Boosts, Artifact Boosts",
+                "Characters: Monsters, Animations, Character Classes, Hazeburnt Spawns",
+                "Textures",
+                "Skill Tree",
+                "Images",
+                "Shop",
+                "Spells",
+                "Projectiles",
+            ]
+        );
+    }
+
+    #[test]
+    fn sas1_dropdown_controls_keep_lone_equipment_item_as_a_tab() {
+        let controls = tab_controls(&game_tabs(Game::Sas1));
+        let summary: Vec<String> = controls
+            .iter()
+            .map(|control| match control {
+                TabControl::Tab(entry) => entry.label.to_string(),
+                TabControl::Group { label, members } => {
+                    format!("{label}: {}", labels(members).join(", "))
+                }
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                "Manager",
+                "Preset Info",
+                "Items",
+                "Characters: Monsters, Animations, Character Classes",
+                "Textures",
+                "Skill Tree",
+                "Images",
+                "Shop",
+                "Spells",
+            ]
         );
     }
 }

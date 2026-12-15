@@ -65,6 +65,11 @@ pub struct ResalinatedConfig {
     #[serde(default = "default_tabs_font_size")]
     pub tabs_font_size: f32,
 
+    /// Collapse related tabs (Equipment and Characters) into hover/click dropdowns.
+    /// When off, every tab is shown inline in the grouped order.
+    #[serde(default = "default_true")]
+    pub use_dropdown_tabs: bool,
+
     /// Font size of the grid category headers (e.g. "Weapon - Greatsword").
     #[serde(default = "default_category_font_size")]
     pub category_font_size: f32,
@@ -165,6 +170,7 @@ impl Default for ResalinatedConfig {
             grid_font_size: default_grid_font_size(),
             sidebar_font_size: default_sidebar_font_size(),
             tabs_font_size: default_tabs_font_size(),
+            use_dropdown_tabs: true,
             category_font_size: default_category_font_size(),
             drag_value_sensitivity: default_drag_sensitivity(),
             dummy_drag_value: 0.0,
@@ -256,5 +262,24 @@ impl ResalinatedConfig {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = fs::write(config_path, json);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_dropdown_tabs_defaults_on_and_round_trips() {
+        let config: ResalinatedConfig = serde_json::from_str("{}").unwrap();
+        assert!(config.use_dropdown_tabs);
+        assert!(ResalinatedConfig::default().use_dropdown_tabs);
+
+        let mut config = ResalinatedConfig::default();
+        config.use_dropdown_tabs = false;
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("\"use_dropdown_tabs\":false"));
+        let parsed: ResalinatedConfig = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.use_dropdown_tabs);
     }
 }

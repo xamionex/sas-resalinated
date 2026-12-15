@@ -3236,6 +3236,16 @@ impl ResalinatedApp {
                         }
                     });
 
+                    let mut use_dropdown_tabs = self.config.use_dropdown_tabs;
+                    if ui
+                        .checkbox(&mut use_dropdown_tabs, "Use dropdown tabs")
+                        .changed()
+                    {
+                        self.config.use_dropdown_tabs = use_dropdown_tabs;
+                        self.config_save_timer = 0.1;
+                    }
+                    ui.label("Groups Equipment (Items, Talisman Boosts, Artifact Boosts) and Characters (Monsters, Animations, Character Classes, Hazeburnt Spawns) into hover or click dropdowns. Turn off to show every tab inline wrapping in the same order.");
+
                     ui.horizontal(|ui| {
                         ui.label("Category Font Size:");
                         if ui
@@ -3608,24 +3618,13 @@ impl eframe::App for ResalinatedApp {
                     self.active_tab = Tab::Manager;
                 }
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     crate::tabs::tab_bar(
                         ui,
                         self.config.tabs_font_size,
                         &mut self.active_tab,
-                        &[
-                            (Tab::Manager, "Manager"),
-                            (Tab::PresetInfo, "Preset Info"),
-                            (Tab::Items, "Items"),
-                            (Tab::Monsters, "Monsters"),
-                            (Tab::Textures, "Textures"),
-                            (Tab::Animations, "Animations"),
-                            (Tab::SkillTree, "Skill Tree"),
-                            (Tab::Images, "Images"),
-                            (Tab::Shop, "Shop"),
-                            (Tab::Spells, "Spells"),
-                            (Tab::CharClasses, "Character Classes"),
-                        ],
+                        Game::Sas1,
+                        self.config.use_dropdown_tabs,
                     );
                     ui.separator();
                     if self.config.sas1_show_classic_toggle {
@@ -3677,28 +3676,13 @@ impl eframe::App for ResalinatedApp {
                 }
             } else {
             // Tab bar
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 crate::tabs::tab_bar(
                     ui,
                     self.config.tabs_font_size,
                     &mut self.active_tab,
-                    &[
-                        (Tab::Manager, "Manager"),
-                        (Tab::PresetInfo, "Preset Info"),
-                        (Tab::Items, "Items"),
-                        (Tab::Monsters, "Monsters"),
-                        (Tab::Textures, "Textures"),
-                        (Tab::Animations, "Animations"),
-                        (Tab::SkillTree, "Skill Tree"),
-                        (Tab::Images, "Images"),
-                        (Tab::Shop, "Shop"),
-                        (Tab::Spells, "Spells"),
-                        (Tab::CharClasses, "Character Classes"),
-                        (Tab::Talismans, "Talisman Boosts"),
-                        (Tab::Artifacts, "Artifact Boosts"),
-                        (Tab::Projectiles, "Projectiles"),
-                        (Tab::HazeburntSpawns, "Hazeburnt Spawns"),
-                    ],
+                    Game::Sas2,
+                    self.config.use_dropdown_tabs,
                 );
 
                 ui.vertical(|ui| {
