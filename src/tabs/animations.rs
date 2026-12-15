@@ -1,37 +1,12 @@
 use crate::anim_editor::AnimGizmoMode;
-use crate::anim_history::HistorySignature;
+use crate::anim_history::ui_history_signature;
 use crate::anim_scripts;
 use crate::anim_tools;
 use crate::app::ResalinatedApp;
 use eframe::egui;
 use egui::{Color32, Pos2, Rect, Stroke, Ui};
 use sas_parser::char_def::{Frame, KeyFrame, Part};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::Path;
-
-fn animation_history_signature(ctx: &egui::Context) -> HistorySignature {
-    let pointer_down = ctx.input(|input| input.pointer.any_down());
-    let pointer_released = ctx.input(|input| input.pointer.any_released());
-    // Only a focused text field should merge edits into one step. Focused buttons must not.
-    let focused = if pointer_down || !ctx.text_edit_focused() {
-        0
-    } else {
-        ctx.memory(|memory| {
-            memory.focused().map_or(0, |id| {
-                let mut hasher = DefaultHasher::new();
-                id.hash(&mut hasher);
-                hasher.finish()
-            })
-        })
-    };
-    HistorySignature {
-        continuous: pointer_down || focused != 0,
-        pointer_down,
-        pointer_released,
-        focused,
-    }
-}
 
 /// Editable keyframe script row with a command picker and typed parameter field.
 fn script_command_editor(ui: &mut Ui, script: &mut String) -> bool {
@@ -183,7 +158,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         app.anim_editor.pending_redo = false;
         app.anim_editor.redo_history();
     }
-    let signature = animation_history_signature(ui.ctx());
+    let signature = ui_history_signature(ui.ctx());
     let time = ui.input(|input| input.time);
     app.anim_editor.observe_history(signature, time);
 
@@ -1537,7 +1512,7 @@ pub mod sas1 {
                 self.anim_pending_redo = false;
                 self.anim_redo_history();
             }
-            let signature = super::animation_history_signature(ctx);
+            let signature = crate::anim_history::ui_history_signature(ctx);
             let time = ctx.input(|input| input.time);
             self.anim_observe_history(signature, time);
 

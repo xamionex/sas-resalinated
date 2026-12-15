@@ -342,6 +342,7 @@ pub struct ResalinatedApp {
     pub spell_scripts: crate::spells::SpellScriptsFile,
     pub spells_ui: crate::tabs::spells::SpellUiState,
     pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
+    pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
 }
 
 impl ResalinatedApp {
@@ -485,6 +486,7 @@ impl ResalinatedApp {
             spell_scripts: crate::spells::SpellScriptsFile::default(),
             spells_ui: crate::tabs::spells::SpellUiState::default(),
             spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
+            skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -565,6 +567,7 @@ impl ResalinatedApp {
             }
         }
         self.active_game = Some(Game::Sas2);
+        self.skilltree_sas2.reload(game_path);
         self.preset_manager.set_game(Game::Sas2);
         self.preset_manager.set_game_path(&game_path);
 
@@ -703,6 +706,7 @@ impl ResalinatedApp {
         self.texture_editor = crate::texture_editor::TextureEditor::default();
         self.anim_editor = crate::anim_editor::AnimEditor::default();
         self.image_editor = crate::image_editor::ImageEditor::default();
+        self.skilltree_sas2.reload(&path);
     }
 
     pub fn choose_game_folder(&mut self) {
@@ -736,6 +740,11 @@ impl ResalinatedApp {
         self.texture_editor = crate::texture_editor::TextureEditor::default();
         self.anim_editor = crate::anim_editor::AnimEditor::default();
         self.image_editor = crate::image_editor::ImageEditor::default();
+        if let Some(game_path) = self.game_path.clone() {
+            self.skilltree_sas2.reload(&game_path);
+        } else {
+            self.skilltree_sas2 = crate::skilltree_sas2::SkillTreeSas2Editor::default();
+        }
     }
 
     /// Merge every enabled preset's assets into the live config the loader reads. Disabled presets' assets are dropped (the config asset dirs are cleared first).
@@ -749,6 +758,7 @@ impl ResalinatedApp {
         // Clear the asset areas so disabled presets stop contributing.
         crate::assets::remove_dir_if_exists(&cfg.join(crate::assets::TEXTURES_DIR));
         crate::assets::remove_dir_if_exists(&cfg.join("Character"));
+        crate::assets::remove_dir_if_exists(&cfg.join("SkillTree"));
         crate::assets::remove_dir_if_exists(&cfg.join(crate::assets::ICONS_DIR));
         let _ = std::fs::remove_file(cfg.join(crate::assets::MASTER_REL));
 
@@ -768,6 +778,7 @@ impl ResalinatedApp {
                 &cfg.join(crate::assets::TEXTURES_DIR),
             );
             let _ = crate::assets::copy_dir_all(&pa.join("Character"), &cfg.join("Character"));
+            let _ = crate::assets::copy_dir_all(&pa.join("SkillTree"), &cfg.join("SkillTree"));
             let _ = crate::assets::copy_dir_all(
                 &pa.join(crate::assets::ICONS_DIR),
                 &cfg.join(crate::assets::ICONS_DIR),
@@ -1602,6 +1613,9 @@ impl ResalinatedApp {
         self.anim_editor
             .flush_to_working()
             .map_err(|error| format!("Failed to save animation edits: {error}"))?;
+        self.skilltree_sas2
+            .flush_to_working()
+            .map_err(|error| format!("Failed to save skill tree edits: {error}"))?;
 
         // Snapshot the working assets (textures, master.zcm, char defs, icons) into the preset.
         self.save_assets_to_preset(folder_name)?;
@@ -1750,6 +1764,23 @@ impl ResalinatedApp {
         if let Err(error) = self.sas1.reload_sheets_from_working() {
             self.error_message = Some(error);
         }
+        let skilltree_ext = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::skilltree::SKILLTREE_EXT_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match crate::skilltree::SkillTreeExtFile::parse(&data) {
+                    Ok(ext) => ext,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load skill tree extensions: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.sas1.reload_skilltree(Some(skilltree_ext));
         self.active_tab = Tab::PresetInfo;
     }
 
@@ -1817,6 +1848,20 @@ impl ResalinatedApp {
         self.sas1
             .flush_char_def_to_working()
             .map_err(|error| format!("Failed to save animation edits: {error}"))?;
+        self.sas1
+            .flush_skilltree_to_working()
+            .map_err(|error| format!("Failed to save skill tree edits: {error}"))?;
+        let skilltree_ext_bytes = self
+            .sas1
+            .skilltree
+            .ext
+            .to_json_bytes()
+            .map_err(|error| format!("Failed to save skill tree extensions: {error}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::skilltree::SKILLTREE_EXT_FILE,
+            &skilltree_ext_bytes,
+        )?;
 
         // Snapshot the SaS1 working assets (custom icons and any future overrides) into the preset.
         let working = crate::assets::working_root_for(Game::Sas1);
@@ -1988,6 +2033,72 @@ impl ResalinatedApp {
                 }
                 let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
                 let _ = crate::assets::copy_dir_all(&assets.join("character"), &char_dir);
+            }
+        }
+
+        // Skill tree binaries and extensions follow the same enabled-preset merge and deploy
+        // under the loader override root. Game files are never touched.
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            let skill_dir = loader.join("skilltree");
+            crate::assets::remove_dir_if_exists(&skill_dir);
+            let presets_dir = self.preset_manager.presets_dir().to_path_buf();
+            for folder_name in self.preset_manager.enabled_presets() {
+                if folder_name == "Vanilla (Base)" {
+                    continue;
+                }
+                let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
+                let _ = crate::assets::copy_dir_all(&assets.join("skilltree"), &skill_dir);
+            }
+        }
+        let mut merged_skilltree_ext = crate::skilltree::SkillTreeExtFile::default();
+        for folder_name in self.preset_manager.enabled_presets().to_vec() {
+            if folder_name == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(&folder_name, crate::skilltree::SKILLTREE_EXT_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            match crate::skilltree::SkillTreeExtFile::parse(&data) {
+                Ok(overlay) => crate::skilltree::merge_skilltree_ext(
+                    &mut merged_skilltree_ext,
+                    &overlay,
+                ),
+                Err(error) => {
+                    self.error_message = Some(format!(
+                        "Failed to parse skilltree_ext.json from '{}': {}",
+                        folder_name, error
+                    ));
+                }
+            }
+        }
+        merged_skilltree_ext.prune_empty();
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            let path = loader.join(crate::skilltree::SKILLTREE_EXT_FILE);
+            if merged_skilltree_ext.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                match merged_skilltree_ext.to_json_bytes() {
+                    Ok(bytes) => {
+                        if let Err(error) = std::fs::create_dir_all(&loader) {
+                            self.error_message = Some(format!(
+                                "Failed to create loader config folder: {error}"
+                            ));
+                        } else if let Err(error) = std::fs::write(&path, bytes) {
+                            self.error_message = Some(format!(
+                                "Failed to write skilltree_ext.json: {error}"
+                            ));
+                        }
+                    }
+                    Err(error) => self.error_message = Some(error),
+                }
             }
         }
 
@@ -3272,6 +3383,7 @@ impl eframe::App for ResalinatedApp {
                         | Tab::Textures
                         | Tab::Animations
                         | Tab::Spells
+                        | Tab::SkillTree
                 ) {
                     self.active_tab = Tab::Manager;
                 }
@@ -3288,6 +3400,7 @@ impl eframe::App for ResalinatedApp {
                             (Tab::Monsters, "Monsters"),
                             (Tab::Textures, "Textures"),
                             (Tab::Animations, "Animations"),
+                            (Tab::SkillTree, "Skill Tree"),
                             (Tab::Images, "Images"),
                             (Tab::Shop, "Shop"),
                             (Tab::Spells, "Spells"),
@@ -3337,6 +3450,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::Textures => self.sas1.show_textures(ui, &sas1_ctx, &external_editor),
                     Tab::Animations => self.sas1.show_animations(ui, &sas1_ctx),
                     Tab::Spells => crate::tabs::spells::show(self, ui),
+                    Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
                     _ => {}
                 }
             } else {
@@ -3353,6 +3467,7 @@ impl eframe::App for ResalinatedApp {
                         (Tab::Monsters, "Monsters"),
                         (Tab::Textures, "Textures"),
                         (Tab::Animations, "Animations"),
+                        (Tab::SkillTree, "Skill Tree"),
                         (Tab::Images, "Images"),
                         (Tab::Shop, "Shop"),
                         (Tab::Spells, "Spells"),
@@ -3390,6 +3505,10 @@ impl eframe::App for ResalinatedApp {
                 Tab::Artifacts => artifacts::show(self, ui),
                 Tab::Projectiles => projectiles::show(self, ui),
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
+                Tab::SkillTree => {
+                    let ctx = ui.ctx().clone();
+                    self.skilltree_sas2.show_skilltree(ui, &ctx);
+                }
             }
             }
         });
@@ -3553,6 +3672,54 @@ mod tests {
         std::fs::create_dir_all(png_path.parent().unwrap()).unwrap();
         image::RgbaImage::new(1, 1).save(&png_path).unwrap();
 
+        // Skill tree binary and extension sidecar in the preset must reach the loader on Apply.
+        let skilltree = sas_parser::sas1::skilltree::SkillTreeCatalog {
+            nodes: vec![sas_parser::sas1::skilltree::SkillNode {
+                id: 0,
+                name: "sword_1".into(),
+                titles: vec!["Class 1 Swordfighter".into(); 13],
+                descriptions: vec!["Wield Swords.".into(); 13],
+                base_descriptions: vec![String::new(); 13],
+                node_type: 0,
+                value: 1,
+                cost: 1,
+                parents: [-1, -1],
+                loc_x: 0.0,
+                loc_y: 0.0,
+                img: 6,
+            }],
+            imgs: vec![sas_parser::sas1::skilltree::SkillImg {
+                img: 10,
+                loc_x: 1.0,
+                loc_y: 2.0,
+                rotation: 0.5,
+                scale_x: 1.5,
+                scale_y: 1.5,
+            }],
+        };
+        let skill_path = presets.join("Test/assets/skilltree/data/enhanced/skilltree.zsx");
+        std::fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+        std::fs::write(&skill_path, skilltree.to_bytes().unwrap()).unwrap();
+        let mut skill_ext = crate::skilltree::SkillTreeExtFile::default();
+        skill_ext.nodes.insert(
+            "sword_1".into(),
+            crate::skilltree::SkillNodeExt {
+                max_level: Some(3),
+                affixes: vec![crate::skilltree::SkillAffixExt {
+                    rank: 2,
+                    eid: "ADD_MAX_HP".into(),
+                    value: "25".into(),
+                    duration: "0".into(),
+                    property: "0".into(),
+                }],
+            },
+        );
+        std::fs::write(
+            presets.join("Test/skilltree_ext.json"),
+            skill_ext.to_json_bytes().unwrap(),
+        )
+        .unwrap();
+
         app.preset_manager.enable_preset("Test");
         app.apply_enabled_presets();
         assert!(
@@ -3593,6 +3760,17 @@ mod tests {
             Some(7.0)
         );
         assert_eq!(written_defs.spells["lit_bolt"].script_id, "lit_bolt_script");
+        let loaded_skilltree = sas_parser::sas1::skilltree::SkillTreeCatalog::load(
+            &override_root.join("skilltree/data/enhanced/skilltree.zsx"),
+        )
+        .unwrap();
+        assert_eq!(loaded_skilltree, skilltree);
+        let loaded_ext = crate::skilltree::SkillTreeExtFile::parse(
+            &std::fs::read(override_root.join(crate::skilltree::SKILLTREE_EXT_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(loaded_ext.nodes["sword_1"].max_level, Some(3));
+        assert_eq!(loaded_ext.nodes["sword_1"].affixes[0].rank, 2);
         let written_scripts =
             crate::spells::load_spell_scripts(&override_root.join("spell_scripts.json")).unwrap();
         assert!(written_scripts.scripts.contains_key("lit_bolt_script"));
@@ -3607,6 +3785,17 @@ mod tests {
         assert_eq!(std::fs::read(&monster_path).unwrap(), vanilla_monster_bytes);
         assert!(!loot_path.with_extension("bak").exists());
         assert!(!monster_path.with_extension("bak").exists());
+
+        // Disabling the preset drops the deployed skill tree override and sidecar.
+        app.preset_manager.disable_preset("Test").unwrap();
+        app.apply_enabled_presets();
+        assert!(
+            app.error_message.is_none(),
+            "apply failed: {:?}",
+            app.error_message
+        );
+        assert!(!override_root.join("skilltree/data/enhanced/skilltree.zsx").exists());
+        assert!(!override_root.join(crate::skilltree::SKILLTREE_EXT_FILE).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

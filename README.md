@@ -51,6 +51,11 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
 - Animations: the same three-panel editor as Salt and Sacrifice: character list, animation list,
   timeline, preview with part bounds, keyframe scripts and per-part resets. Preset Info saves
   changed `.zsx` files with the preset assets, and Manager Apply writes them to the loader.
+- Skill Tree: node list, canvas pan/zoom/box select/drag, Ctrl-click parent linking, copy and
+  soft delete, background `logosegs` image layers, all 13 languages, per-node max level and
+  per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate names),
+  validation and undo/redo. Preset Info stores `skilltree/data/<variant>/skilltree.zsx` and
+  `skilltree_ext.json`; Apply writes them under the SaS1Resalter override root.
 - Monsters: the same section layout as Salt and Sacrifice: Identity, Localization, Stats, Defenses,
   Behavior, Hitbox and Render, Equipment and cosmetics, Animations, Sounds, Drops, Flags and Fields.
   Equipment, animation and sound values use pickers instead of raw ids. Every field has a reset
@@ -90,14 +95,21 @@ keeps using the loader's enabled list in `BepInEx/config/amione.SaS2Resalter.cfg
 
 ## Tab parity
 
-Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Images (custom
-icons), Shop and Spells, plus the common settings and UI theme editor. Spells edits magic items and
-extended spell definitions, adds custom spells, and includes a full-screen node graph script editor with
-value wires, custom functions, validation and dry-run. Spell scripts deploy as `spell_defs.json`
-and `spell_scripts.json` in the loader config folder; see `docs/sidecars.md`.
+Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Skill Tree,
+Images (custom icons), Shop and Spells, plus the common settings and UI theme editor. Spells edits
+magic items and extended spell definitions, adds custom spells, and includes a full-screen node
+graph script editor with value wires, custom functions, validation and dry-run. Spell scripts
+deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder; see
+`docs/sidecars.md`.
 
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
 systems have no equivalent in Salt and Sanctuary.
+
+Salt and Sacrifice Skill Tree edits `SkillTree/data/skilltree.zsx` with node fields, 13 languages,
+background image layers from `logos.xnb` and `logos.zsx`, custom nodes using existing node types
+0-31, validation and undo/redo. Preset Info stores it in the preset assets and Apply writes it to
+`BepInEx/config/amione.SaS2Resalter/SkillTree/data/skilltree.zsx`; the trailing 2536 bytes of the
+installed file are preserved across round trips.
 
 Loot, monsters, dialog, shops, textures, animations and custom assets flow through presets for both
 games. Salt and Sanctuary Apply writes only to `BepInEx/config/amione.SaS1Resalter`; no game file is

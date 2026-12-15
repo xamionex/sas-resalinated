@@ -144,6 +144,42 @@ Commands: `spawn_projectile(kind, x, y, angle, speed, damage, element)`,
 Elements are `blunt`, `slash`, `poison`, `fire`, `lightning`, `holy` and `arcane`. Angles are in
 degrees.
 
+## skilltree_ext.json (schema version 1)
+
+Salt and Sanctuary skill tree extensions keyed by node name or `name@index`, stored in the preset
+root next to the binary `skilltree/data/<variant>/skilltree.zsx` overrides (those live in the
+preset `assets` folder and deploy under the loader override root). Duplicate node names use
+`name@index` keys so each node can be extended individually; the loader resolves `name@index`
+before falling back to a plain `name` key. Plain `name` keys still apply to every node with that
+name. The editor writes `name@index` automatically for nodes whose name is not unique.
+
+```json
+{
+  "schema_version": 1,
+  "nodes": {
+    "sword_1": {
+      "max_level": 3,
+      "affixes": [
+        { "rank": 2, "eid": "ADD_MAX_HP", "value": "25", "duration": "0", "property": "0" }
+      ]
+    }
+  }
+}
+```
+
+- `max_level` is optional. When set and positive it replaces the game's computed max unlock rank
+  for that node. Vitality (node type 33) and Luck (node type 34) default to max rank 5 in the
+  loader when `cost <= 1` and no override is set.
+- `affixes` is optional. Each entry applies at `rank` (1-based unlock rank) and carries the affix
+  `eid`, `value` expression, `duration` and `property` fields. Empty or invalid entries are
+  skipped by the loader. The loader parses and caches these entries for the affix phase.
+- Later enabled presets replace earlier entries for the same key. An empty node object removes an
+  earlier extension during merge. Node operations that rename a node migrate its extension key,
+  and deleting a node leaves its extension for validation to flag.
+- Node types 29-32 (Creed 1-4), 33 (Vitality) and 34 (Luck) are stored and validated by the
+  editor. The loader applies max levels for them; gameplay effects for the extended stats and
+  creed nodes remain part of the P2.14 save/Bounds spike.
+
 ## Planned sidecars (later phases)
 
 - `spell_assets.json`: custom sprite sheet cell metadata for script VFX.
@@ -151,5 +187,4 @@ degrees.
 - `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
   `rules/charclass.json`, `rules/creeditems.json`, `rules/letterscaling.json`,
   `rules/lootupgrades.json`, `rules/texturelist.json`.
-- `skilltree/data/<variant>/skilltree.zsx` plus `skilltree_ext.json`.
 - `randomizer.json`, `map/data/...zax`.

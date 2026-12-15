@@ -227,6 +227,7 @@ pub struct Sas1State {
     pub anim_preview_frame: Option<usize>,
     pub anim_preview_handle: Option<TextureHandle>,
     pub anim_preview_bounds: Vec<sas_parser::sas1::sprite::FramePartBounds>,
+    pub skilltree: crate::skilltree::SkillTreeEditor,
 }
 
 impl Default for Sas1State {
@@ -336,6 +337,7 @@ impl Default for Sas1State {
             anim_preview_frame: None,
             anim_preview_handle: None,
             anim_preview_bounds: Vec::new(),
+            skilltree: crate::skilltree::SkillTreeEditor::default(),
         }
     }
 }
@@ -371,7 +373,7 @@ pub fn loader_installed(game_root: &Path) -> bool {
     }
     contains_loader(&game_root.join("BepInEx/plugins"))
 }
-fn variant_name(classic: bool) -> &'static str {
+pub(crate) fn variant_name(classic: bool) -> &'static str {
     if classic { "classic" } else { "enhanced" }
 }
 
@@ -807,6 +809,7 @@ impl Sas1State {
         self.sheets_dirty = false;
         self.texture_watch = None;
         self.scan_char_defs();
+        self.reload_skilltree(None);
         self.status.clear();
         if let Some(error) = dialog_error {
             self.status = format!("Dialog: {error}");

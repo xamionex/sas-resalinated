@@ -12,6 +12,8 @@ pub mod preset_info;
 pub mod projectiles;
 pub mod sheet_widgets;
 pub mod shop;
+pub mod skilltree;
+pub mod skilltree_sas2;
 pub mod spell_editor_support;
 pub mod spell_nodes;
 pub mod spells;
@@ -30,6 +32,7 @@ pub enum Tab {
     Images,
     Shop,
     Spells,
+    SkillTree,
     Talismans,
     Artifacts,
     Projectiles,
@@ -49,6 +52,7 @@ impl Tab {
             Tab::Images => "Images",
             Tab::Shop => "Shop",
             Tab::Spells => "Spells",
+            Tab::SkillTree => "SkillTree",
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",

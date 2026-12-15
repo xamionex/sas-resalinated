@@ -1,5 +1,6 @@
-//! Snapshot undo/redo for the character animation editors.
+//! Snapshot undo/redo for the character animation and skill tree editors.
 
+use eframe::egui;
 use sas_parser::char_def::{Animation, CharDef, Frame, KeyFrame, Part};
 use sas_parser::sas1::char_def::Sas1CharDef;
 use std::collections::hash_map::DefaultHasher;
@@ -11,6 +12,30 @@ pub struct HistorySignature {
     pub pointer_down: bool,
     pub pointer_released: bool,
     pub focused: u64,
+}
+
+/// History gesture signature shared by egui editors. Pointer drags and edits inside a focused
+/// text field merge into one undo step. Focused buttons must not merge edits.
+pub fn ui_history_signature(ctx: &egui::Context) -> HistorySignature {
+    let pointer_down = ctx.input(|input| input.pointer.any_down());
+    let pointer_released = ctx.input(|input| input.pointer.any_released());
+    let focused = if pointer_down || !ctx.text_edit_focused() {
+        0
+    } else {
+        ctx.memory(|memory| {
+            memory.focused().map_or(0, |id| {
+                let mut hasher = DefaultHasher::new();
+                id.hash(&mut hasher);
+                hasher.finish()
+            })
+        })
+    };
+    HistorySignature {
+        continuous: pointer_down || focused != 0,
+        pointer_down,
+        pointer_released,
+        focused,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -76,11 +101,23 @@ impl<T: Clone> AnimHistory<T> {
         signature: HistorySignature,
         time: f64,
     ) -> bool {
-        let Some((previous, previous_hash)) = self.last_snapshot.as_ref() else {
-            self.last_snapshot = Some((current.clone(), hash));
+        self.observe_lazy(hash, || current.clone(), signature, time)
+    }
+
+    /// Hash-first variant of `observe` for large snapshots. The closure only runs when the state
+    /// actually changed or when recording the first snapshot.
+    pub fn observe_lazy<F: FnOnce() -> T>(
+        &mut self,
+        hash: u64,
+        current: F,
+        signature: HistorySignature,
+        time: f64,
+    ) -> bool {
+        let Some(previous_hash) = self.last_snapshot.as_ref().map(|(_, hash)| *hash) else {
+            self.last_snapshot = Some((current(), hash));
             return false;
         };
-        if *previous_hash == hash {
+        if previous_hash == hash {
             if !signature.continuous {
                 self.coalesce = None;
             }
@@ -103,7 +140,12 @@ impl<T: Clone> AnimHistory<T> {
                 self.coalesce = None;
             }
         } else {
-            self.undo.push((previous.clone(), *previous_hash));
+            let previous = self
+                .last_snapshot
+                .as_ref()
+                .map(|(value, _)| value.clone())
+                .expect("last_snapshot checked above");
+            self.undo.push((previous, previous_hash));
             self.trim_undo();
             self.redo.clear();
             self.coalesce = if signature.continuous {
@@ -112,7 +154,7 @@ impl<T: Clone> AnimHistory<T> {
                 None
             };
         }
-        self.last_snapshot = Some((current.clone(), hash));
+        self.last_snapshot = Some((current(), hash));
         true
     }
 

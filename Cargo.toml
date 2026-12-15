@@ -21,9 +21,9 @@ winit = "0.30.13"
 [build-dependencies]
 winres = "0.1.12"
 
-# For testing
-#[patch."https://github.com/xamionex/sas-parser.git"]
-#sas-parser = { path = "../sas-parser" }
+# Local path patch for parser changes in this workspace.
+[patch."https://github.com/xamionex/sas-parser.git"]
+sas-parser = { path = "../sas-parser" }
 
 [patch."https://github.com/xamionex/sas-ui.git"]
 sas-ui = { path = "../sas-ui" }
