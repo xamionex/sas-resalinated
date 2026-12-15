@@ -742,6 +742,9 @@ impl PresetManager {
         let dir = self.presets_dir.join(folder_name);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join(filename);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
         fs::write(&path, data).map_err(|e| e.to_string())
     }
 

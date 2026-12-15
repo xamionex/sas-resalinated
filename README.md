@@ -56,6 +56,10 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate names),
   validation and undo/redo. Preset Info stores `skilltree/data/<variant>/skilltree.zsx` and
   `skilltree_ext.json`; Apply writes them under the SaS1Resalter override root.
+- Character Classes: edit the 8 starting classes with 13-language titles, armor slots, two
+  loadouts, 6 consumable slots, 6 incantation slots, 4 ring slots, two starting skills and
+  starting level. Presets store `rules/charclass.json`; Apply writes it under the
+  SaS1Resalter override root.
 - Monsters: the same section layout as Salt and Sacrifice: Identity, Localization, Stats, Defenses,
   Behavior, Hitbox and Render, Equipment and cosmetics, Animations, Sounds, Drops, Flags and Fields.
   Equipment, animation and sound values use pickers instead of raw ids. Every field has a reset
@@ -101,6 +105,9 @@ magic items and extended spell definitions, adds custom spells, and includes a f
 graph script editor with value wires, custom functions, validation and dry-run. Spell scripts
 deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder; see
 `docs/sidecars.md`.
+
+Salt and Sanctuary only: Character Classes. The save format only stores two class skill
+unlocks, so extra starting skills cannot be persisted.
 
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
 systems have no equivalent in Salt and Sanctuary.

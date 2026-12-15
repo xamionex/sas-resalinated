@@ -1,4 +1,5 @@
 pub mod animations;
+pub mod charclasses;
 pub mod artifacts;
 pub mod hazeburnt_spawns;
 pub mod icon_picker;
@@ -32,6 +33,7 @@ pub enum Tab {
     Images,
     Shop,
     Spells,
+    CharClasses,
     SkillTree,
     Talismans,
     Artifacts,
@@ -52,6 +54,7 @@ impl Tab {
             Tab::Images => "Images",
             Tab::Shop => "Shop",
             Tab::Spells => "Spells",
+            Tab::CharClasses => "CharClasses",
             Tab::SkillTree => "SkillTree",
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",

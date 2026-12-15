@@ -8,6 +8,7 @@ pub mod artifact_boost;
 pub mod assets;
 pub mod atlas;
 pub mod catalog;
+pub mod charclass;
 pub mod charm_boost;
 pub mod config;
 pub mod image_editor;

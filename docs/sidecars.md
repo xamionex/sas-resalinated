@@ -177,14 +177,63 @@ name. The editor writes `name@index` automatically for nodes whose name is not u
   earlier extension during merge. Node operations that rename a node migrate its extension key,
   and deleting a node leaves its extension for validation to flag.
 - Node types 29-32 (Creed 1-4), 33 (Vitality) and 34 (Luck) are stored and validated by the
-  editor. The loader applies max levels for them; gameplay effects for the extended stats and
-  creed nodes remain part of the P2.14 save/Bounds spike.
+  editor. The loader applies max levels and tracks Vitality/Luck in the runtime stat array.
+  Charsheet formula effects remain for the rules layer. CREED 1-4 item increases are limited by
+  the save's 4-entry creed unlock table; see Findings section 40.
+
+## rules/charclass.json (schema version 1)
+
+Salt and Sanctuary starting class overrides keyed by the stable class key:
+
+`knight`, `mage`, `paladin`, `thief`, `chef`, `cleric`, `pauper`, `hunter`.
+
+Only classes that differ from vanilla are stored. The preset keeps the file at
+`rules/charclass.json` and Apply writes it to
+`BepInEx/config/amione.SaS1Resalter/rules/charclass.json`.
+
+```json
+{
+  "schema_version": 1,
+  "classes": {
+    "knight": {
+      "titles": ["Knight", "", "", "", "", "", "", "", "", "", "", "", ""],
+      "helm": "",
+      "armor": "stag_armor",
+      "gloves": "stag_gloves",
+      "boots": "stag_boots",
+      "loadout": [
+        ["sword", "shield_banner", ""],
+        ["sword", "", ""]
+      ],
+      "consumables": ["", "", "", "", "", ""],
+      "incantations": ["", "", "", "", "", ""],
+      "rings": ["", "", "", ""],
+      "starting_skills": [0, 50],
+      "starting_level": 3
+    }
+  }
+}
+```
+
+- `titles` has 13 language slots. An empty slot keeps the game's vanilla localized
+  title for that language.
+- `loadout` is two rows of mainhand, offhand and charm.
+- `consumables` and `incantations` each have 6 hotbar slots. Entries are loot item names
+  with an optional `/count` suffix such as `waterpot/5`.
+- `rings` has 4 starting ring slots.
+- `starting_skills` stores two skill node ids; `-1` is an empty slot. The save format only
+  has room for two class unlocks, so extra starting skills cannot be persisted.
+- `starting_level` is applied to new characters created with the class.
+- Later enabled presets replace earlier entries for the same class key. An empty class
+  object removes an earlier override during merge.
+- The loader applies the file after `ClassCatalog.Init`, falls back to vanilla when the
+  file is missing or invalid, and reloads it from the main menu.
 
 ## Planned sidecars (later phases)
 
 - `spell_assets.json`: custom sprite sheet cell metadata for script VFX.
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.
 - `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
-  `rules/charclass.json`, `rules/creeditems.json`, `rules/letterscaling.json`,
-  `rules/lootupgrades.json`, `rules/texturelist.json`.
+  `rules/creeditems.json`, `rules/letterscaling.json`, `rules/lootupgrades.json`,
+  `rules/texturelist.json`.
 - `randomizer.json`, `map/data/...zax`.
