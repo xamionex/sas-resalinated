@@ -397,6 +397,38 @@ the previous valid data on parse errors, resolves named groups against the loade
 catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
 upgrade compare preview.
 
+## rules/charactersheet.json (schema version 1)
+
+Desalinated character sheet groups keyed by group name. The editor includes `charStats`,
+`scalingRules`, `sanctuary`, `items`, `upgrades`, `skillTree`, `blockRules`, `stamina`,
+`mobility`, `chargeAttacks`, `WoundsAndFatigue`, `stagger`, `deathRespawn` and `fallDamage`
+from the Desalinated 3.0 Vanilla data set, plus `charAffixes` and a legacy `formulas` group.
+
+```json
+{
+  "schema_version": 1,
+  "groups": {
+    "charStats": { "health": 125.0, "maxLevel": 549.0 },
+    "deathRespawn": {
+      "Respawn_StartingLocation": { "X": 3377.0, "Y": 4951.0 }
+    },
+    "charAffixes": [
+      { "eid": "ADD_MAX_HP", "value": "10", "duration": "0", "property": "0" }
+    ],
+    "formulas": {
+      "CharHealthPool_Formula": "lvl > 40 ? (2 * (40 + 0.5 * (lvl-40)) + 100) : lvl*2 + 100"
+    }
+  }
+}
+```
+
+Later enabled presets merge groups field by field and nested coordinate objects by axis; later
+values win, `null` removes a field, an empty object/array removes a group or nested object, and
+arrays such as `charAffixes` replace earlier arrays. Only values that differ from vanilla are
+stored. Legacy `formulas` strings from 2.1 mods are parsed and evaluated with the shared value
+expression evaluator; identifier keywords include `vala` and `valb`. Runtime consumption of
+the character sheet groups is handled by the SaS1Resalter rules patches.
+
 ## rules/globals.json (schema version 1)
 
 Global combat rules grouped by Desalinated group name. The editor covers `damageRules`,
@@ -469,5 +501,4 @@ removed, and sidecars without a dedicated editor are round-tripped through prese
 ## Planned sidecars (later phases)
 
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.
-- `rules/charactersheet.json`, `rules/texturelist.json`.
 - `randomizer.json`, `map/data/...zax`.

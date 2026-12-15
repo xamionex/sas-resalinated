@@ -1,7 +1,7 @@
 //! Typed sidecar merge and deploy helpers for Creed Items, Letter Scaling and Loot Upgrades.
 use sas_parser::sidecars::{
-    CreedItem, CreedItemsFile, GlobalsFile, HitRow, HitTableFile, LetterScalingFile,
-    LootUpgradeGroup, LootUpgradesFile, SIDECAR_SCHEMA_VERSION, merge_map,
+    CharacterSheetFile, CreedItem, CreedItemsFile, GlobalsFile, HitRow, HitTableFile,
+    LetterScalingFile, LootUpgradeGroup, LootUpgradesFile, SIDECAR_SCHEMA_VERSION, merge_map,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,6 +11,7 @@ pub const LETTER_SCALING_FILE: &str = "rules/letterscaling.json";
 pub const LOOT_UPGRADES_FILE: &str = "rules/lootupgrades.json";
 pub const GLOBALS_FILE: &str = "rules/globals.json";
 pub const HIT_TABLE_FILE: &str = "rules/hitstable.json";
+pub const CHARACTER_SHEET_FILE: &str = "rules/charactersheet.json";
 
 /// Scaling letter rows in display order: label, sidecar key and vanilla game threshold.
 pub const LETTER_ROWS: [(&str, &str, f32); 6] = [
@@ -156,6 +157,71 @@ pub fn merge_hit_table(base: &mut HitTableFile, overlay: &HitTableFile) {
     base.schema_version = SIDECAR_SCHEMA_VERSION;
 }
 
+fn merge_json_object(
+    base: &mut serde_json::Map<String, serde_json::Value>,
+    overlay: &serde_json::Map<String, serde_json::Value>,
+) {
+    for (key, value) in overlay {
+        if value.is_null()
+            || value.as_object().is_some_and(|object| object.is_empty())
+            || value.as_array().is_some_and(|array| array.is_empty())
+        {
+            base.remove(key);
+            continue;
+        }
+        if let Some(overlay_object) = value.as_object() {
+            let entry = base
+                .entry(key.clone())
+                .or_insert_with(|| serde_json::Value::Object(Default::default()));
+            if !entry.is_object() {
+                *entry = serde_json::Value::Object(Default::default());
+            }
+            let mut empty = false;
+            if let Some(base_object) = entry.as_object_mut() {
+                merge_json_object(base_object, overlay_object);
+                empty = base_object.is_empty();
+            }
+            if empty {
+                base.remove(key);
+            }
+        } else {
+            base.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+pub fn merge_character_sheet(base: &mut CharacterSheetFile, overlay: &CharacterSheetFile) {
+    for (group_key, overlay_value) in &overlay.groups {
+        if overlay_value.is_null()
+            || overlay_value.as_object().is_some_and(|object| object.is_empty())
+            || overlay_value.as_array().is_some_and(|array| array.is_empty())
+        {
+            base.groups.remove(group_key);
+            continue;
+        }
+        if let Some(overlay_object) = overlay_value.as_object() {
+            let entry = base
+                .groups
+                .entry(group_key.clone())
+                .or_insert_with(|| serde_json::Value::Object(Default::default()));
+            if !entry.is_object() {
+                *entry = serde_json::Value::Object(Default::default());
+            }
+            let mut empty = false;
+            if let Some(base_object) = entry.as_object_mut() {
+                merge_json_object(base_object, overlay_object);
+                empty = base_object.is_empty();
+            }
+            if empty {
+                base.groups.remove(group_key);
+            }
+        } else {
+            base.groups.insert(group_key.clone(), overlay_value.clone());
+        }
+    }
+    base.schema_version = SIDECAR_SCHEMA_VERSION;
+}
+
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -214,6 +280,16 @@ pub fn write_hit_table(config_dir: &Path, file: &HitTableFile) -> Result<(), Str
     }
 }
 
+pub fn write_character_sheet(config_dir: &Path, file: &CharacterSheetFile) -> Result<(), String> {
+    let path = config_dir.join(CHARACTER_SHEET_FILE);
+    if file.groups.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        Ok(())
+    } else {
+        write_json(&path, file)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +338,61 @@ mod tests {
         merge_letter_scaling(&mut base, &remove);
         assert!(!base.entries.contains_key("S_Tier"));
         assert_eq!(base.entries["A_Tier"], 3.125);
+    }
+
+    #[test]
+    fn character_sheet_merge_handles_nested_points_and_arrays() {
+        let mut base = CharacterSheetFile::default();
+        let mut first = CharacterSheetFile::default();
+        first.groups.insert(
+            "charStats".into(),
+            serde_json::json!({ "health": 120.0, "focus": 20.0 }),
+        );
+        first.groups.insert(
+            "deathRespawn".into(),
+            serde_json::json!({
+                "Death_GoldLossRatio": 0.2,
+                "Respawn_StartingLocation": { "X": 1.0, "Y": 2.0 }
+            }),
+        );
+        first.groups.insert(
+            "charAffixes".into(),
+            serde_json::json!([{ "eid": "ADD_MAX_HP", "value": "10" }]),
+        );
+        merge_character_sheet(&mut base, &first);
+        let mut second = CharacterSheetFile::default();
+        second.groups.insert(
+            "charStats".into(),
+            serde_json::json!({ "focus": null, "strength": 7.0 }),
+        );
+        second.groups.insert(
+            "deathRespawn".into(),
+            serde_json::json!({
+                "Respawn_StartingLocation": { "Y": 9.0 },
+                "Respawn_DefaultLocation": { "X": 3.0, "Y": 4.0 }
+            }),
+        );
+        second.groups.insert(
+            "charAffixes".into(),
+            serde_json::json!([{ "eid": "ADD_MAX_MP", "value": "5" }]),
+        );
+        merge_character_sheet(&mut base, &second);
+        assert_eq!(base.groups["charStats"]["health"], 120.0);
+        assert_eq!(base.groups["charStats"]["strength"], 7.0);
+        assert!(base.groups["charStats"].get("focus").is_none());
+        assert_eq!(
+            base.groups["deathRespawn"]["Respawn_StartingLocation"]["X"],
+            1.0
+        );
+        assert_eq!(
+            base.groups["deathRespawn"]["Respawn_StartingLocation"]["Y"],
+            9.0
+        );
+        assert_eq!(
+            base.groups["deathRespawn"]["Respawn_DefaultLocation"]["X"],
+            3.0
+        );
+        assert_eq!(base.groups["charAffixes"][0]["eid"], "ADD_MAX_MP");
     }
 
     #[test]

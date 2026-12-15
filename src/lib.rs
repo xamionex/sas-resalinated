@@ -9,6 +9,7 @@ pub mod assets;
 pub mod atlas;
 pub mod catalog;
 pub mod charclass;
+pub mod character_sheet;
 pub mod charm_boost;
 pub mod config;
 pub mod globals;

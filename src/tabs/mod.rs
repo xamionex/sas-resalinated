@@ -1,6 +1,7 @@
 pub mod animations;
 pub mod charclasses;
 pub mod artifacts;
+pub mod character_sheet;
 pub mod creed_items;
 pub mod globals;
 pub mod hazeburnt_spawns;
@@ -47,6 +48,7 @@ pub enum Tab {
     Helpers,
     Globals,
     HitTable,
+    CharacterSheet,
 }
 
 impl Tab {
@@ -72,6 +74,7 @@ impl Tab {
             Tab::Helpers => "Helpers",
             Tab::Globals => "Globals",
             Tab::HitTable => "HitTable",
+            Tab::CharacterSheet => "CharacterSheet",
         }
     }
 }
@@ -104,7 +107,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 19] = [
+const TAB_ENTRIES: [TabEntry; 20] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -200,6 +203,11 @@ const TAB_ENTRIES: [TabEntry; 19] = [
         label: "Hit Table",
         group: None,
     },
+    TabEntry {
+        tab: Tab::CharacterSheet,
+        label: "Character Sheet",
+        group: None,
+    },
 ];
 
 fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
@@ -210,7 +218,7 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
         ),
         sas_parser::Game::Sas2 => !matches!(
             tab,
-            Tab::CreedItems | Tab::Helpers | Tab::Globals | Tab::HitTable
+            Tab::CreedItems | Tab::Helpers | Tab::Globals | Tab::HitTable | Tab::CharacterSheet
         ),
     }
 }
@@ -450,6 +458,7 @@ mod tests {
                 "Helpers",
                 "Globals",
                 "Hit Table",
+                "Character Sheet",
             ]
         );
     }
@@ -511,6 +520,7 @@ mod tests {
                 "Helpers",
                 "Globals",
                 "Hit Table",
+                "Character Sheet",
             ]
         );
     }
