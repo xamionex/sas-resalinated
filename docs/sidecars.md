@@ -271,12 +271,23 @@ the eight vanilla classes from the ordered `custom_classes` list. The preset kee
 ## spell_assets.json and rules/texturelist.json (schema version 1)
 
 `rules/texturelist.json` registers custom texture names. Each entry has an optional `file` (PNG
-stem under `textures/`, defaulting to the entry name) and `description`.
+stem under `textures/`, defaulting to the entry name), `description` and `sprite_reference`.
+When `sprite_reference` names a vanilla texture, SaS1Resalter registers the new name in the game
+texture dictionary at startup and clones the reference texture's sprite cells and type, with
+the custom PNG as the image. That lets weapons, armor, shields, monsters and scripts use the
+new texture name. Entries without a `sprite_reference` remain script VFX textures only.
 
 ```json
 {
   "schema_version": 1,
-  "textures": { "spell_fire": { "file": "spell_fire", "description": "Fire sheet" } }
+  "textures": {
+    "serrated_sword": {
+      "file": "serrated_sword",
+      "description": "Custom sword texture",
+      "sprite_reference": "sword_katana"
+    },
+    "spell_fire": { "file": "spell_fire", "description": "Fire sheet" }
+  }
 }
 ```
 

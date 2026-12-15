@@ -1546,6 +1546,17 @@ fn show_spell_assets_window(app: &mut ResalinatedApp, ctx: &egui::Context, game:
                             ui.add(egui::TextEdit::singleline(&mut entry.file).desired_width(130.0));
                         });
                         ui.horizontal(|ui| {
+                            ui.label("Sprite reference:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut entry.sprite_reference)
+                                    .hint_text("vanilla texture")
+                                    .desired_width(130.0),
+                            )
+                            .on_hover_text(
+                                "Vanilla texture name whose sprite cells this custom texture reuses for weapons, armor, shields and monsters. Leave empty for script VFX sheets.",
+                            );
+                        });
+                        ui.horizontal(|ui| {
                             ui.label("Description:");
                             ui.add(egui::TextEdit::singleline(&mut entry.description).desired_width(180.0));
                         });

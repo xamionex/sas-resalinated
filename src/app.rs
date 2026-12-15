@@ -4881,6 +4881,7 @@ mod tests {
             crate::spell_assets::TextureEntry {
                 file: "sheet_tex".into(),
                 description: "sheet texture".into(),
+                sprite_reference: "sword_katana".into(),
             },
         );
         let mut assets = crate::spell_assets::SpellAssetsFile::default();
@@ -4944,6 +4945,14 @@ mod tests {
         )
         .unwrap();
         assert!(loaded.sheets.contains_key("burst"));
+        let loaded_textures = crate::spell_assets::load_texture_list(
+            &config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL),
+        )
+        .unwrap();
+        assert_eq!(
+            loaded_textures.textures["sheet_tex"].sprite_reference,
+            "sword_katana"
+        );
 
         app.write_asset_sidecars(
             &config_dir,

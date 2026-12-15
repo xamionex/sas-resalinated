@@ -53,11 +53,14 @@ pub struct TextureEntry {
     pub file: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Vanilla texture sheet whose cell layout this custom texture reuses.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sprite_reference: String,
 }
 
 impl TextureEntry {
     pub fn is_empty(&self) -> bool {
-        self.file.is_empty() && self.description.is_empty()
+        self.file.is_empty() && self.description.is_empty() && self.sprite_reference.is_empty()
     }
 
     pub fn png_stem<'a>(&'a self, name: &'a str) -> &'a str {
@@ -255,8 +258,10 @@ mod tests {
             TextureEntry {
                 file: "spell_fire".into(),
                 description: "Fire sheet".into(),
+                sprite_reference: "sword_katana".into(),
             },
         );
+        assert!(!textures.textures["spell_fire"].is_empty());
         let mut assets = SpellAssetsFile::default();
         assets.sheets.insert(
             "fire_burst".into(),
