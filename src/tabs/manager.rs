@@ -136,172 +136,186 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .inner_margin(egui::Margin::same(2)),
         )
         .show(ui, |ui| {
-        ui.heading("Enabled Presets (ordered)");
-        if let Some(report) = app.desalinated_import_report.clone() {
-            egui::CollapsingHeader::new("Desalinated import report")
-                .default_open(true)
+            egui::ScrollArea::vertical()
+                .id_salt("manager_right_panel_scroll")
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(report).monospace())
-                            .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                    if ui.button("Close report").clicked() {
-                        app.desalinated_import_report = None;
-                    }
-                });
-        }
-
-        ui.horizontal(|ui| {
-            if ui.button("Apply Now").clicked() {
-                app.apply_enabled_presets();
-                app.apply_feedback_time = Some(Instant::now());
-            }
-
-            if let Some(click_time) = app.apply_feedback_time {
-                if click_time.elapsed().as_secs_f32() < 2.0 {
-                    ui.colored_label(egui::Color32::GREEN, "Applied");
-                } else {
-                    app.apply_feedback_time = None;
-                    ui.label("Write merged data to the loader config");
-                }
-            } else {
-                ui.label("Write merged data to the loader config");
-            }
-        });
-        if app.active_game == Some(sas_parser::Game::Sas1) {
-            let installed = app.sas1.loader_installed_cached();
-            if !installed {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    "SaS1Resalter is not installed in BepInEx/plugins, so the game will not read these overrides.",
-                );
-            }
-        }
-
-        let enabled: Vec<(String, String)> = enabled_list(app);
-        // Guard against a stale selection index (e.g. after a reorder) pointing past the list.
-        if let Some(idx) = app.manager_selected_enabled {
-            if idx >= enabled.len() {
-                app.manager_selected_enabled = None;
-            }
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, (_, display)) in enabled.iter().enumerate() {
-                if ui
-                    .selectable_label(app.manager_selected_enabled == Some(i), display)
-                    .clicked()
-                {
-                    app.manager_selected_enabled = Some(i);
-                }
-            }
-        });
-        if let Some(error) = app.preset_manager.enabled_save_error() {
-            ui.colored_label(
-                egui::Color32::RED,
-                format!("Could not save the preset order: {}", error),
-            );
-        }
-
-        if !enabled.is_empty() {
-            ui.horizontal(|ui| {
-                if ui.button("< Disable").clicked() {
-                    if let Some(idx) = app.manager_selected_enabled {
-                        let name = enabled[idx].0.clone();
-                        if let Err(e) = app.preset_manager.disable_preset(&name) {
-                            app.error_message = Some(e);
-                        } else {
-                            app.error_message = None;
+                    ui.heading("Enabled Presets (ordered)");
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply Now").clicked() {
+                            app.apply_enabled_presets();
+                            app.apply_feedback_time = Some(Instant::now());
                         }
-                        app.manager_selected_enabled = None;
-                    }
-                }
-                if ui.button("Edit").clicked() {
-                    if let Some(idx) = app.manager_selected_enabled {
-                        let name = enabled[idx].0.clone();
-                        app.load_preset(&name);
-                    }
-                }
-                if app.manager_selected_enabled.is_some() {
-                    if ui.button("Export").clicked() {
-                        let name = enabled[app.manager_selected_enabled.unwrap()].0.clone();
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name(&format!("{}.zip", name))
-                            .save_file()
-                        {
-                            if let Err(e) = app.preset_manager.export_preset(&name, &path) {
-                                app.error_message = Some(e);
+
+                        if let Some(click_time) = app.apply_feedback_time {
+                            if click_time.elapsed().as_secs_f32() < 2.0 {
+                                ui.colored_label(egui::Color32::GREEN, "Applied");
                             } else {
-                                app.error_message = None;
+                                app.apply_feedback_time = None;
+                                ui.label("Write merged data to the loader config");
                             }
-                        }
-                    }
-                }
-                if ui.button("Up").clicked() {
-                    if let Some(idx) = app.manager_selected_enabled {
-                        if idx > 0 {
-                            let name = enabled[idx].0.clone();
-                            let prev_name = enabled[idx - 1].0.clone();
-                            if let (Some(real), Some(prev_real)) = (
-                                app.preset_manager
-                                    .enabled_presets()
-                                    .iter()
-                                    .position(|n| *n == name),
-                                app.preset_manager
-                                    .enabled_presets()
-                                    .iter()
-                                    .position(|n| *n == prev_name),
-                            ) {
-                                // Swap with the adjacent visible preset (skipping any enabled presets that are not installed and therefore not shown).
-                                app.preset_manager.move_preset(real, prev_real);
-                                app.manager_selected_enabled = Some(idx - 1);
-                            }
-                        }
-                    }
-                }
-                if ui.button("Down").clicked() {
-                    if let Some(idx) = app.manager_selected_enabled {
-                        if idx + 1 < enabled.len() {
-                            let name = enabled[idx].0.clone();
-                            let next_name = enabled[idx + 1].0.clone();
-                            if let (Some(real), Some(next_real)) = (
-                                app.preset_manager
-                                    .enabled_presets()
-                                    .iter()
-                                    .position(|n| *n == name),
-                                app.preset_manager
-                                    .enabled_presets()
-                                    .iter()
-                                    .position(|n| *n == next_name),
-                            ) {
-                                // Swap with the adjacent visible preset.
-                                app.preset_manager.move_preset(real, next_real);
-                                app.manager_selected_enabled = Some(idx + 1);
-                            }
-                        }
-                    }
-                }
-            });
-            // Add Delete button (only for non-vanilla)
-            let is_vanilla = if let Some(idx) = app.manager_selected_enabled {
-                &enabled[idx].0 == "Vanilla (Base)"
-            } else {
-                false
-            };
-            if !is_vanilla {
-                if ui.button("Delete").clicked() {
-                    if let Some(idx) = app.manager_selected_enabled {
-                        let name = enabled[idx].0.clone();
-                        if let Err(e) = app.preset_manager.delete_preset(&name) {
-                            app.error_message = Some(e);
                         } else {
-                            app.error_message = None;
+                            ui.label("Write merged data to the loader config");
+                        }
+                    });
+                    if app.active_game == Some(sas_parser::Game::Sas1) {
+                        let installed = app.sas1.loader_installed_cached();
+                        if !installed {
+                            ui.colored_label(
+                                egui::Color32::YELLOW,
+                                "SaS1Resalter is not installed in BepInEx/plugins, so the game will not read these overrides.",
+                            );
+                        }
+                    }
+
+                    let enabled: Vec<(String, String)> = enabled_list(app);
+                    // Guard against a stale selection index (e.g. after a reorder) pointing past the list.
+                    if let Some(idx) = app.manager_selected_enabled {
+                        if idx >= enabled.len() {
                             app.manager_selected_enabled = None;
                         }
                     }
-                }
+                    for (i, (_, display)) in enabled.iter().enumerate() {
+                        if ui
+                            .selectable_label(app.manager_selected_enabled == Some(i), display)
+                            .clicked()
+                        {
+                            app.manager_selected_enabled = Some(i);
+                        }
+                    }
+                    if let Some(error) = app.preset_manager.enabled_save_error() {
+                        ui.colored_label(
+                            egui::Color32::RED,
+                            format!("Could not save the preset order: {}", error),
+                        );
+                    }
+
+                    if !enabled.is_empty() {
+                        ui.horizontal(|ui| {
+                            if ui.button("< Disable").clicked() {
+                                if let Some(idx) = app.manager_selected_enabled {
+                                    let name = enabled[idx].0.clone();
+                                    if let Err(e) = app.preset_manager.disable_preset(&name) {
+                                        app.error_message = Some(e);
+                                    } else {
+                                        app.error_message = None;
+                                    }
+                                    app.manager_selected_enabled = None;
+                                }
+                            }
+                            if ui.button("Edit").clicked() {
+                                if let Some(idx) = app.manager_selected_enabled {
+                                    let name = enabled[idx].0.clone();
+                                    app.load_preset(&name);
+                                }
+                            }
+                            if app.manager_selected_enabled.is_some() {
+                                if ui.button("Export").clicked() {
+                                    let name = enabled[app.manager_selected_enabled.unwrap()].0.clone();
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .set_file_name(&format!("{}.zip", name))
+                                        .save_file()
+                                    {
+                                        if let Err(e) = app.preset_manager.export_preset(&name, &path) {
+                                            app.error_message = Some(e);
+                                        } else {
+                                            app.error_message = None;
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button("Up").clicked() {
+                                if let Some(idx) = app.manager_selected_enabled {
+                                    if idx > 0 {
+                                        let name = enabled[idx].0.clone();
+                                        let prev_name = enabled[idx - 1].0.clone();
+                                        if let (Some(real), Some(prev_real)) = (
+                                            app.preset_manager
+                                                .enabled_presets()
+                                                .iter()
+                                                .position(|n| *n == name),
+                                            app.preset_manager
+                                                .enabled_presets()
+                                                .iter()
+                                                .position(|n| *n == prev_name),
+                                        ) {
+                                            // Swap with the adjacent visible preset (skipping any enabled presets that are not installed and therefore not shown).
+                                            app.preset_manager.move_preset(real, prev_real);
+                                            app.manager_selected_enabled = Some(idx - 1);
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button("Down").clicked() {
+                                if let Some(idx) = app.manager_selected_enabled {
+                                    if idx + 1 < enabled.len() {
+                                        let name = enabled[idx].0.clone();
+                                        let next_name = enabled[idx + 1].0.clone();
+                                        if let (Some(real), Some(next_real)) = (
+                                            app.preset_manager
+                                                .enabled_presets()
+                                                .iter()
+                                                .position(|n| *n == name),
+                                            app.preset_manager
+                                                .enabled_presets()
+                                                .iter()
+                                                .position(|n| *n == next_name),
+                                        ) {
+                                            // Swap with the adjacent visible preset.
+                                            app.preset_manager.move_preset(real, next_real);
+                                            app.manager_selected_enabled = Some(idx + 1);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                        // Add Delete button (only for non-vanilla)
+                        let is_vanilla = if let Some(idx) = app.manager_selected_enabled {
+                            &enabled[idx].0 == "Vanilla (Base)"
+                        } else {
+                            false
+                        };
+                        if !is_vanilla {
+                            if ui.button("Delete").clicked() {
+                                if let Some(idx) = app.manager_selected_enabled {
+                                    let name = enabled[idx].0.clone();
+                                    if let Err(e) = app.preset_manager.delete_preset(&name) {
+                                        app.error_message = Some(e);
+                                    } else {
+                                        app.error_message = None;
+                                        app.manager_selected_enabled = None;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    show_import_report(app, ui);
+                });
+        });
+}
+
+fn show_import_report(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let Some(report) = app.desalinated_import_report.clone() else {
+        return;
+    };
+    ui.separator();
+    egui::CollapsingHeader::new("Desalinated import report")
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::ScrollArea::both()
+                .id_salt("desalinated_import_report_scroll")
+                .max_height(220.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(report).monospace())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                });
+            if ui.button("Close report").clicked() {
+                app.desalinated_import_report = None;
             }
-        }
-    });
+        });
 }
 
 /// Enabled presets in priority order, as (folder_name, display_name) pairs.
