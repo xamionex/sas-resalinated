@@ -343,6 +343,7 @@ pub struct ResalinatedApp {
     pub spells_ui: crate::tabs::spells::SpellUiState,
     pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
     pub charclasses: crate::charclass::CharacterClassesFile,
+    pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
 }
@@ -489,6 +490,7 @@ impl ResalinatedApp {
             spells_ui: crate::tabs::spells::SpellUiState::default(),
             spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
             charclasses: crate::charclass::CharacterClassesFile::default(),
+            charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
         };
@@ -544,6 +546,7 @@ impl ResalinatedApp {
         self.spells_ui = Default::default();
         self.spell_editor = Default::default();
         self.charclasses = Default::default();
+        self.charclasses_sas2 = Default::default();
         self.charclasses_ui = Default::default();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
@@ -558,6 +561,28 @@ impl ResalinatedApp {
                 self.preset_manager.set_game(Game::Sas1);
                 if let Err(error) = self.sas1.load(game_path, false) {
                     self.catalog_error = Some(error);
+                }
+                let override_path = game_path
+                    .join("BepInEx/config/amione.SaS1Resalter")
+                    .join(crate::charclass::CHARCLASS_FILE);
+                if override_path.exists() {
+                    match std::fs::read(&override_path) {
+                        Ok(data) => match crate::charclass::CharacterClassesFile::parse(&data) {
+                            Ok(file) => self.charclasses = file,
+                            Err(error) => {
+                                self.error_message = Some(format!(
+                                    "Failed to load {}: {error}",
+                                    override_path.display()
+                                ));
+                            }
+                        },
+                        Err(error) => {
+                            self.error_message = Some(format!(
+                                "Failed to read {}: {error}",
+                                override_path.display()
+                            ));
+                        }
+                    }
                 }
                 // Seed the SaS1 Vanilla preset and the enabled list.
                 self.refresh_sas1_vanilla_preset();
@@ -643,6 +668,30 @@ impl ResalinatedApp {
         }
         self.projectile_icons = None;
         self.load_merchant_locations(game_path);
+
+        let override_path = game_path
+            .join("BepInEx/config/amione.SaS2Resalter")
+            .join(sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE);
+        if override_path.exists() {
+            match std::fs::read(&override_path) {
+                Ok(data) => match sas_parser::charclass_sas2::Sas2CharacterClassesFile::parse(&data)
+                {
+                    Ok(file) => self.charclasses_sas2 = file,
+                    Err(error) => {
+                        self.error_message = Some(format!(
+                            "Failed to load {}: {error}",
+                            override_path.display()
+                        ));
+                    }
+                },
+                Err(error) => {
+                    self.error_message = Some(format!(
+                        "Failed to read {}: {error}",
+                        override_path.display()
+                    ));
+                }
+            }
+        }
     }
 
     /// Scan the .zax map files for NPC placements and build a dialog-name -> (map, x, y) lookup for the Shop tab.
@@ -1548,6 +1597,15 @@ impl ResalinatedApp {
             crate::spells::SPELL_SCRIPTS_FILE,
             &spell_scripts_bytes,
         )?;
+        let charclass_bytes = self
+            .charclasses_sas2
+            .to_json_bytes()
+            .map_err(|e| format!("Failed to save character classes: {}", e))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE,
+            &charclass_bytes,
+        )?;
 
         let charm_bytes = serde_json::to_vec(&self.charm_boosts)
             .map_err(|e| format!("Failed to serialize charm boosts: {}", e))?;
@@ -2210,7 +2268,7 @@ impl ResalinatedApp {
         if let Some(root) = self.sas1.root.clone() {
             let loader = crate::sas1_resalinated::loader_root(&root);
             let path = loader.join(crate::charclass::CHARCLASS_FILE);
-            if merged_charclasses.classes.is_empty() {
+            if merged_charclasses.classes.is_empty() && merged_charclasses.custom_classes.is_empty() {
                 let _ = std::fs::remove_file(&path);
             } else {
                 match merged_charclasses.to_json_bytes() {
@@ -2365,6 +2423,63 @@ impl ResalinatedApp {
                 self.error_message = Some(format!("Failed to merge spell sidecars: {error}"));
             }
         }
+
+        let mut merged_charclasses = sas_parser::charclass_sas2::Sas2CharacterClassesFile::default();
+        for folder_name in self.preset_manager.enabled_presets().to_vec() {
+            if folder_name == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(&folder_name, sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            match sas_parser::charclass_sas2::Sas2CharacterClassesFile::parse(&data) {
+                Ok(overlay) => sas_parser::charclass_sas2::merge_sas2_charclasses(
+                    &mut merged_charclasses,
+                    &overlay,
+                ),
+                Err(error) => {
+                    self.error_message = Some(format!(
+                        "Failed to parse {} from '{}': {}",
+                        sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE,
+                        folder_name,
+                        error
+                    ));
+                }
+            }
+        }
+        merged_charclasses.prune_empty();
+        if let Some(gp) = self.game_path.clone() {
+            let path = gp
+                .join("BepInEx/config/amione.SaS2Resalter")
+                .join(sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE);
+            if merged_charclasses.classes.is_empty() && merged_charclasses.custom_classes.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                match merged_charclasses.to_json_bytes() {
+                    Ok(bytes) => {
+                        if let Some(parent) = path.parent() {
+                            if let Err(error) = std::fs::create_dir_all(parent) {
+                                self.error_message = Some(format!(
+                                    "Failed to create character class folder: {error}"
+                                ));
+                            } else if let Err(error) = std::fs::write(&path, bytes) {
+                                self.error_message = Some(format!(
+                                    "Failed to write character classes: {error}"
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => self.error_message = Some(error),
+                }
+            }
+        }
+        self.charclasses_sas2 = merged_charclasses;
 
         // Write monster_field_mults.json (per-monster, per-field multipliers).
         // The in-memory edits (Monsters tab) are layered on top of the preset files so "Apply Now" reflects unsaved edits, matching how the other tabs behave.
@@ -2845,6 +2960,23 @@ impl ResalinatedApp {
 
         // Load spell definitions and scripts from the preset sidecars.
         self.load_spell_sidecars_from_preset(folder_name);
+
+        self.charclasses_sas2 = sas_parser::charclass_sas2::Sas2CharacterClassesFile::default();
+        self.charclasses_ui = Default::default();
+        if let Some(data) = self
+            .preset_manager
+            .get_preset_file(folder_name, sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE)
+        {
+            if !data.iter().all(|b| b.is_ascii_whitespace()) {
+                match sas_parser::charclass_sas2::Sas2CharacterClassesFile::parse(&data) {
+                    Ok(file) => self.charclasses_sas2 = file,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load character classes: {error}"));
+                    }
+                }
+            }
+        }
 
         // Load monster field multipliers (if the preset contains them), otherwise start empty.
         if let Some(data) = self
@@ -3561,6 +3693,7 @@ impl eframe::App for ResalinatedApp {
                         (Tab::Images, "Images"),
                         (Tab::Shop, "Shop"),
                         (Tab::Spells, "Spells"),
+                        (Tab::CharClasses, "Character Classes"),
                         (Tab::Talismans, "Talisman Boosts"),
                         (Tab::Artifacts, "Artifact Boosts"),
                         (Tab::Projectiles, "Projectiles"),
@@ -3591,9 +3724,7 @@ impl eframe::App for ResalinatedApp {
                 Tab::Images => images::show(self, ui),
                 Tab::Shop => shop::show(self, ui),
                 Tab::Spells => crate::tabs::spells::show(self, ui),
-                Tab::CharClasses => {
-                    ui.label("Character classes are only available for Salt and Sanctuary.");
-                }
+                Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                 Tab::Talismans => talismans::show(self, ui),
                 Tab::Artifacts => artifacts::show(self, ui),
                 Tab::Projectiles => projectiles::show(self, ui),
@@ -3728,6 +3859,15 @@ mod tests {
         app.charclasses
             .classes
             .insert("knight".into(), charclass.clone());
+        let custom_class = crate::charclass::NamedCharacterClassDef {
+            key: "hero_custom".into(),
+            class: {
+                let mut class = crate::charclass::blank_custom_class();
+                class.titles[0] = "Hero".into();
+                class
+            },
+        };
+        app.charclasses.custom_classes.push(custom_class.clone());
 
         let meta = PresetMeta {
             name: "Test".into(),
@@ -3871,6 +4011,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(loaded_classes.classes["knight"], charclass);
+        assert_eq!(loaded_classes.custom_classes, vec![custom_class]);
         let loaded_ext = crate::skilltree::SkillTreeExtFile::parse(
             &std::fs::read(override_root.join(crate::skilltree::SKILLTREE_EXT_FILE)).unwrap(),
         )

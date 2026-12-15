@@ -56,10 +56,11 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate names),
   validation and undo/redo. Preset Info stores `skilltree/data/<variant>/skilltree.zsx` and
   `skilltree_ext.json`; Apply writes them under the SaS1Resalter override root.
-- Character Classes: edit the 8 starting classes with 13-language titles, armor slots, two
-  loadouts, 6 consumable slots, 6 incantation slots, 4 ring slots, two starting skills and
-  starting level. Presets store `rules/charclass.json`; Apply writes it under the
-  SaS1Resalter override root.
+- Character Classes: edit the 8 starting classes and add new custom classes. SaS1 uses
+  13-language titles, armor slots, two loadouts, 6 consumable slots, 6 incantation slots,
+  4 ring slots, two starting skills and starting level. SaS2 uses 13-language titles, 11 gear
+  slots, 5 consumables, 9 starting stats and 3 class skill unlocks. Presets store
+  `rules/charclass.json`; Apply writes it under the active game's loader override root.
 - Monsters: the same section layout as Salt and Sacrifice: Identity, Localization, Stats, Defenses,
   Behavior, Hitbox and Render, Equipment and cosmetics, Animations, Sounds, Drops, Flags and Fields.
   Equipment, animation and sound values use pickers instead of raw ids. Every field has a reset
@@ -100,17 +101,21 @@ keeps using the loader's enabled list in `BepInEx/config/amione.SaS2Resalter.cfg
 ## Tab parity
 
 Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Skill Tree,
-Images (custom icons), Shop and Spells, plus the common settings and UI theme editor. Spells edits
+Character Classes, Images (custom icons), Shop and Spells, plus the common settings and UI theme
+editor. Spells edits
 magic items and extended spell definitions, adds custom spells, and includes a full-screen node
 graph script editor with value wires, custom functions, validation and dry-run. Spell scripts
 deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder; see
 `docs/sidecars.md`.
 
-Salt and Sanctuary only: Character Classes. The save format only stores two class skill
-unlocks, so extra starting skills cannot be persisted.
-
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
 systems have no equivalent in Salt and Sanctuary.
+
+Both Character Classes editors load the deployed `rules/charclass.json` override when a game
+folder is opened, and the loads clear when the preset is loaded. Custom classes are appended
+after the eight vanilla classes in both games. The save formats limit starting class skills to
+two in Salt and Sanctuary and three in Salt and Sacrifice; the editors expose exactly those
+slots.
 
 Salt and Sacrifice Skill Tree edits `SkillTree/data/skilltree.zsx` with node fields, 13 languages,
 background image layers from `logos.xnb` and `logos.zsx`, custom nodes using existing node types

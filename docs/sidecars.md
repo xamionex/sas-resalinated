@@ -187,7 +187,8 @@ Salt and Sanctuary starting class overrides keyed by the stable class key:
 
 `knight`, `mage`, `paladin`, `thief`, `chef`, `cleric`, `pauper`, `hunter`.
 
-Only classes that differ from vanilla are stored. The preset keeps the file at
+Only classes that differ from vanilla are stored in `classes`. New classes are appended after
+the eight vanilla classes from the ordered `custom_classes` list. The preset keeps the file at
 `rules/charclass.json` and Apply writes it to
 `BepInEx/config/amione.SaS1Resalter/rules/charclass.json`.
 
@@ -211,7 +212,23 @@ Only classes that differ from vanilla are stored. The preset keeps the file at
       "starting_skills": [0, 50],
       "starting_level": 3
     }
-  }
+  },
+  "custom_classes": [
+    {
+      "key": "hero",
+      "titles": ["Hero", "", "", "", "", "", "", "", "", "", "", "", ""],
+      "helm": "",
+      "armor": "stag_armor",
+      "gloves": "",
+      "boots": "",
+      "loadout": [["sword", "", ""], ["", "", ""]],
+      "consumables": ["", "", "", "", "", ""],
+      "incantations": ["", "", "", "", "", ""],
+      "rings": ["", "", "", ""],
+      "starting_skills": [0, 50],
+      "starting_level": 1
+    }
+  ]
 }
 ```
 
@@ -224,10 +241,23 @@ Only classes that differ from vanilla are stored. The preset keeps the file at
 - `starting_skills` stores two skill node ids; `-1` is an empty slot. The save format only
   has room for two class unlocks, so extra starting skills cannot be persisted.
 - `starting_level` is applied to new characters created with the class.
-- Later enabled presets replace earlier entries for the same class key. An empty class
-  object removes an earlier override during merge.
-- The loader applies the file after `ClassCatalog.Init`, falls back to vanilla when the
-  file is missing or invalid, and reloads it from the main menu.
+- Later enabled presets replace earlier entries for the same class key or custom class key.
+  An empty class object removes an earlier vanilla override or custom class during merge.
+  Custom classes keep their list order and are appended after the eight vanilla classes.
+- The loader applies the file after `ClassCatalog.Init`, appends `custom_classes` after the
+  eight vanilla classes, falls back to vanilla when the file is missing or invalid, and
+  reloads it from the main menu. The SelectClass menu lists custom classes in extra columns.
+- Salt and Sacrifice uses the same file name and keys from its own loader root:
+  `BepInEx/config/amione.SaS2Resalter/rules/charclass.json`. Its class entries use the SaS2
+  fields: `titles` (13 slots, empty keeps the vanilla localized name), `helm`, `armor`,
+  `gloves`, `boots`, `weapon`, `ranged`, `ammunition`, `ring1`, `ring2`, `amulet`, `dagger`
+  (11 loot item names), `consumables` (5 slots, item names), `stats` (9 starting stats in
+  order str, dex, vit, will, end, arcana, conviction, resolve, luck) and `starting_skills`
+  (3 class skill node ids, `-1` for empty). The eight vanilla keys are `assassin`, `cleric`,
+  `fighter`, `duelist`, `highblade`, `paladin`, `ranger`, `sage`. Custom classes use the same
+  `custom_classes` list with a stable `key` and are appended after index 7. The loader resolves
+  item names through `LootCatalog.GetLootIdxOrNegative`, clamps skill ids to the loaded tree,
+  keeps the previous valid data on invalid JSON, and hot-reloads from the main menu.
 
 ## Planned sidecars (later phases)
 
