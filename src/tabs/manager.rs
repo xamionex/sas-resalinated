@@ -163,6 +163,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
             }
         });
+        if let Some(error) = app.preset_manager.enabled_save_error() {
+            ui.colored_label(
+                egui::Color32::RED,
+                format!("Could not save the preset order: {}", error),
+            );
+        }
 
         if !enabled.is_empty() {
             ui.horizontal(|ui| {

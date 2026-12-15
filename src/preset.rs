@@ -123,9 +123,13 @@ pub struct PresetManager {
     presets_dir: PathBuf,
     /// Mod config file (BepInEx/config/amione.SaS2Resalter.cfg), SaS2 only.
     cfg_path: Option<PathBuf>,
-    /// SaS1 enabled list JSON, because the game has no loader config to read it from.
+    /// Canonical editor-side enabled order, stored beside the presets for both games.
     enabled_file: Option<PathBuf>,
-    /// Ordered list of enabled preset folder names (as read from config).
+    /// True once the game/preset paths are ready to persist the enabled order.
+    enabled_ready: bool,
+    /// Last failure while writing the enabled order, shown in the Manager.
+    enabled_save_error: Option<String>,
+    /// Ordered list of enabled preset folder names.
     enabled_presets: Vec<String>,
     /// Cache of all installed presets, keyed by folder name.
     installed_presets: Vec<Preset>,
@@ -149,11 +153,14 @@ impl PresetManager {
             .join("presets");
         fs::create_dir_all(&presets_dir).ok();
 
+        let enabled_file = Some(presets_dir.join("enabled.json"));
         Self {
             game: Game::Sas2,
             presets_dir,
             cfg_path: None,
-            enabled_file: None,
+            enabled_file,
+            enabled_ready: false,
+            enabled_save_error: None,
             enabled_presets: Vec::new(),
             installed_presets: Vec::new(),
             vanilla_data: None,
@@ -163,15 +170,14 @@ impl PresetManager {
 
     /// Create a manager rooted at a custom presets folder. Used by the game-aware app and tests.
     pub fn new_at(game: Game, presets_dir: PathBuf) -> Self {
-        let enabled_file = match game {
-            Game::Sas1 => Some(presets_dir.join("enabled.json")),
-            Game::Sas2 => None,
-        };
+        let enabled_file = Some(presets_dir.join("enabled.json"));
         let mut manager = Self {
             game,
             presets_dir,
             cfg_path: None,
             enabled_file,
+            enabled_ready: true,
+            enabled_save_error: None,
             enabled_presets: Vec::new(),
             installed_presets: Vec::new(),
             vanilla_data: None,
@@ -197,10 +203,9 @@ impl PresetManager {
                 .join("sas1-presets"),
         };
         self.cfg_path = None;
-        self.enabled_file = match game {
-            Game::Sas1 => Some(self.presets_dir.join("enabled.json")),
-            Game::Sas2 => None,
-        };
+        self.enabled_file = Some(self.presets_dir.join("enabled.json"));
+        self.enabled_ready = false;
+        self.enabled_save_error = None;
         self.vanilla_data = None;
         self.vanilla_monster_data = None;
         self.installed_presets.clear();
@@ -212,6 +217,10 @@ impl PresetManager {
     /// and their enabled lists are stored differently.
     pub fn set_game(&mut self, game: Game) {
         self.set_game_paths(game);
+        if game == Game::Sas1 {
+            // SaS1 has no loader cfg; its preset-folder enabled.json is the only source.
+            self.enabled_ready = true;
+        }
         self.refresh();
     }
 
@@ -250,6 +259,7 @@ impl PresetManager {
     /// For SaS1 the enabled list lives in the preset folder, so only `refresh` is needed.
     pub fn set_game_path(&mut self, game_path: &Path) {
         self.cfg_path = Some(game_path.join("BepInEx/config/amione.SaS2Resalter.cfg"));
+        self.enabled_ready = true;
         self.refresh();
     }
 
@@ -305,8 +315,9 @@ impl PresetManager {
             } else if fs::rename(&old_dir, &new_dir).is_err() {
                 continue;
             }
-            self.enabled_presets.retain(|e| e != old);
-            if !self.enabled_presets.contains(new) {
+            if let Some(position) = self.enabled_presets.iter().position(|entry| entry == old) {
+                self.enabled_presets[position] = new.clone();
+            } else if !self.enabled_presets.contains(new) {
                 self.enabled_presets.push(new.clone());
             }
         }
@@ -385,70 +396,78 @@ impl PresetManager {
 
     fn load_enabled_presets(&mut self) {
         self.enabled_presets.clear();
-        if self.game == Game::Sas1 {
-            let Some(path) = &self.enabled_file else {
-                return;
-            };
-            if let Ok(data) = fs::read(path)
-                && let Ok(list) = serde_json::from_slice::<Vec<String>>(&data)
+
+        // The editor-owned sidecar is the canonical order. This keeps the order intact across
+        // restarts and avoids loader/game config rewrites changing it.
+        if let Some(path) = &self.enabled_file
+            && let Ok(data) = fs::read(path)
+            && let Ok(list) = serde_json::from_slice::<Vec<String>>(&data)
+        {
+            self.enabled_presets = list;
+            // If the loader cfg drifted from the editor order, mirror the editor order back so
+            // the game and the editor agree after a restart.
+            if self.game == Game::Sas2
+                && self.cfg_path.is_some()
+                && self.read_enabled_cfg().as_deref() != Some(self.enabled_presets.as_slice())
             {
-                self.enabled_presets = list;
+                self.save_enabled_presets();
             }
             return;
         }
-        let Some(ini_path) = &self.cfg_path else {
-            return;
-        };
-        let Ok(file) = File::open(ini_path) else {
-            return;
-        };
-        let reader = BufReader::new(file);
-        for line in reader.lines().flatten() {
-            let line = line.trim();
-            if line.starts_with("enabledPresets") {
-                // Example: enabledPresets = ThisPreset, ThatPreset, WoahPreset
-                if let Some(val) = line.split('=').nth(1) {
-                    self.enabled_presets = val
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-                break;
-            }
+
+        // First run for SaS2: migrate the existing cfg order once, then keep the sidecar as
+        // the source of truth from that point on.
+        if self.game == Game::Sas2
+            && let Some(list) = self.read_enabled_cfg()
+        {
+            self.enabled_presets = list;
+            self.save_enabled_presets();
         }
     }
 
-    /// Write the enabled presets back to the INI file (SaS2) or the JSON sidecar (SaS1).
-    pub fn save_enabled_presets(&self) {
-        if self.game == Game::Sas1 {
-            if let Some(path) = &self.enabled_file {
-                if let Some(parent) = path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if let Ok(json) = serde_json::to_string_pretty(&self.enabled_presets) {
-                    let _ = fs::write(path, json);
-                }
+    fn read_enabled_cfg(&self) -> Option<Vec<String>> {
+        let ini_path = self.cfg_path.as_ref()?;
+        let file = File::open(ini_path).ok()?;
+        for line in BufReader::new(file).lines().flatten() {
+            let line = line.trim();
+            if line.starts_with("enabledPresets") {
+                let value = line.split_once('=')?.1;
+                return Some(
+                    value
+                        .split(',')
+                        .map(|entry| entry.trim().to_string())
+                        .filter(|entry| !entry.is_empty())
+                        .collect(),
+                );
             }
-            return;
         }
+        None
+    }
+
+    fn write_enabled_cfg(&self) -> Result<(), String> {
         let Some(ini_path) = &self.cfg_path else {
-            return;
+            return Ok(());
         };
         let content = match fs::read_to_string(ini_path) {
-            Ok(c) => c,
+            Ok(content) => content,
             Err(_) => {
-                // If file doesn't exist, create it with a [General] section
                 let mut default = String::from("[General]\n");
                 default.push_str(&format!(
                     "enabledPresets = {}\n",
                     self.enabled_presets.join(", ")
                 ));
-                let _ = fs::write(ini_path, &default);
-                return;
+                if let Some(parent) = ini_path.parent()
+                    && let Err(error) = fs::create_dir_all(parent)
+                {
+                    return Err(format!("{}: {}", ini_path.display(), error));
+                }
+                return fs::write(ini_path, &default)
+                    .map_err(|error| format!("{}: {}", ini_path.display(), error));
             }
         };
 
+        let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+        let trailing_newline = content.ends_with('\n');
         let mut new_lines = Vec::new();
         let mut replaced = false;
         for line in content.lines() {
@@ -468,7 +487,47 @@ impl PresetManager {
                 self.enabled_presets.join(", ")
             ));
         }
-        let _ = fs::write(ini_path, new_lines.join("\n"));
+        let mut output = new_lines.join(newline);
+        if trailing_newline {
+            output.push_str(newline);
+        }
+        fs::write(ini_path, output).map_err(|error| format!("{}: {}", ini_path.display(), error))
+    }
+
+    /// Write the canonical enabled list and, for SaS2, mirror it into the loader cfg.
+    pub fn save_enabled_presets(&mut self) {
+        if !self.enabled_ready {
+            return;
+        }
+        self.enabled_save_error = None;
+        if let Some(path) = &self.enabled_file {
+            let write_result = (|| -> Result<(), String> {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|error| format!("{}: {}", parent.display(), error))?;
+                }
+                let json = serde_json::to_string_pretty(&self.enabled_presets)
+                    .map_err(|error| format!("{}: {}", path.display(), error))?;
+                fs::write(path, json).map_err(|error| format!("{}: {}", path.display(), error))
+            })();
+            if let Err(error) = write_result {
+                eprintln!("[preset] failed to write enabled order: {}", error);
+                self.enabled_save_error = Some(error);
+            }
+        }
+        if self.game == Game::Sas2
+            && let Err(error) = self.write_enabled_cfg()
+        {
+            eprintln!("[preset] failed to write enabled order: {}", error);
+            if self.enabled_save_error.is_none() {
+                self.enabled_save_error = Some(error);
+            }
+        }
+    }
+
+    /// Last error from writing the enabled order, if any.
+    pub fn enabled_save_error(&self) -> Option<&str> {
+        self.enabled_save_error.as_deref()
     }
 
     pub fn installed_presets(&self) -> &[Preset] {
@@ -605,8 +664,13 @@ impl PresetManager {
                         fs::remove_dir_all(&guid_dir).map_err(|e| e.to_string())?;
                     }
                     fs::rename(&old_dir, &guid_dir).map_err(|e| e.to_string())?;
-                    self.enabled_presets.retain(|e| e != &folder_name);
-                    if !self.enabled_presets.contains(&guid) {
+                    if let Some(position) = self
+                        .enabled_presets
+                        .iter()
+                        .position(|entry| entry == &folder_name)
+                    {
+                        self.enabled_presets[position] = guid.clone();
+                    } else if !self.enabled_presets.contains(&guid) {
                         self.enabled_presets.push(guid);
                     }
                     self.save_enabled_presets();
@@ -772,20 +836,107 @@ mod tests {
     }
 
     fn manager(game: Game, presets_dir: PathBuf, cfg_path: Option<PathBuf>) -> PresetManager {
-        let enabled_file = match game {
-            Game::Sas1 => Some(presets_dir.join("enabled.json")),
-            Game::Sas2 => None,
-        };
+        let enabled_file = Some(presets_dir.join("enabled.json"));
         PresetManager {
             game,
             presets_dir,
             cfg_path,
             enabled_file,
+            enabled_ready: true,
+            enabled_save_error: None,
             enabled_presets: Vec::new(),
             installed_presets: Vec::new(),
             vanilla_data: None,
             vanilla_monster_data: None,
         }
+    }
+
+    fn write_test_preset(presets_dir: &Path, name: &str) {
+        let dir = presets_dir.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("preset.json"),
+            format!(
+                r#"{{"name":"{}","version":"1.0.0","author":"A","description":"","folder_override":true}}"#,
+                name
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("loot.zls"), b"loot").unwrap();
+    }
+
+    #[test]
+    fn sas2_enabled_order_is_sidecar_owned_and_survives_restart() {
+        let dir = std::env::temp_dir().join(format!("sas2-enabled-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        fs::create_dir_all(&presets).unwrap();
+        for name in ["A", "B", "C"] {
+            write_test_preset(&presets, name);
+        }
+        let cfg = dir.join("amione.SaS2Resalter.cfg");
+        fs::write(&cfg, "[General]\nenabledPresets = \n").unwrap();
+
+        let mut first = manager(Game::Sas2, presets.clone(), Some(cfg.clone()));
+        first.enable_preset("A");
+        first.enable_preset("B");
+        first.enable_preset("C");
+        assert_eq!(first.enabled_presets, vec!["A", "B", "C"]);
+        let sidecar = presets.join("enabled.json");
+        let sidecar_order: Vec<String> =
+            serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(sidecar_order, vec!["A", "B", "C"]);
+        let cfg_text = fs::read_to_string(&cfg).unwrap();
+        assert!(cfg_text.contains("enabledPresets = A, B, C"));
+
+        let mut restarted = manager(Game::Sas2, presets.clone(), Some(cfg.clone()));
+        restarted.refresh();
+        assert_eq!(restarted.enabled_presets, vec!["A", "B", "C"]);
+
+        // An external cfg change must not override the editor-owned order, and the editor
+        // mirrors its order back into the cfg so the loader stays in sync.
+        fs::write(&cfg, "[General]\nenabledPresets = C, B, A\n").unwrap();
+        restarted.refresh();
+        assert_eq!(restarted.enabled_presets, vec!["A", "B", "C"]);
+        let cfg_text = fs::read_to_string(&cfg).unwrap();
+        assert_eq!(cfg_text, "[General]\nenabledPresets = A, B, C\n");
+
+        // First run with no sidecar migrates the current cfg order once.
+        fs::remove_file(&sidecar).unwrap();
+        fs::write(&cfg, "[General]\nenabledPresets = C, B, A\n").unwrap();
+        let mut migrated = manager(Game::Sas2, presets.clone(), Some(cfg.clone()));
+        migrated.refresh();
+        assert_eq!(migrated.enabled_presets, vec!["C", "B", "A"]);
+        let migrated_order: Vec<String> =
+            serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(migrated_order, vec!["C", "B", "A"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sas2_enabled_write_preserves_crlf_and_unrelated_lines() {
+        let dir = std::env::temp_dir().join(format!("sas2-enabled-crlf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        fs::create_dir_all(&presets).unwrap();
+        write_test_preset(&presets, "A");
+        let cfg = dir.join("amione.SaS2Resalter.cfg");
+        fs::write(
+            &cfg,
+            "[General]\r\nenabledPresets = \r\n[Other]\r\nkeep = yes\r\n",
+        )
+        .unwrap();
+
+        let mut manager = manager(Game::Sas2, presets.clone(), Some(cfg.clone()));
+        manager.enable_preset("A");
+        let text = fs::read_to_string(&cfg).unwrap();
+        assert_eq!(
+            text,
+            "[General]\r\nenabledPresets = A\r\n[Other]\r\nkeep = yes\r\n"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
