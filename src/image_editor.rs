@@ -215,6 +215,14 @@ mod tests {
     }
 
     #[test]
+    fn custom_icon_indices_start_after_vanilla_capacity() {
+        let mut editor = ImageEditor::default();
+        editor.capacity = 1024;
+        assert_eq!(editor.global_img(0), 1024);
+        assert_eq!(editor.global_img(7), 1031);
+    }
+
+    #[test]
     fn an_empty_icon_folder_removes_the_atlas() {
         let dir = temp_dir("empty_atlas");
         let icons = dir.join(crate::assets::ICONS_DIR);

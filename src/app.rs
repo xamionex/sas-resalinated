@@ -262,6 +262,7 @@ pub struct ResalinatedApp {
     /// True once the user customized the theme; then it is applied and stored in the config.
     pub theme_customized: bool,
     pub theme_window_open: bool,
+    pub theme_editor: crate::theme::ThemeEditorState,
     pub catalog_error: Option<String>,
     pub monster_catalog_error: Option<String>,
     pub config_save_timer: f32,
@@ -336,6 +337,11 @@ pub struct ResalinatedApp {
     pub texture_editor: crate::texture_editor::TextureEditor,
     pub anim_editor: crate::anim_editor::AnimEditor,
     pub image_editor: crate::image_editor::ImageEditor,
+    /// Working spell sidecar state for the active game (loaded from the open preset or merged on Apply).
+    pub spell_defs: crate::spells::SpellDefsFile,
+    pub spell_scripts: crate::spells::SpellScriptsFile,
+    pub spells_ui: crate::tabs::spells::SpellUiState,
+    pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
 }
 
 impl ResalinatedApp {
@@ -428,6 +434,7 @@ impl ResalinatedApp {
             theme,
             theme_customized,
             theme_window_open: false,
+            theme_editor: Default::default(),
 
             catalog_error: None,
             monster_catalog_error: None,
@@ -474,6 +481,10 @@ impl ResalinatedApp {
             texture_editor: crate::texture_editor::TextureEditor::default(),
             anim_editor: crate::anim_editor::AnimEditor::default(),
             image_editor: crate::image_editor::ImageEditor::default(),
+            spell_defs: crate::spells::SpellDefsFile::default(),
+            spell_scripts: crate::spells::SpellScriptsFile::default(),
+            spells_ui: crate::tabs::spells::SpellUiState::default(),
+            spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -522,6 +533,10 @@ impl ResalinatedApp {
 
     /// Load (or reload) all three catalogs from `game_path`.
     fn load_catalogs(&mut self, game_path: &Path) {
+        self.spell_defs = Default::default();
+        self.spell_scripts = Default::default();
+        self.spells_ui = Default::default();
+        self.spell_editor = Default::default();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
@@ -1339,6 +1354,121 @@ impl ResalinatedApp {
             .join(&self.edit_folder_name)
     }
 
+    /// Merge spell_defs.json and spell_scripts.json from every enabled preset (later presets win).
+    fn merged_spell_sidecars(
+        &self,
+    ) -> Result<(crate::spells::SpellDefsFile, crate::spells::SpellScriptsFile), String> {
+        let mut defs = crate::spells::SpellDefsFile::default();
+        let mut scripts = crate::spells::SpellScriptsFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::spells::SPELL_DEFS_FILE)
+            {
+                if !data.iter().all(|b| b.is_ascii_whitespace()) {
+                    let overlay: crate::spells::SpellDefsFile =
+                        serde_json::from_slice(&data).map_err(|e| {
+                            format!(
+                                "Invalid {} in '{}': {}",
+                                crate::spells::SPELL_DEFS_FILE,
+                                folder,
+                                e
+                            )
+                        })?;
+                    crate::spells::merge_spell_defs(&mut defs, &overlay);
+                }
+            }
+            if let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::spells::SPELL_SCRIPTS_FILE)
+            {
+                if !data.iter().all(|b| b.is_ascii_whitespace()) {
+                    let overlay: crate::spells::SpellScriptsFile =
+                        serde_json::from_slice(&data).map_err(|e| {
+                            format!(
+                                "Invalid {} in '{}': {}",
+                                crate::spells::SPELL_SCRIPTS_FILE,
+                                folder,
+                                e
+                            )
+                        })?;
+                    crate::spells::merge_spell_scripts(&mut scripts, &overlay);
+                }
+            }
+        }
+        Ok((defs, scripts))
+    }
+
+    fn write_spell_sidecars(
+        &self,
+        config_dir: &Path,
+        defs: &crate::spells::SpellDefsFile,
+        scripts: &crate::spells::SpellScriptsFile,
+    ) -> Result<(), String> {
+        std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
+        crate::spells::write_spell_defs(
+            &config_dir.join(crate::spells::SPELL_DEFS_FILE),
+            defs,
+        )?;
+        crate::spells::write_spell_scripts(
+            &config_dir.join(crate::spells::SPELL_SCRIPTS_FILE),
+            scripts,
+        )?;
+        Ok(())
+    }
+
+    fn load_spell_sidecars_from_preset(&mut self, folder_name: &str) {
+        self.spell_editor.open = false;
+        self.spell_editor.snapshot = None;
+        self.spell_editor.snapshot_for = None;
+        self.spell_editor.selected_nodes.clear();
+        self.spell_editor.selected_links.clear();
+        self.spell_editor.link_drag = None;
+        self.spell_editor.knife = None;
+        self.spell_editor.quick_connect = None;
+        self.spell_editor.box_select = None;
+        self.spell_editor.add_menu = None;
+        self.spell_editor.buffers.clear();
+        self.spell_editor.field_errors.clear();
+        self.spell_editor.history.reset();
+        self.spell_editor.pending_undo = false;
+        self.spell_editor.pending_redo = false;
+        self.spell_defs = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::spells::SPELL_DEFS_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice::<crate::spells::SpellDefsFile>(&data) {
+                    Ok(defs) => defs,
+                    Err(e) => {
+                        self.error_message =
+                            Some(format!("Failed to load spell definitions: {}", e));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.spell_scripts = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::spells::SPELL_SCRIPTS_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match crate::spells::spell_scripts_from_bytes(&data) {
+                    Ok(scripts) => scripts,
+                    Err(e) => {
+                        self.error_message = Some(format!("Failed to load spell scripts: {}", e));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+    }
+
     pub fn save_preset(&mut self, folder_name: &str, meta: PresetMeta) -> Result<(), String> {
         if folder_name == "Vanilla (Base)" {
             return Err(
@@ -1386,6 +1516,21 @@ impl ResalinatedApp {
             .map_err(|e| format!("Failed to serialize magic overrides: {}", e))?;
         self.preset_manager
             .save_preset_file(folder_name, "magic_overrides.json", &magic_bytes)?;
+
+        let spell_defs_bytes = serde_json::to_vec_pretty(&self.spell_defs)
+            .map_err(|e| format!("Failed to serialize spell definitions: {}", e))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spells::SPELL_DEFS_FILE,
+            &spell_defs_bytes,
+        )?;
+        let spell_scripts_bytes = serde_json::to_vec_pretty(&self.spell_scripts)
+            .map_err(|e| format!("Failed to serialize spell scripts: {}", e))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spells::SPELL_SCRIPTS_FILE,
+            &spell_scripts_bytes,
+        )?;
 
         let charm_bytes = serde_json::to_vec(&self.charm_boosts)
             .map_err(|e| format!("Failed to serialize charm boosts: {}", e))?;
@@ -1462,6 +1607,11 @@ impl ResalinatedApp {
         self.save_assets_to_preset(folder_name)?;
 
         self.preset_manager.save_preset_meta(folder_name, &meta)?;
+        if let Some(id) = self.spell_editor.snapshot_for.clone()
+            && let Some(script) = self.spell_scripts.scripts.get(&id).cloned()
+        {
+            self.spell_editor.snapshot = Some(script);
+        }
         self.preset_manager.refresh();
         Ok(())
     }
@@ -1499,6 +1649,22 @@ impl ResalinatedApp {
         self.save_preset(&new_folder, meta)?;
         self.edit_folder_name = new_folder.clone();
         Ok(new_folder)
+    }
+
+    /// Save the loaded preset if one is being edited, then apply enabled presets.
+    pub fn save_and_apply_current_preset(&mut self) {
+        let can_save = !self.edit_folder_name.is_empty()
+            && self.edit_folder_name != "Vanilla (Base)";
+        if can_save {
+            if let Err(error) = self.save_preset_in_place() {
+                self.error_message = Some(error);
+                return;
+            }
+            self.error_message = None;
+            self.save_feedback_time = Some(std::time::Instant::now());
+        }
+        self.apply_enabled_presets();
+        self.apply_feedback_time = Some(std::time::Instant::now());
     }
 
     /// Load a Salt and Sanctuary preset into the working catalogs.
@@ -1562,6 +1728,7 @@ impl ResalinatedApp {
             }
         }
         self.sas1.dialog = dialog;
+        self.load_spell_sidecars_from_preset(folder_name);
         self.sas1.item_selected = None;
         self.sas1.item_selected_many.clear();
         self.sas1.monster_selected = None;
@@ -1620,6 +1787,20 @@ impl ResalinatedApp {
             .map_err(|e| format!("Failed to save upgrade rules: {e}"))?;
         self.preset_manager
             .save_preset_file(folder_name, "upgrade_rules.json", &rules_bytes)?;
+        let spell_defs_bytes = serde_json::to_vec_pretty(&self.spell_defs)
+            .map_err(|e| format!("Failed to save spell definitions: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spells::SPELL_DEFS_FILE,
+            &spell_defs_bytes,
+        )?;
+        let spell_scripts_bytes = serde_json::to_vec_pretty(&self.spell_scripts)
+            .map_err(|e| format!("Failed to save spell scripts: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::spells::SPELL_SCRIPTS_FILE,
+            &spell_scripts_bytes,
+        )?;
 
         // Shop edits are a delta of the store scripts, so a preset keeps the game's dialog text.
         if let (Some(vanilla), Some(working)) = (&self.sas1.vanilla_dialog, &self.sas1.dialog) {
@@ -1646,6 +1827,11 @@ impl ResalinatedApp {
             .map_err(|e| format!("Failed to copy assets into preset: {}", e))?;
 
         self.preset_manager.save_preset_meta(folder_name, &meta)?;
+        if let Some(id) = self.spell_editor.snapshot_for.clone()
+            && let Some(script) = self.spell_scripts.scripts.get(&id).cloned()
+        {
+            self.spell_editor.snapshot = Some(script);
+        }
         self.preset_manager.refresh();
         Ok(())
     }
@@ -1831,6 +2017,24 @@ impl ResalinatedApp {
             crate::assets::remove_dir_if_exists(&merged_icons);
         }
 
+        match self.merged_spell_sidecars() {
+            Ok((defs, scripts)) => {
+                if let Some(root) = self.sas1.root.clone() {
+                    let config_dir = crate::sas1_resalinated::loader_root(&root);
+                    if let Err(error) = self.write_spell_sidecars(&config_dir, &defs, &scripts) {
+                        self.error_message = Some(format!(
+                            "Failed to write spell sidecars: {error}"
+                        ));
+                    }
+                }
+                self.spell_defs = defs;
+                self.spell_scripts = scripts;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge spell sidecars: {error}"));
+            }
+        }
+
         self.sas1.loot = Some(merged_loot);
         self.sas1.monsters = Some(merged_monsters);
         self.sas1.item_selected = None;
@@ -1943,6 +2147,25 @@ impl ResalinatedApp {
                 }
             }
             Err(e) => self.error_message = Some(e),
+        }
+
+        // Write spell_defs.json and spell_scripts.json merged from the enabled presets.
+        match self.merged_spell_sidecars() {
+            Ok((defs, scripts)) => {
+                if let Some(gp) = self.game_path.clone() {
+                    let config_dir = gp.join("BepInEx/config/amione.SaS2Resalter");
+                    if let Err(error) = self.write_spell_sidecars(&config_dir, &defs, &scripts) {
+                        self.error_message = Some(format!(
+                            "Failed to write spell sidecars: {error}"
+                        ));
+                    }
+                }
+                self.spell_defs = defs;
+                self.spell_scripts = scripts;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge spell sidecars: {error}"));
+            }
         }
 
         // Write monster_field_mults.json (per-monster, per-field multipliers).
@@ -2422,6 +2645,9 @@ impl ResalinatedApp {
             }
         }
 
+        // Load spell definitions and scripts from the preset sidecars.
+        self.load_spell_sidecars_from_preset(folder_name);
+
         // Load monster field multipliers (if the preset contains them), otherwise start empty.
         if let Some(data) = self
             .preset_manager
@@ -2564,6 +2790,43 @@ impl ResalinatedApp {
                     {
                         self.config_save_timer = 0.1;
                     }
+                    ui.separator();
+                    ui.heading("Script Editor");
+                    ui.horizontal(|ui| {
+                        ui.label("Node Editor theme:");
+                        egui::ComboBox::from_id_salt("config_node_editor_theme")
+                            .selected_text(self.config.spell_editor_theme.label())
+                            .width(160.0)
+                            .show_ui(ui, |ui| {
+                                for theme in [
+                                    crate::config::NodeEditorTheme::FollowUi,
+                                    crate::config::NodeEditorTheme::Dark,
+                                    crate::config::NodeEditorTheme::Light,
+                                ] {
+                                    if ui
+                                        .selectable_label(
+                                            self.config.spell_editor_theme == theme,
+                                            theme.label(),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.config.spell_editor_theme = theme;
+                                        self.config_save_timer = 0.1;
+                                    }
+                                }
+                            });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Undo history steps:");
+                        let mut limit = self.config.spell_editor_history_limit;
+                        if ui
+                            .add(egui::DragValue::new(&mut limit).range(1..=1000))
+                            .changed()
+                        {
+                            self.config.spell_editor_history_limit = limit.clamp(1, 1000);
+                            self.config_save_timer = 0.1;
+                        }
+                    });
                     ui.separator();
                     ui.heading("Item Display Settings");
 
@@ -2793,8 +3056,12 @@ impl ResalinatedApp {
             return;
         }
 
-        let response =
-            crate::theme::show_theme_window(ctx, &mut self.theme_window_open, &mut self.theme);
+        let response = crate::theme::show_theme_window(
+            ctx,
+            &mut self.theme_window_open,
+            &mut self.theme,
+            &mut self.theme_editor,
+        );
         if response.reset_default {
             self.theme_customized = false;
             self.config.theme = None;
@@ -3004,6 +3271,7 @@ impl eframe::App for ResalinatedApp {
                         | Tab::Images
                         | Tab::Textures
                         | Tab::Animations
+                        | Tab::Spells
                 ) {
                     self.active_tab = Tab::Manager;
                 }
@@ -3022,6 +3290,7 @@ impl eframe::App for ResalinatedApp {
                             (Tab::Animations, "Animations"),
                             (Tab::Images, "Images"),
                             (Tab::Shop, "Shop"),
+                            (Tab::Spells, "Spells"),
                         ],
                     );
                     ui.separator();
@@ -3067,6 +3336,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::Images => images::show_sas1(&mut self.sas1, ui),
                     Tab::Textures => self.sas1.show_textures(ui, &sas1_ctx, &external_editor),
                     Tab::Animations => self.sas1.show_animations(ui, &sas1_ctx),
+                    Tab::Spells => crate::tabs::spells::show(self, ui),
                     _ => {}
                 }
             } else {
@@ -3085,6 +3355,7 @@ impl eframe::App for ResalinatedApp {
                         (Tab::Animations, "Animations"),
                         (Tab::Images, "Images"),
                         (Tab::Shop, "Shop"),
+                        (Tab::Spells, "Spells"),
                         (Tab::Talismans, "Talisman Boosts"),
                         (Tab::Artifacts, "Artifact Boosts"),
                         (Tab::Projectiles, "Projectiles"),
@@ -3114,6 +3385,7 @@ impl eframe::App for ResalinatedApp {
                 Tab::Animations => animations::show(self, ui),
                 Tab::Images => images::show(self, ui),
                 Tab::Shop => shop::show(self, ui),
+                Tab::Spells => crate::tabs::spells::show(self, ui),
                 Tab::Talismans => talismans::show(self, ui),
                 Tab::Artifacts => artifacts::show(self, ui),
                 Tab::Projectiles => projectiles::show(self, ui),
@@ -3225,6 +3497,18 @@ mod tests {
         .unwrap();
         app.sas1.vanilla_dialog = Some(vanilla_dialog);
         app.sas1.dialog = Some(dialog);
+        app.spell_defs.spells.insert(
+            "lit_bolt".into(),
+            crate::spells::SpellDef {
+                script_id: "lit_bolt_script".into(),
+                focus_cost: Some(7.0),
+                ..Default::default()
+            },
+        );
+        app.spell_scripts.scripts.insert(
+            "lit_bolt_script".into(),
+            crate::script::graph::starter_graph_script("lit_bolt_script", "Lit Bolt Script"),
+        );
 
         let meta = PresetMeta {
             name: "Test".into(),
@@ -3239,6 +3523,8 @@ mod tests {
         assert!(presets.join("Test/monsters.zox").exists());
         assert!(presets.join("Test/shop_edits.zdx").exists());
         assert!(presets.join("Test/upgrade_rules.json").exists());
+        assert!(presets.join("Test/spell_defs.json").exists());
+        assert!(presets.join("Test/spell_scripts.json").exists());
 
         // A character definition in the preset assets must reach the loader on Apply.
         let char = sas_parser::sas1::char_def::Sas1CharDef {
@@ -3300,6 +3586,16 @@ mod tests {
         assert!(rules_text.contains("I test_item 2\n"), "{rules_text}");
         assert!(rules_text.contains("L 0 0 9 777\n"), "{rules_text}");
         assert!(rules_text.contains("L 6 0 9 777\n"), "{rules_text}");
+        let written_defs =
+            crate::spells::load_spell_defs(&override_root.join("spell_defs.json")).unwrap();
+        assert_eq!(
+            written_defs.spells["lit_bolt"].focus_cost,
+            Some(7.0)
+        );
+        assert_eq!(written_defs.spells["lit_bolt"].script_id, "lit_bolt_script");
+        let written_scripts =
+            crate::spells::load_spell_scripts(&override_root.join("spell_scripts.json")).unwrap();
+        assert!(written_scripts.scripts.contains_key("lit_bolt_script"));
         let written_dialog =
             DialogCatalog::load(&override_root.join("dialog/data/enhanced/dialog.zdx")).unwrap();
         assert_eq!(
@@ -3311,6 +3607,78 @@ mod tests {
         assert_eq!(std::fs::read(&monster_path).unwrap(), vanilla_monster_bytes);
         assert!(!loot_path.with_extension("bak").exists());
         assert!(!monster_path.with_extension("bak").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spell_sidecars_merge_last_enabled_wins_and_write_only_to_config() {
+        let dir = std::env::temp_dir().join(format!("spells-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("Loot/data")).unwrap();
+
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.active_game = Some(Game::Sas2);
+        app.game_path = Some(game.clone());
+        app.preset_manager = PresetManager::new_at(Game::Sas2, presets.clone());
+
+        for (folder, script_id, cost) in [("P1", "s1", 7.0f32), ("P2", "s2", 9.0f32)] {
+            let defs = crate::spells::SpellDefsFile {
+                schema_version: crate::spells::SPELL_SCHEMA_VERSION,
+                spells: [(
+                    "lit_bolt".to_string(),
+                    crate::spells::SpellDef {
+                        script_id: script_id.to_string(),
+                        focus_cost: Some(cost),
+                        ..Default::default()
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            };
+            let scripts = crate::spells::SpellScriptsFile {
+                schema_version: crate::spells::SPELL_SCHEMA_VERSION,
+                scripts: [(
+                    script_id.to_string(),
+                    crate::script::graph::starter_graph_script(script_id, script_id),
+                )]
+                .into_iter()
+                .collect(),
+            };
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::spells::SPELL_DEFS_FILE,
+                    &serde_json::to_vec(&defs).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::spells::SPELL_SCRIPTS_FILE,
+                    &serde_json::to_vec(&scripts).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager.enable_preset(folder);
+        }
+
+        let (defs, scripts) = app.merged_spell_sidecars().unwrap();
+        assert_eq!(defs.spells["lit_bolt"].script_id, "s2");
+        assert_eq!(defs.spells["lit_bolt"].focus_cost, Some(9.0));
+        assert!(scripts.scripts.contains_key("s1"));
+        assert!(scripts.scripts.contains_key("s2"));
+
+        let config_dir = game.join("BepInEx/config/amione.SaS2Resalter");
+        app.write_spell_sidecars(&config_dir, &defs, &scripts)
+            .unwrap();
+        assert!(config_dir.join("spell_defs.json").exists());
+        assert!(config_dir.join("spell_scripts.json").exists());
+        assert!(!game.join("Loot/data/loot.zls").exists());
+        let loaded =
+            crate::spells::load_spell_defs(&config_dir.join("spell_defs.json")).unwrap();
+        assert_eq!(loaded.spells["lit_bolt"].script_id, "s2");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

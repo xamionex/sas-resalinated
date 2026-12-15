@@ -38,6 +38,45 @@ impl IconPickerState {
     }
 }
 
+/// Draw an item icon for a raw `img` index, using the custom atlas when the index is past
+/// vanilla capacity and the vanilla items atlas otherwise. A missing icon falls back to the
+/// shared placeholder tile.
+pub fn icon_for_img(
+    ui: &mut egui::Ui,
+    atlas: Option<&ItemAtlas>,
+    editor: Option<&ImageEditor>,
+    img: i32,
+    size: f32,
+    clickable: bool,
+) -> egui::Response {
+    if let Some(editor) = editor {
+        let cap = editor.capacity as i32;
+        if cap > 0 && img >= cap {
+            let local = img - cap;
+            if let Some((_, handle)) = editor.icons.iter().find(|(index, _)| *index == local) {
+                let image = egui::Image::from_texture(handle)
+                    .fit_to_exact_size(egui::vec2(size, size));
+                return if clickable {
+                    ui.add(egui::Button::image(image))
+                } else {
+                    ui.add(image)
+                };
+            }
+        }
+    }
+    if let (Some(atlas), Some(uv)) = (atlas, atlas.and_then(|atlas| atlas.icon_uv_for_img(img))) {
+        let image = egui::Image::from_texture(&atlas.texture)
+            .fit_to_exact_size(egui::vec2(size, size))
+            .uv(uv);
+        return if clickable {
+            ui.add(egui::Button::image(image))
+        } else {
+            ui.add(image)
+        };
+    }
+    crate::tabs::monster_grid::placeholder_tile(ui, size)
+}
+
 /// Build game-icon groups from catalog items, grouped by their item type or loot category.
 /// `icons` yields (img, display name, group title) for every item that uses the icon.
 pub fn game_icon_groups(

@@ -91,7 +91,10 @@ keeps using the loader's enabled list in `BepInEx/config/amione.SaS2Resalter.cfg
 ## Tab parity
 
 Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Images (custom
-icons) and Shop, plus the common settings and UI theme editor.
+icons), Shop and Spells, plus the common settings and UI theme editor. Spells edits magic items and
+extended spell definitions, adds custom spells, and includes a full-screen node graph script editor with
+value wires, custom functions, validation and dry-run. Spell scripts deploy as `spell_defs.json`
+and `spell_scripts.json` in the loader config folder; see `docs/sidecars.md`.
 
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
 systems have no equivalent in Salt and Sanctuary.
@@ -136,3 +139,11 @@ or when it returns to the main menu. Restart the game or return to the main menu
 - XNB loading supports DXT1, DXT3 and DXT5 textures.
 - On Wayland, enable `Force XWayland on Wayland` in Settings if the saved window position is not
   restored. Native Wayland cannot query the window position with the current UI library.
+
+## Credits
+
+- [Salt and Sanctuary: Desalinated](https://www.nexusmods.com/saltandsanctuary/mods/9) by
+  ZephyrusGreene for the data format, affix and action effect reference, and the recompiled
+  tools that informed this editor.
+- Jamezila (Ska Studios) for sharing the original Skill Tree Editor, Character Animator and Map
+  Editor tools used as reference.

@@ -3,6 +3,37 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeEditorTheme {
+    #[default]
+    FollowUi,
+    Dark,
+    Light,
+}
+
+impl NodeEditorTheme {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FollowUi => "Follow UI Theme",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn effective_dark(self, ui_dark: bool) -> bool {
+        match self {
+            Self::FollowUi => ui_dark,
+            Self::Dark => true,
+            Self::Light => false,
+        }
+    }
+}
+
+pub fn default_spell_editor_history_limit() -> usize {
+    100
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct ResalinatedConfig {
     #[serde(default)]
@@ -109,6 +140,14 @@ pub struct ResalinatedConfig {
     /// Custom UI theme (Settings -> UI Theme). None = follow the system / egui default theme.
     #[serde(default)]
     pub theme: Option<crate::theme::Theme>,
+
+    /// Script editor theme. FollowUi tracks the Configure UI theme unless overridden.
+    #[serde(default)]
+    pub spell_editor_theme: NodeEditorTheme,
+
+    /// Maximum number of undo steps kept by the script editor.
+    #[serde(default = "default_spell_editor_history_limit")]
+    pub spell_editor_history_limit: usize,
 }
 
 pub fn default_true() -> bool {
@@ -144,6 +183,8 @@ impl Default for ResalinatedConfig {
             sas1_show_classic_toggle: false,
             show_unused_language_slots: false,
             theme: None,
+            spell_editor_theme: NodeEditorTheme::FollowUi,
+            spell_editor_history_limit: default_spell_editor_history_limit(),
         }
     }
 }

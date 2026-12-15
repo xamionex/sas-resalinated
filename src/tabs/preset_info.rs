@@ -117,6 +117,15 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     Err(e) => app.error_message = Some(e),
                 }
             }
+            if ui
+                .button("Apply Now")
+                .on_hover_text(
+                    "Save this preset first (when not Vanilla), then apply the ordered enabled presets to the loader config",
+                )
+                .clicked()
+            {
+                app.save_and_apply_current_preset();
+            }
             let save_as_new_resp = ui.add_enabled(can_save_as_new, egui::Button::new("Save as new preset"));
             if save_as_new_resp
                 .on_hover_text(if can_save_as_new {
@@ -168,12 +177,24 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
             }
         });
-        if let Some(click_time) = app.save_feedback_time {
-            if click_time.elapsed().as_secs_f32() < 2.0 {
-                ui.colored_label(egui::Color32::GREEN, "Saved");
-            } else {
-                app.save_feedback_time = None;
-            }
+        let save_active = app
+            .save_feedback_time
+            .is_some_and(|click_time| click_time.elapsed().as_secs_f32() < 2.0);
+        if app.save_feedback_time.is_some() && !save_active {
+            app.save_feedback_time = None;
+        }
+        let apply_active = app
+            .apply_feedback_time
+            .is_some_and(|click_time| click_time.elapsed().as_secs_f32() < 2.0);
+        if app.apply_feedback_time.is_some() && !apply_active {
+            app.apply_feedback_time = None;
+        }
+        if save_active && apply_active {
+            ui.colored_label(egui::Color32::GREEN, "Saved and applied");
+        } else if apply_active {
+            ui.colored_label(egui::Color32::GREEN, "Applied");
+        } else if save_active {
+            ui.colored_label(egui::Color32::GREEN, "Saved");
         }
     }
 }

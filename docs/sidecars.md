@@ -1,0 +1,155 @@
+# Sidecar files
+
+Sidecar JSON files carry data that the game's binary catalogs cannot hold. They are stored in
+presets, merged by Apply in enabled-preset order (later presets win), and written under the
+loader override root:
+
+- Salt and Sanctuary: `BepInEx/config/amione.SaS1Resalter/`
+- Salt and Sacrifice: `BepInEx/config/amione.SaS2Resalter/`
+
+Game files are never modified. Every sidecar has a top-level `schema_version`. Missing or
+invalid files fall back to vanilla or the loader's previous valid data.
+
+## spell_defs.json (schema version 1)
+
+Extended spell definitions keyed by the loot item's internal name.
+
+```json
+{
+  "schema_version": 1,
+  "spells": {
+    "lit_bolt": {
+      "script_id": "lit_bolt_script",
+      "action_effect": "LitBolt",
+      "focus_cost": 8.0,
+      "stamina_cost": 0.0,
+      "balance_type": "lit",
+      "balance_value": 0.1,
+      "spell_damage": 12.0,
+      "missile_speed": 600.0,
+      "scale_stat": "magic",
+      "damage": { "lightning": [10.0, 20.0] },
+      "stagger": [4.0, 6.0],
+      "affixes": [
+        { "eid": "MULT_ALL_MAGIC_ATK", "value": "0.1", "duration": "0", "property": "0" }
+      ],
+      "notes": ""
+    }
+  }
+}
+```
+
+Every field is optional. A preset can override only the fields it sets; an empty object removes
+the entry from the merged result. `script_id` is the key in `spell_scripts.json`. When it is set
+and exists, the loader runs the script for that spell. When it is empty, the loader keeps the
+vanilla or built-in behavior.
+
+## spell_scripts.json (schema version 2)
+
+Scripts are stored as node graphs keyed by script id. Schema version 2 replaces the removed
+linear script format; schema version 1 files are migrated to graphs on load. The editor's Node
+Editor and Custom Functions tabs both edit this data. Loaders execute the graph directly.
+Schema version 1 linear scripts are still executed by the loaders for old config files.
+
+```json
+{
+  "schema_version": 2,
+  "scripts": {
+    "lit_bolt_script": {
+      "schema_version": 2,
+      "id": "lit_bolt_script",
+      "name": "lit_bolt script",
+      "graph": {
+        "nodes": {
+          "n0001": { "kind": "event_cast", "pos": [40.0, 40.0], "inputs": {} },
+          "n0002": {
+            "kind": "call",
+            "pos": [360.0, 40.0],
+            "function": "spawn_projectile",
+            "call_kind": "api",
+            "inputs": {
+              "arg0": { "kind": "str", "value": "fire_orb" },
+              "arg1": { "kind": "call", "name": "cast_x", "args": [] },
+              "arg2": { "kind": "call", "name": "cast_y", "args": [] },
+              "arg3": { "kind": "call", "name": "aim_angle", "args": [] },
+              "arg4": { "kind": "number", "value": 600 },
+              "arg5": { "kind": "number", "value": 10 },
+              "arg6": { "kind": "str", "value": "fire" }
+            }
+          }
+        },
+        "links": [
+          { "from": "n0001", "from_port": "exec_out", "to": "n0002", "to_port": "exec_in" }
+        ],
+        "next_id": 2
+      },
+      "functions": {}
+    }
+  }
+}
+```
+
+### Graph model
+
+- `nodes` is a map of node id to node. Node ids are generated as `n0001`, `n0002` and sorted
+  lexicographically for deterministic execution. Node positions are stored in `pos` so graph
+  layout runs through presets and Apply.
+- `links` list output-to-input connections. Outputs can fan out to many links. Each input has at
+  most one incoming link; connecting a new link replaces the old one. Links cannot create cycles.
+  Exec outputs must connect to exec inputs; value outputs to value inputs.
+- Node `kind` values:
+  - Events (any number allowed in the main graph): `event_cast`, `event_tick`, `event_hit`,
+    `event_expire`. Every matching event node runs when that event fires.
+  - Functions: `function_entry` (one per function graph, exposes value outputs `param0`,
+    `param1`, ... and `exec_out`), `return`.
+  - Flow: `call`, `let`, `set`, `change`, `if` (branches count + `cond0`..`condN` inputs and
+    `then0`..`thenN` / `else` outputs), `repeat`, `while`, `for_each`, `wait`, `break`,
+    `continue`.
+  - Values (no exec pins): `const_number`, `const_bool`, `const_string`, `var`, `unary`,
+    `binary`, `ternary`, `query`, `value_call`.
+- `inputs` maps value input port ids to inline default expressions. Value port ids are `arg0`,
+  `arg1`, ... for call/query/value_call nodes (named from the API signature or function params),
+  and `cond`, `cond0`..., `value`, `left`, `right`, `then`, `else`, `count`, `list`, `seconds`.
+  A linked input uses its source; an unlinked input evaluates its inline expression.
+- `functions` maps function id to `{ id, name, params, graph }`. Call nodes use
+  `call_kind: "function"` and `function: <function id>`. Custom functions are also callable from
+  inline expressions by function name.
+- Execution order: per event trigger, every matching event node runs in node id order with a
+  fresh scope, step budget 100000 and call depth 64. Fan-out runs outgoing links in link order.
+  Loop bodies execute their `body` links per iteration and handle break/continue/return.
+- Unreachable or disconnected nodes are kept in JSON and never executed.
+
+## Script API
+
+Names are identical in the editor registry (`src/script/api.rs`) and both loaders (`GraphVm.cs`,
+`ScriptVm.cs` and the per-game host). Argument labels in nodes use the names from the API
+signature or the custom function parameter list.
+
+Queries: `self_x()`, `self_y()`, `cast_x()`, `cast_y()`, `self_hp()`, `self_mp()`, `self_sp()`,
+`self_facing()`, `aim_angle()`, `time()`, `hit_target()`, `rand(min, max)`, `rand_int(min, max)`,
+`abs(x)`, `clamp(x, lo, hi)`, `min(a, b)`, `max(a, b)`, `sin(deg)`, `cos(deg)`, `sqrt(x)`,
+`dist(x1, y1, x2, y2)`, `angle_to(x1, y1, x2, y2)`, `enemy_list()`, `enemy_alive(id)`,
+`enemy_x(id)`, `enemy_y(id)`, `enemy_hp(id)`, `enemy_distance(id)`, `list_len(list)`,
+`list_get(list, index)`.
+
+`cast_x()` and `cast_y()` return the spell cast trigger point (hand or cast origin) so
+projectiles do not spawn inside terrain at the caster's feet.
+
+Commands: `spawn_projectile(kind, x, y, angle, speed, damage, element)`,
+`spawn_effect(kind, x, y, angle, scale)`, `damage_area(x, y, radius, damage, element)`,
+`damage_enemy(id, damage, element)`, `heal(amount)`, `apply_buff(id, duration)`,
+`teleport(x, y)`, `dash(angle, speed)`, `set_cooldown(seconds)`, `cancel_spell()`,
+`play_sound(name)`, `debug(value)`.
+
+Elements are `blunt`, `slash`, `poison`, `fire`, `lightning`, `holy` and `arcane`. Angles are in
+degrees.
+
+## Planned sidecars (later phases)
+
+- `spell_assets.json`: custom sprite sheet cell metadata for script VFX.
+- `item_ext.json`: extended loot fields and affix lists keyed by item name.
+- `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
+  `rules/charclass.json`, `rules/creeditems.json`, `rules/letterscaling.json`,
+  `rules/lootupgrades.json`, `rules/texturelist.json`.
+- `skilltree/data/<variant>/skilltree.zsx` plus `skilltree_ext.json`.
+- `randomizer.json`, `map/data/...zax`.

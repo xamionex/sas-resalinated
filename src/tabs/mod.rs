@@ -12,6 +12,9 @@ pub mod preset_info;
 pub mod projectiles;
 pub mod sheet_widgets;
 pub mod shop;
+pub mod spell_editor_support;
+pub mod spell_nodes;
+pub mod spells;
 pub mod talismans;
 pub mod textures;
 pub mod utils;
@@ -26,6 +29,7 @@ pub enum Tab {
     Animations,
     Images,
     Shop,
+    Spells,
     Talismans,
     Artifacts,
     Projectiles,
@@ -44,6 +48,7 @@ impl Tab {
             Tab::Animations => "Animations",
             Tab::Images => "Images",
             Tab::Shop => "Shop",
+            Tab::Spells => "Spells",
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",

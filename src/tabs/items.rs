@@ -1,6 +1,7 @@
 use crate::app::ResalinatedApp;
 use crate::atlas::ItemAtlas;
 use crate::magic_slot::MagicSlotOverrides;
+use crate::spell_weapons::WEAPON_MAGIC_SLOT_IDS;
 use crate::tabs::utils::{
     CHANGED_COLOR, field_row, language_indices, language_name, language_short,
 };
@@ -129,7 +130,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     };
 
     // Build magic items list once for the dropdown picker
-    let mut magic_items: Vec<(String, String)> = app
+    let mut magic_items: Vec<MagicItemChoice> = app
         .working_catalog
         .as_ref()
         .map(|c| {
@@ -143,14 +144,23 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         .filter(|t| !t.is_empty())
                         .cloned()
                         .unwrap_or_else(|| d.name.clone());
-                    (d.name.clone(), display)
+                    let custom = app
+                        .vanilla_catalog
+                        .as_ref()
+                        .is_none_or(|vanilla| !vanilla.by_name.contains_key(&d.name));
+                    MagicItemChoice {
+                        name: d.name.clone(),
+                        title: display,
+                        img: d.img,
+                        custom,
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    // Sort by display text (second element)
-    magic_items.sort_by(|a, b| a.1.cmp(&b.1));
+    // Sort by display text
+    magic_items.sort_by(|a, b| a.title.cmp(&b.title));
 
     // Candidates for "Copy logic from": (name, display, type, subtype) for every item, so the editor can offer same-type items to copy fields/flags from
     // (e.g. give a new weapon the logic of an existing zweihander).
@@ -975,7 +985,16 @@ fn apply_copy_logic(app: &mut ResalinatedApp, idx: usize, src_name: &str) {
 }
 
 /// The magic slot field ids on weapons (X / Y / B).
-const MAGIC_SLOT_IDS: [i32; 3] = [14, 15, 16];
+const MAGIC_SLOT_IDS: [i32; 3] = WEAPON_MAGIC_SLOT_IDS;
+
+/// One entry of the weapon magic-slot spell picker.
+#[derive(Clone)]
+struct MagicItemChoice {
+    name: String,
+    title: String,
+    img: i32,
+    custom: bool,
+}
 
 /// Copy the magic state (slot fields + per-slot multipliers) of `def` into the magic clipboard.
 fn copy_magic_from_def(
@@ -1210,7 +1229,7 @@ fn sas2_stat_field_row(
 fn show_lootdef_editor(
     app: &mut ResalinatedApp,
     ui: &mut Ui,
-    magic_items: &[(String, String)],
+    magic_items: &[MagicItemChoice],
     copy_candidates: &[(String, String, i32, i32)],
     icon_capacity: i32,
 ) {
@@ -1762,24 +1781,48 @@ fn show_lootdef_editor(
                                         _ => String::new(),
                                     });
 
+                                let current_choice = magic_items
+                                    .iter()
+                                    .find(|choice| choice.name == current);
                                 let current_display = if current.is_empty() {
                                     "- None -".to_string()
+                                } else if let Some(choice) = current_choice {
+                                    format!(
+                                        "{}{} ({})",
+                                        choice.title,
+                                        if choice.custom { " [custom]" } else { "" },
+                                        current
+                                    )
                                 } else {
-                                    magic_items
-                                        .iter()
-                                        .find(|(n, _)| n == &current)
-                                        .map(|(_, t)| format!("{} ({})", t, current))
-                                        .unwrap_or_else(|| format!("? {}", current))
+                                    format!("? {}", current)
                                 };
 
                                 // Button that opens the popup
                                 ui.horizontal(|ui| {
                                     ui.label(label);
+                                    if let Some(choice) = current_choice {
+                                        let _ = crate::tabs::icon_picker::icon_for_img(
+                                            ui,
+                                            app.item_atlas.as_ref(),
+                                            Some(&app.image_editor),
+                                            choice.img,
+                                            20.0,
+                                            false,
+                                        );
+                                    }
                                     if ui.button(&current_display).clicked() {
                                         app.magic_item_picker_open = true;
                                         app.magic_item_search.clear();
                                         app.magic_item_picker_focus = true;
                                         app.magic_item_picker_target_slot_id = Some(field.id);
+                                    }
+                                    if !current.is_empty()
+                                        && ui
+                                            .button("Clear")
+                                            .on_hover_text("Remove the spell from this slot")
+                                            .clicked()
+                                    {
+                                        field.value = LootFieldValue::String(String::new());
                                     }
                                     if let Some(van) = &vanilla_val {
                                         if van != &current && ui.button("Reset").clicked() {
@@ -2372,6 +2415,19 @@ fn show_lootdef_editor(
             }
         };
 
+        let current_spell = app
+            .selected_item_idx
+            .and_then(|idx| app.working_catalog.as_ref()?.loot_defs.get(idx))
+            .and_then(|def| {
+                def.fields
+                    .iter()
+                    .find(|field| field.id == target_slot_id)
+            })
+            .and_then(|field| match &field.value {
+                LootFieldValue::String(value) => Some(value.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
         egui::Window::new("Select Magic Item")
             .collapsible(false)
             .resizable(false)
@@ -2389,18 +2445,19 @@ fn show_lootdef_editor(
                 ui.separator();
 
                 let search_lower = app.magic_item_search.to_lowercase();
-                let filtered: Vec<_> = magic_items
+                let filtered: Vec<&MagicItemChoice> = magic_items
                     .iter()
-                    .filter(|(name, title)| {
+                    .filter(|choice| {
                         search_lower.is_empty()
-                            || name.to_lowercase().contains(&search_lower)
-                            || title.to_lowercase().contains(&search_lower)
+                            || choice.name.to_lowercase().contains(&search_lower)
+                            || choice.title.to_lowercase().contains(&search_lower)
                     })
                     .collect();
 
                 // Virtualized rows: only the rows visible in the scroll viewport are laid out each frame.
                 let row_height = ui
                     .text_style_height(&egui::TextStyle::Body)
+                    .max(26.0)
                     .max(ui.spacing().interact_size.y);
                 if filtered.is_empty() {
                     ui.label("No magic items found.");
@@ -2411,12 +2468,34 @@ fn show_lootdef_editor(
                     filtered.len(),
                     |ui, row_range| {
                         for i in row_range {
-                            let (name, title) = filtered[i];
-                            let entry_label = format!("{} ({})", title, name);
-                            if ui
-                                .add(egui::Button::selectable(false, entry_label).truncate())
-                                .clicked()
-                            {
+                            let choice = filtered[i];
+                            let clicked = ui
+                                .horizontal(|ui| {
+                                    let _ = crate::tabs::icon_picker::icon_for_img(
+                                        ui,
+                                        app.item_atlas.as_ref(),
+                                        Some(&app.image_editor),
+                                        choice.img,
+                                        22.0,
+                                        false,
+                                    );
+                                    let entry_label = format!(
+                                        "{}{} ({})",
+                                        choice.title,
+                                        if choice.custom { " [custom]" } else { "" },
+                                        choice.name
+                                    );
+                                    ui.add(
+                                        egui::Button::selectable(
+                                            choice.name == current_spell,
+                                            entry_label,
+                                        )
+                                        .truncate(),
+                                    )
+                                    .clicked()
+                                })
+                                .inner;
+                            if clicked {
                                 // Update the correct magic slot field
                                 if let Some(def) = app
                                     .working_catalog
@@ -2426,7 +2505,8 @@ fn show_lootdef_editor(
                                     if let Some(field) =
                                         def.fields.iter_mut().find(|f| f.id == target_slot_id)
                                     {
-                                        field.value = LootFieldValue::String(name.clone());
+                                        field.value =
+                                            LootFieldValue::String(choice.name.clone());
                                     }
                                 }
                                 app.magic_item_picker_open = false;
