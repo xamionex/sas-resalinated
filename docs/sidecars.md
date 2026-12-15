@@ -268,9 +268,47 @@ the eight vanilla classes from the ordered `custom_classes` list. The preset kee
   item names through `LootCatalog.GetLootIdxOrNegative`, clamps skill ids to the loaded tree,
   keeps the previous valid data on invalid JSON, and hot-reloads from the main menu.
 
+## spell_assets.json and rules/texturelist.json (schema version 1)
+
+`rules/texturelist.json` registers custom texture names. Each entry has an optional `file` (PNG
+stem under `textures/`, defaulting to the entry name) and `description`.
+
+```json
+{
+  "schema_version": 1,
+  "textures": { "spell_fire": { "file": "spell_fire", "description": "Fire sheet" } }
+}
+```
+
+`spell_assets.json` defines script VFX sprite sheets. `texture` names a `rules/texturelist.json`
+entry or a vanilla texture name overridden by `textures/<name>.png`. `spawn_effect(kind, x, y,
+angle, scale)` plays a matching sheet in order at `fps`; `looping` repeats it, otherwise it ends
+after the last cell. Unknown sheet names fall back to the vanilla particle effect. Cell
+`origin_x` and `origin_y` are the pivot inside the cell.
+
+```json
+{
+  "schema_version": 1,
+  "sheets": {
+    "fire_burst": {
+      "texture": "spell_fire",
+      "fps": 12.0,
+      "looping": false,
+      "cells": [
+        { "name": "0", "x": 0, "y": 0, "width": 64, "height": 64, "origin_x": 32.0, "origin_y": 32.0 }
+      ]
+    }
+  }
+}
+```
+
+Later enabled presets replace earlier entries; an empty object removes an earlier entry. Empty
+files are removed from the loader config on Apply. Loaders parse and cache both files, load PNGs
+from `textures/`, redraw active sheets in the additive particle pass, and keep previous valid
+data on parse errors.
+
 ## Planned sidecars (later phases)
 
-- `spell_assets.json`: custom sprite sheet cell metadata for script VFX.
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.
 - `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
   `rules/creeditems.json`, `rules/letterscaling.json`, `rules/lootupgrades.json`,
