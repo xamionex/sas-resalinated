@@ -144,6 +144,15 @@ Commands: `spawn_projectile(kind, x, y, angle, speed, damage, element)`,
 Elements are `blunt`, `slash`, `poison`, `fire`, `lightning`, `holy` and `arcane`. Angles are in
 degrees.
 
+Event firing in the loaders: `cast` runs synchronously when the spell is cast. Active cast
+instances run `tick` each game update, `expire` once when the caster dies or disappears, and
+`hit` once per cast and enemy when a cast-owned projectile, particle effect or direct damage
+command (`damage_area` or `damage_enemy`) damages that enemy. `hit_target()` returns that enemy
+id during `hit` and `-1` in other events. Hit events may spawn further cast-owned projectiles and
+direct damage, which re-enter the hit pipeline under the per-event step and depth budgets and a
+loader hit chain limit. Repeated damage ticks from the same projectile on an already hit enemy do
+not fire `hit` again for that cast.
+
 ## skilltree_ext.json (schema version 1)
 
 Salt and Sanctuary skill tree extensions keyed by node name or `name@index`, stored in the preset
