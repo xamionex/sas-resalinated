@@ -1,4 +1,5 @@
 //! Salt and Sanctuary backend for Resalinated.
+use crate::anim_history::{AnimHistory, HistorySignature, sas1_char_def_hash};
 use crate::tabs::multisel::GridSel;
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions};
@@ -211,8 +212,15 @@ pub struct Sas1State {
     pub char_def_path: Option<PathBuf>,
     pub animation_selected: Option<usize>,
     pub keyframe_selected: Option<usize>,
+    pub anim_selected_frame: Option<usize>,
     pub animation_language: usize,
     pub anim_selected_part: Option<usize>,
+    pub anim_gizmo_mode: crate::anim_editor::AnimGizmoMode,
+    pub anim_part_picker_open: bool,
+    pub anim_part_picker_search: String,
+    pub anim_history: AnimHistory<Sas1CharDef>,
+    pub anim_pending_undo: bool,
+    pub anim_pending_redo: bool,
     pub anim_playing: bool,
     pub anim_play_ticks: f32,
     pub anim_dirty: bool,
@@ -313,8 +321,15 @@ impl Default for Sas1State {
             char_def_path: None,
             animation_selected: None,
             keyframe_selected: None,
+            anim_selected_frame: None,
             animation_language: 0,
             anim_selected_part: None,
+            anim_gizmo_mode: crate::anim_editor::AnimGizmoMode::Move,
+            anim_part_picker_open: false,
+            anim_part_picker_search: String::new(),
+            anim_history: AnimHistory::default(),
+            anim_pending_undo: false,
+            anim_pending_redo: false,
             anim_playing: false,
             anim_play_ticks: 0.0,
             anim_dirty: false,
@@ -976,7 +991,10 @@ impl Sas1State {
         self.char_def_selected = None;
         self.animation_selected = None;
         self.keyframe_selected = None;
+        self.anim_selected_frame = None;
         self.anim_selected_part = None;
+        self.anim_part_picker_open = false;
+        self.anim_part_picker_search.clear();
         self.anim_playing = false;
         self.anim_dirty = false;
         self.anim_preview_frame = None;
@@ -1892,6 +1910,7 @@ impl Sas1State {
         self.anim_dirty = true;
         self.animation_selected = None;
         self.keyframe_selected = None;
+        self.anim_selected_frame = None;
         self.anim_selected_part = None;
         self.anim_invalidate_preview();
     }
@@ -1959,14 +1978,28 @@ impl Sas1State {
     }
 
     pub(crate) fn anim_current_frame_index(&self) -> Option<usize> {
+        let char_def = self.char_def.as_ref()?;
+        if let Some(frame) = self.anim_selected_frame
+            && frame < char_def.frames.len()
+        {
+            return Some(frame);
+        }
         let animation = self.anim_slot(self.animation_selected?)?;
         let key = animation.key_frames.get(self.keyframe_selected?)?;
         let index = key.frame_ref;
-        if index >= 0 && (index as usize) < self.char_def.as_ref()?.frames.len() {
+        if index >= 0 && (index as usize) < char_def.frames.len() {
             Some(index as usize)
         } else {
             None
         }
+    }
+
+    pub(crate) fn anim_part_at_canvas(&self, x: f32, y: f32) -> Option<usize> {
+        self.anim_preview_bounds
+            .iter()
+            .rev()
+            .find(|part| x >= part.min_x && x <= part.max_x && y >= part.min_y && y <= part.max_y)
+            .map(|part| part.part_index)
     }
 
     pub(crate) fn anim_invalidate_preview(&mut self) {
@@ -1974,6 +2007,104 @@ impl Sas1State {
         self.anim_preview_handle = None;
         self.anim_preview_bounds.clear();
         self.animation_textures.clear();
+    }
+
+    pub(crate) fn anim_reset_history(&mut self) {
+        if let Some(char_def) = self.char_def.as_ref() {
+            self.anim_history
+                .reset(char_def.clone(), sas1_char_def_hash(char_def));
+        }
+        self.anim_pending_undo = false;
+        self.anim_pending_redo = false;
+    }
+
+    pub(crate) fn anim_observe_history(
+        &mut self,
+        signature: HistorySignature,
+        time: f64,
+    ) {
+        if let Some(char_def) = self.char_def.as_ref() {
+            let hash = sas1_char_def_hash(char_def);
+            self.anim_history
+                .observe(char_def, hash, signature, time);
+        }
+    }
+
+    pub(crate) fn anim_undo_history(&mut self) -> bool {
+        let Some(char_def) = self.char_def.as_ref() else {
+            return false;
+        };
+        let hash = sas1_char_def_hash(char_def);
+        let Some(previous) = self.anim_history.undo(char_def, hash) else {
+            return false;
+        };
+        self.anim_apply_history_snapshot(previous, "Undid animation edit");
+        true
+    }
+
+    pub(crate) fn anim_redo_history(&mut self) -> bool {
+        let Some(char_def) = self.char_def.as_ref() else {
+            return false;
+        };
+        let hash = sas1_char_def_hash(char_def);
+        let Some(next) = self.anim_history.redo(char_def, hash) else {
+            return false;
+        };
+        self.anim_apply_history_snapshot(next, "Redid animation edit");
+        true
+    }
+
+    fn anim_apply_history_snapshot(&mut self, char_def: Sas1CharDef, message: &str) {
+        self.char_def = Some(char_def);
+        self.anim_dirty = true;
+        self.anim_playing = false;
+        self.anim_invalidate_preview();
+        self.anim_clamp_selection();
+        self.status = message.to_string();
+    }
+
+    fn anim_clamp_selection(&mut self) {
+        let Some(char_def) = self.char_def.as_ref() else {
+            self.animation_selected = None;
+            self.keyframe_selected = None;
+            self.anim_selected_frame = None;
+            self.anim_selected_part = None;
+            return;
+        };
+        if self
+            .animation_selected
+            .is_none_or(|index| index >= char_def.animations.len())
+        {
+            self.animation_selected = char_def
+                .animations
+                .iter()
+                .position(|animation| animation.is_some());
+            self.keyframe_selected = None;
+        }
+        if self.selected_animation().is_some_and(|animation| {
+            self.keyframe_selected
+                .is_none_or(|index| index >= animation.key_frames.len())
+        }) {
+            self.keyframe_selected = None;
+        }
+        if self
+            .anim_selected_frame
+            .is_none_or(|index| index >= char_def.frames.len())
+        {
+            self.anim_selected_frame = None;
+        }
+        if self.anim_selected_part.is_some_and(|index| {
+            self.anim_current_frame_index()
+                .and_then(|frame| char_def.frames.get(frame))
+                .and_then(|frame| frame.as_ref())
+                .is_none_or(|frame| index >= frame.parts.len())
+        }) {
+            self.anim_selected_part = None;
+        }
+    }
+
+    fn selected_animation(&self) -> Option<&sas_parser::char_def::Animation> {
+        self.anim_slot(self.animation_selected?)
     }
 
     pub(crate) fn anim_ensure_preview(

@@ -1,4 +1,8 @@
 pub mod anim_editor;
+pub mod anim_history;
+pub mod anim_scripts;
+pub mod anim_tools;
+pub mod anim_triggers;
 pub mod app;
 pub mod artifact_boost;
 pub mod assets;

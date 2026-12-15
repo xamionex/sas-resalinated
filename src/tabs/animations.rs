@@ -1,8 +1,117 @@
+use crate::anim_editor::AnimGizmoMode;
+use crate::anim_history::HistorySignature;
+use crate::anim_scripts;
+use crate::anim_tools;
 use crate::app::ResalinatedApp;
 use eframe::egui;
 use egui::{Color32, Pos2, Rect, Stroke, Ui};
-use sas_parser::char_def::{KeyFrame, Part};
+use sas_parser::char_def::{Frame, KeyFrame, Part};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
+
+fn animation_history_signature(ctx: &egui::Context) -> HistorySignature {
+    let pointer_down = ctx.input(|input| input.pointer.any_down());
+    let pointer_released = ctx.input(|input| input.pointer.any_released());
+    // Only a focused text field should merge edits into one step. Focused buttons must not.
+    let focused = if pointer_down || !ctx.text_edit_focused() {
+        0
+    } else {
+        ctx.memory(|memory| {
+            memory.focused().map_or(0, |id| {
+                let mut hasher = DefaultHasher::new();
+                id.hash(&mut hasher);
+                hasher.finish()
+            })
+        })
+    };
+    HistorySignature {
+        continuous: pointer_down || focused != 0,
+        pointer_down,
+        pointer_released,
+        focused,
+    }
+}
+
+/// Editable keyframe script row with a command picker and typed parameter field.
+fn script_command_editor(ui: &mut Ui, script: &mut String) -> bool {
+    let (name, param) = anim_scripts::split_script(script);
+    let def = anim_scripts::lookup(&name);
+    let mut chosen = None;
+    let mut changed = false;
+    let mut param_text = param.clone();
+
+    ui.horizontal(|ui| {
+        let label = if name.is_empty() {
+            "- command -".to_string()
+        } else {
+            name.clone()
+        };
+        egui::ComboBox::from_id_salt("anim_script_command")
+            .selected_text(label)
+            .width(135.0)
+            .show_ui(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("anim_script_command_list")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for command in anim_scripts::sorted_commands() {
+                            if ui
+                                .selectable_label(name == command.name, command.name)
+                                .clicked()
+                            {
+                                chosen = Some(command);
+                            }
+                        }
+                    });
+            });
+        if let Some(def) = def
+            && def.param != anim_scripts::ParamType::None
+        {
+            let width = if def.param == anim_scripts::ParamType::Int {
+                90.0
+            } else {
+                180.0
+            };
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut param_text)
+                        .desired_width(width)
+                        .hint_text(match def.param {
+                            anim_scripts::ParamType::Int => "integer",
+                            anim_scripts::ParamType::String => "text",
+                            anim_scripts::ParamType::None => "",
+                        }),
+                )
+                .changed()
+            {
+                *script = anim_scripts::format_script(&name, &param_text);
+                changed = true;
+            }
+        }
+    });
+
+    if let Some(command) = chosen {
+        *script = anim_scripts::default_script(command.name);
+        return true;
+    }
+
+    if !name.is_empty() && def.is_none() {
+        ui.horizontal(|ui| {
+            ui.colored_label(Color32::YELLOW, "Unknown command:");
+            changed |= ui.text_edit_singleline(script).changed();
+        });
+    } else if name.is_empty() {
+        ui.small("Choose a command.");
+    }
+
+    if !script.is_empty()
+        && let Err(error) = anim_scripts::validate_script(script)
+    {
+        ui.colored_label(Color32::from_rgb(220, 120, 120), error);
+    }
+    changed
+}
 
 /// Phase 4: animation timeline editor for character defs (.zsx).
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -12,6 +121,22 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     };
 
     app.anim_editor.ensure_files(&game_path);
+
+    let ctx = ui.ctx();
+    if !ctx.text_edit_focused() {
+        let ctrl = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
+        let shift = ctx.input(|input| input.modifiers.shift);
+        if ctrl && ctx.input(|input| input.key_pressed(egui::Key::Z)) {
+            if shift {
+                app.anim_editor.pending_redo = true;
+            } else {
+                app.anim_editor.pending_undo = true;
+            }
+        }
+        if ctrl && ctx.input(|input| input.key_pressed(egui::Key::Y)) {
+            app.anim_editor.pending_redo = true;
+        }
+    }
 
     egui::Panel::left("anim_left")
         .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
@@ -48,6 +173,19 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         .show(ui, |ui| {
             show_preview_and_timeline(app, ui);
         });
+
+    show_part_picker(app, ui.ctx());
+
+    if app.anim_editor.pending_undo {
+        app.anim_editor.pending_undo = false;
+        app.anim_editor.undo_history();
+    } else if app.anim_editor.pending_redo {
+        app.anim_editor.pending_redo = false;
+        app.anim_editor.redo_history();
+    }
+    let signature = animation_history_signature(ui.ctx());
+    let time = ui.input(|input| input.time);
+    app.anim_editor.observe_history(signature, time);
 
     // Drive playback.
     if app.anim_editor.playing {
@@ -122,6 +260,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
                 {
                     app.anim_editor.selected_anim = Some(i);
                     app.anim_editor.selected_kf = None;
+                    app.anim_editor.selected_frame = None;
                     app.anim_editor.selected_part = None;
                     app.anim_editor.playing = false;
                 }
@@ -139,6 +278,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
             if let Some(i) = app.anim_editor.add_blank_anim() {
                 app.anim_editor.selected_anim = Some(i);
                 app.anim_editor.selected_kf = None;
+                app.anim_editor.selected_frame = None;
             }
         }
         if ui
@@ -149,6 +289,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
             if let Some(i) = app.anim_editor.add_loop_preset() {
                 app.anim_editor.selected_anim = Some(i);
                 app.anim_editor.selected_kf = None;
+                app.anim_editor.selected_frame = None;
             }
         }
     });
@@ -162,6 +303,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
                 if let Some(i) = app.anim_editor.clone_anim(ai) {
                     app.anim_editor.selected_anim = Some(i);
                     app.anim_editor.selected_kf = None;
+                    app.anim_editor.selected_frame = None;
                 }
             }
         }
@@ -174,6 +316,7 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
                     cd.animations.remove(ai);
                     app.anim_editor.selected_anim = None;
                     app.anim_editor.selected_kf = None;
+                    app.anim_editor.selected_frame = None;
                     app.anim_editor.dirty = true;
                 }
             }
@@ -190,6 +333,200 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
             }
         }
     });
+
+    ui.separator();
+    ui.heading("Frames");
+    let frames: Vec<(usize, usize, usize)> = app
+        .anim_editor
+        .char_def
+        .as_ref()
+        .map(|cd| {
+            let usage = anim_tools::frame_usage_contiguous(&cd.animations, cd.frames.len());
+            cd.frames
+                .iter()
+                .enumerate()
+                .map(|(index, frame)| (index, frame.parts.len(), usage[index]))
+                .collect()
+        })
+        .unwrap_or_default();
+    let current_frame = app.anim_editor.current_frame_index();
+    egui::ScrollArea::vertical()
+        .id_salt("anim_frames")
+        .max_height(220.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (index, parts, uses) in &frames {
+                let label = format!("f{}  {} parts  {} use{}", index, parts, uses, if *uses == 1 { "" } else { "s" });
+                if ui
+                    .add(
+                        egui::Button::selectable(current_frame == Some(*index), label)
+                            .truncate(),
+                    )
+                    .clicked()
+                {
+                    app.anim_editor.selected_frame = Some(*index);
+                    app.anim_editor.selected_part = None;
+                    app.anim_editor.playing = false;
+                }
+            }
+        });
+
+    let source = app
+        .anim_editor
+        .selected_frame
+        .or(current_frame)
+        .filter(|index| *index < frames.len());
+    ui.horizontal(|ui| {
+        if ui
+            .button("New frame")
+            .on_hover_text("Append a blank frame")
+            .clicked()
+            && let Some(cd) = app.anim_editor.char_def.as_mut()
+        {
+            cd.frames.push(Frame { parts: Vec::new() });
+            app.anim_editor.selected_frame = Some(cd.frames.len() - 1);
+            app.anim_editor.selected_part = None;
+            app.anim_editor.dirty = true;
+            app.anim_editor.invalidate_preview();
+        }
+        if ui
+            .add_enabled(source.is_some(), egui::Button::new("Duplicate frame"))
+            .on_hover_text("Append a copy of the selected frame")
+            .clicked()
+            && let (Some(index), Some(cd)) =
+                (source, app.anim_editor.char_def.as_mut())
+        {
+            let clone = anim_tools::duplicate_frame(&cd.frames[index]);
+            cd.frames.push(clone);
+            app.anim_editor.selected_frame = Some(cd.frames.len() - 1);
+            app.anim_editor.dirty = true;
+            app.anim_editor.invalidate_preview();
+        }
+        if ui
+            .add_enabled(source.is_some(), egui::Button::new("Insert copy"))
+            .on_hover_text("Insert a copy after this frame and remap keyframe references")
+            .clicked()
+            && let (Some(index), Some(cd)) =
+                (source, app.anim_editor.char_def.as_mut())
+        {
+            match anim_tools::insert_duplicate_frame_contiguous(
+                &mut cd.frames,
+                &mut cd.animations,
+                index,
+                index,
+            ) {
+                Ok(inserted) => {
+                    app.anim_editor.selected_frame = Some(inserted);
+                    app.anim_editor.dirty = true;
+                    app.anim_editor.invalidate_preview();
+                }
+                Err(error) => app.anim_editor.status = Some(error),
+            }
+        }
+        if ui
+            .add_enabled(source.is_some(), egui::Button::new("Delete frame"))
+            .on_hover_text("Delete an unused frame. Referenced frames are protected.")
+            .clicked()
+            && let Some(index) = source
+            && let Some(cd) = app.anim_editor.char_def.as_mut()
+        {
+            match anim_tools::delete_frame_contiguous(&mut cd.frames, &mut cd.animations, index)
+            {
+                Ok(()) => {
+                    app.anim_editor.selected_frame = None;
+                    app.anim_editor.selected_part = None;
+                    app.anim_editor.dirty = true;
+                    app.anim_editor.invalidate_preview();
+                }
+                Err(error) => app.anim_editor.status = Some(error),
+            }
+        }
+    });
+}
+
+fn show_part_picker(app: &mut ResalinatedApp, ctx: &egui::Context) {
+    if !app.anim_editor.part_picker_open {
+        return;
+    }
+    let cells = app.anim_editor.texture_cell_rects();
+    let frame_index = app.anim_editor.current_frame_index();
+    let frame_index = match frame_index {
+        Some(index) => index,
+        None => {
+            app.anim_editor.part_picker_open = false;
+            return;
+        }
+    };
+    let mut open = true;
+    let mut chosen = None;
+    egui::Window::new("Pick animation part")
+        .open(&mut open)
+        .default_width(430.0)
+        .default_height(460.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Search:");
+                ui.text_edit_singleline(&mut app.anim_editor.part_picker_search);
+            });
+            ui.small("Cells come from this character's texture sheet.");
+            egui::ScrollArea::vertical()
+                .id_salt("anim_part_picker_cells")
+                .max_height(390.0)
+                .show(ui, |ui| {
+                    let needle = app.anim_editor.part_picker_search.trim().to_lowercase();
+                    for (index, rect) in &cells {
+                        let label = format!(
+                            "cell {}  {}x{} at {},{}",
+                            index, rect.2, rect.3, rect.0, rect.1
+                        );
+                        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
+                            continue;
+                        }
+                        if ui
+                            .add(egui::Button::selectable(false, label))
+                            .clicked()
+                        {
+                            chosen = Some(*index as i32);
+                        }
+                    }
+                    for (index, name) in crate::anim_triggers::TRIGGER_NAMES.iter().enumerate() {
+                        let trigger = 1000 + index as i32;
+                        let label = format!("trigger {}  {}", name, trigger);
+                        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
+                            continue;
+                        }
+                        if ui
+                            .add(egui::Button::selectable(false, label))
+                            .clicked()
+                        {
+                            chosen = Some(trigger);
+                        }
+                    }
+                });
+        });
+    if let Some(tile) = chosen {
+        let selected = app.anim_editor.selected_part;
+        if let Some(cd) = app.anim_editor.char_def.as_mut()
+            && let Some(frame) = cd.frames.get_mut(frame_index)
+        {
+            if let Some(part_index) = selected
+                && let Some(part) = frame.parts.get_mut(part_index)
+            {
+                part.idx = tile;
+            } else if frame.parts.len() < anim_tools::MAX_PARTS {
+                let mut part = default_part();
+                part.idx = tile;
+                frame.parts.push(part);
+                app.anim_editor.selected_part = Some(frame.parts.len() - 1);
+            }
+            app.anim_editor.dirty = true;
+            app.anim_editor.invalidate_preview();
+        }
+        open = false;
+    }
+    if !open {
+        app.anim_editor.part_picker_open = false;
+    }
 }
 
 fn show_inspector(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -298,13 +635,15 @@ fn show_keyframe_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
                     ui.label("Scripts:");
                     let mut remove_script = None;
                     for (si, s) in kf.scripts.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            if ui.text_edit_singleline(s).changed() {
-                                dirty = true;
-                            }
-                            if ui.small_button("x").clicked() {
-                                remove_script = Some(si);
-                            }
+                        ui.push_id(("anim_script", si), |ui| {
+                            ui.horizontal(|ui| {
+                                if script_command_editor(ui, s) {
+                                    dirty = true;
+                                }
+                                if ui.small_button("x").clicked() {
+                                    remove_script = Some(si);
+                                }
+                            });
                         });
                     }
                     if let Some(si) = remove_script {
@@ -335,115 +674,295 @@ fn show_keyframe_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
 fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Frame Parts");
     let Some(frame_idx) = app.anim_editor.current_frame_index() else {
-        ui.label("Select a keyframe whose frame ref is valid.");
+        ui.label("Select a frame to edit its parts.");
         return;
     };
     ui.label(format!("Frame index: {}", frame_idx));
 
-    // Part selector.
-    let parts_len = app
+    let frame_info: Vec<(usize, i32, i32)> = app
         .anim_editor
         .char_def
         .as_ref()
         .and_then(|cd| cd.frames.get(frame_idx))
-        .map(|f| f.parts.len())
-        .unwrap_or(0);
-
+        .map(|frame| {
+            frame
+                .parts
+                .iter()
+                .enumerate()
+                .map(|(index, part)| (index, part.idx, part.parent))
+                .collect()
+        })
+        .unwrap_or_default();
     let selected_part = app.anim_editor.selected_part;
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(selected_part.is_none(), "deselect")
-            .clicked()
-        {
-            app.anim_editor.selected_part = None;
-        }
-        for i in 0..parts_len {
+    egui::ScrollArea::vertical()
+        .id_salt("anim_part_list")
+        .max_height(150.0)
+        .show(ui, |ui| {
             if ui
-                .selectable_label(selected_part == Some(i), format!("{}", i))
+                .selectable_label(selected_part.is_none(), "deselect")
                 .clicked()
             {
-                app.anim_editor.selected_part = Some(i);
+                app.anim_editor.selected_part = None;
             }
-        }
-    });
+            for (index, tile, parent) in &frame_info {
+                let tile_label = if *tile >= 1000 {
+                    crate::anim_triggers::trigger_label(*tile)
+                        .unwrap_or_else(|| format!("trigger {}", tile))
+                } else {
+                    format!("tile {}", tile)
+                };
+                let label = format!(
+                    "part {}  {}  parent {}",
+                    index,
+                    tile_label,
+                    if *parent < 0 {
+                        "-".to_string()
+                    } else {
+                        parent.to_string()
+                    }
+                );
+                if ui
+                    .selectable_label(selected_part == Some(*index), label)
+                    .clicked()
+                {
+                    app.anim_editor.selected_part = Some(*index);
+                }
+            }
+        });
 
     let mut dirty = false;
     let mut invalidate = false;
     let mut remove_part = false;
-    let mut add_part = false;
+    let mut duplicate_part = false;
     let mut revert_part = false;
+    let mut swap_up = false;
+    let mut swap_down = false;
+    let mut flip_part = false;
+    let mut detach_part = false;
+    let mut copy_previous = false;
+    let mut copy_next = false;
+    let mut lerp_neighbors = false;
+    let mut parent_choice = None;
+    let mut select_part = None;
+    let mut add_part = false;
 
-    // Vanilla copy of the selected part, for the resets (cloned so the editor can be borrowed mutably below).
-    let vanilla_part = app
+    let vanilla_part = selected_part
+        .and_then(|part_index| app.anim_editor.vanilla_part_clone(frame_idx, part_index));
+    let (_frame_count, previous_frame, next_frame) = app
         .anim_editor
-        .selected_part
-        .and_then(|pi| app.anim_editor.vanilla_part_clone(frame_idx, pi));
-
-    if let Some(cd) = app.anim_editor.char_def.as_mut() {
-        if let Some(frame) = cd.frames.get_mut(frame_idx) {
-            if let Some(pi) = app.anim_editor.selected_part {
-                if let Some(part) = frame.parts.get_mut(pi) {
-                    if part_fields(ui, part, vanilla_part.as_ref()) {
-                        dirty = true;
-                        invalidate = true;
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Remove part").clicked() {
-                            remove_part = true;
-                        }
-                        let can_revert = vanilla_part.is_some();
-                        if ui
-                            .add_enabled(can_revert, egui::Button::new("Revert part"))
-                            .on_hover_text("Restore every field of this part from the vanilla file")
-                            .clicked()
-                        {
-                            revert_part = true;
-                        }
-                    });
-                }
-            } else {
-                ui.label("Select a part above.");
-            }
-
-            ui.add_space(4.0);
-            if frame.parts.len() < 32 && ui.button("Add part").clicked() {
-                add_part = true;
-            }
-
-            if remove_part {
-                if let Some(pi) = app.anim_editor.selected_part {
-                    if pi < frame.parts.len() {
-                        frame.parts.remove(pi);
-                        app.anim_editor.selected_part = None;
-                        dirty = true;
-                        invalidate = true;
-                    }
-                }
-            } else if revert_part {
-                if let Some(pi) = app.anim_editor.selected_part {
-                    if let Some(v) = vanilla_part.clone() {
-                        if pi < frame.parts.len() {
-                            frame.parts[pi] = v;
-                            dirty = true;
-                            invalidate = true;
-                        }
-                    }
-                }
-            } else if add_part {
-                frame.parts.push(default_part());
-                app.anim_editor.selected_part = Some(frame.parts.len() - 1);
+        .char_def
+        .as_ref()
+        .map(|cd| {
+            (
+                cd.frames.len(),
+                frame_idx
+                    .checked_sub(1)
+                    .and_then(|index| cd.frames.get(index))
+                    .cloned(),
+                cd.frames.get(frame_idx + 1).cloned(),
+            )
+        })
+        .unwrap_or((0, None, None));
+    if let Some(cd) = app.anim_editor.char_def.as_mut()
+        && let Some(frame) = cd.frames.get_mut(frame_idx)
+    {
+        let parts_len = frame.parts.len();
+        if let Some(part_index) = selected_part
+            && let Some(part) = frame.parts.get_mut(part_index)
+        {
+            if part_fields(ui, part, vanilla_part.as_ref()) {
                 dirty = true;
                 invalidate = true;
             }
+            parent_choice = Some(part.parent);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Duplicate").clicked() {
+                    duplicate_part = true;
+                }
+                if ui.button("Remove").clicked() {
+                    remove_part = true;
+                }
+                if ui
+                    .add_enabled(part_index > 0, egui::Button::new("Up"))
+                    .on_hover_text("Move the part earlier in draw order")
+                    .clicked()
+                {
+                    swap_up = true;
+                }
+                if ui
+                    .add_enabled(part_index + 1 < parts_len, egui::Button::new("Down"))
+                    .on_hover_text("Move the part later in draw order")
+                    .clicked()
+                {
+                    swap_down = true;
+                }
+                if ui.button("Flip").clicked() {
+                    flip_part = true;
+                }
+                if ui.button("Detach").clicked() {
+                    detach_part = true;
+                }
+                if ui
+                    .add_enabled(vanilla_part.is_some(), egui::Button::new("Revert"))
+                    .on_hover_text("Restore this part from the vanilla file")
+                    .clicked()
+                {
+                    revert_part = true;
+                }
+            });
+            let parent_label = if part.parent < 0 {
+                "none".to_string()
+            } else {
+                format!("part {}", part.parent)
+            };
+            egui::ComboBox::from_id_salt("anim_part_parent")
+                .selected_text(format!("Parent: {}", parent_label))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(part.parent < 0, "none").clicked() {
+                        parent_choice = Some(-1);
+                    }
+                    for (index, tile, _) in &frame_info {
+                        if *index == part_index {
+                            continue;
+                        }
+                        if ui
+                            .selectable_label(part.parent == *index as i32, format!("part {} (tile {})", index, tile))
+                            .clicked()
+                        {
+                            parent_choice = Some(*index as i32);
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(previous_frame.is_some(), egui::Button::new("Fix prev"))
+                    .on_hover_text("Copy this part's transform from the previous frame")
+                    .clicked()
+                {
+                    copy_previous = true;
+                }
+                if ui
+                    .add_enabled(next_frame.is_some(), egui::Button::new("Fix next"))
+                    .on_hover_text("Copy this part's transform from the next frame")
+                    .clicked()
+                {
+                    copy_next = true;
+                }
+                if ui
+                    .add_enabled(
+                        previous_frame.is_some() && next_frame.is_some(),
+                        egui::Button::new("Lerp neighbors"),
+                    )
+                    .on_hover_text("Average this part's transform from the previous and next frames")
+                    .clicked()
+                {
+                    lerp_neighbors = true;
+                }
+            });
+        } else {
+            ui.label("Select a part above or add a new one.");
+        }
 
-            // Clamp a stale selection (e.g. after a part removal elsewhere) to a valid index.
-            if let Some(pi) = app.anim_editor.selected_part {
-                if pi >= frame.parts.len() {
+        if frame.parts.len() < anim_tools::MAX_PARTS && ui.button("Add part").clicked() {
+            add_part = true;
+        }
+
+        let part_index = app.anim_editor.selected_part;
+        if let Some(part_index) = part_index {
+            if remove_part {
+                if anim_tools::remove_part(frame, part_index).is_ok() {
                     app.anim_editor.selected_part = None;
+                    dirty = true;
+                    invalidate = true;
+                }
+            } else if duplicate_part {
+                if let Some(index) = anim_tools::duplicate_part(frame, part_index) {
+                    select_part = Some(index);
+                    dirty = true;
+                    invalidate = true;
+                }
+            } else if swap_up && part_index > 0 {
+                if anim_tools::swap_parts(frame, part_index, part_index - 1).is_ok() {
+                    select_part = Some(part_index - 1);
+                    dirty = true;
+                    invalidate = true;
+                }
+            } else if swap_down && part_index + 1 < frame.parts.len() {
+                if anim_tools::swap_parts(frame, part_index, part_index + 1).is_ok() {
+                    select_part = Some(part_index + 1);
+                    dirty = true;
+                    invalidate = true;
+                }
+            } else if flip_part {
+                frame.parts[part_index].flip = 1 - frame.parts[part_index].flip;
+                dirty = true;
+                invalidate = true;
+            } else if detach_part {
+                if anim_tools::set_parent(frame, part_index, None).is_ok() {
+                    dirty = true;
+                    invalidate = true;
+                }
+            } else if revert_part
+                && let Some(vanilla) = vanilla_part.as_ref()
+            {
+                frame.parts[part_index] = vanilla.clone();
+                dirty = true;
+                invalidate = true;
+            }
+            if let Some(parent) = parent_choice {
+                let new_parent = if parent < 0 { None } else { Some(parent as usize) };
+                let current_parent = (frame.parts[part_index].parent >= 0)
+                    .then_some(frame.parts[part_index].parent as usize);
+                if new_parent != current_parent
+                    && anim_tools::set_parent(frame, part_index, new_parent).is_ok()
+                {
+                    dirty = true;
+                    invalidate = true;
                 }
             }
+            if copy_previous
+                && let Some(source) = previous_frame.as_ref()
+                && anim_tools::copy_part_transform(frame, source, part_index)
+            {
+                dirty = true;
+                invalidate = true;
+            }
+            if copy_next
+                && let Some(source) = next_frame.as_ref()
+                && anim_tools::copy_part_transform(frame, source, part_index)
+            {
+                dirty = true;
+                invalidate = true;
+            }
+            if lerp_neighbors
+                && let (Some(previous), Some(next)) =
+                    (previous_frame.as_ref(), next_frame.as_ref())
+                && anim_tools::lerp_part_with_neighbors(
+                    previous,
+                    frame,
+                    next,
+                    part_index,
+                )
+            {
+                dirty = true;
+                invalidate = true;
+            }
         }
+        if add_part {
+            frame.parts.push(default_part());
+            select_part = Some(frame.parts.len() - 1);
+            dirty = true;
+            invalidate = true;
+        }
+
+        if let Some(index) = select_part {
+            app.anim_editor.selected_part = Some(index);
+        }
+    }
+
+    if ui.button("Pick part tile...").clicked() {
+        app.anim_editor.part_picker_open = true;
+        app.anim_editor.part_picker_search.clear();
     }
 
     if dirty {
@@ -575,9 +1094,11 @@ fn part_fields(ui: &mut Ui, part: &mut Part, vanilla: Option<&Part>) -> bool {
                 pending = Some(PartField::Flip);
             }
             ui.label("parent");
-            changed |= ui
-                .add(egui::DragValue::new(&mut part.parent).range(-1..=31))
-                .changed();
+            ui.label(if part.parent < 0 {
+                "-".to_string()
+            } else {
+                part.parent.to_string()
+            });
             if reset_button(ui, part, vanilla, PartField::Parent) {
                 pending = Some(PartField::Parent);
             }
@@ -624,6 +1145,36 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
             app.anim_editor.playing = false;
             app.anim_editor.selected_kf = Some(0);
         }
+        ui.separator();
+        if ui
+            .add_enabled(
+                app.anim_editor.history.can_undo(),
+                egui::Button::new("Undo"),
+            )
+            .on_hover_text("Undo animation edit (Ctrl+Z)")
+            .clicked()
+        {
+            app.anim_editor.pending_undo = true;
+        }
+        if ui
+            .add_enabled(
+                app.anim_editor.history.can_redo(),
+                egui::Button::new("Redo"),
+            )
+            .on_hover_text("Redo animation edit (Ctrl+Y or Ctrl+Shift+Z)")
+            .clicked()
+        {
+            app.anim_editor.pending_redo = true;
+        }
+        ui.separator();
+        ui.label("Drag part:");
+        for mode in [
+            AnimGizmoMode::Move,
+            AnimGizmoMode::Rotate,
+            AnimGizmoMode::Scale,
+        ] {
+            ui.selectable_value(&mut app.anim_editor.gizmo_mode, mode, mode.label());
+        }
     });
     ui.separator();
 
@@ -642,40 +1193,99 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
             })
             .unwrap_or_default();
 
-        ui.horizontal(|ui| {
+        let selected_frame = app.anim_editor.selected_frame;
+        ui.horizontal_wrapped(|ui| {
             ui.label("Timeline:");
-            if ui.small_button("+ keyframe").clicked() {
-                if let Some(cd) = app.anim_editor.char_def.as_mut() {
-                    if let Some(anim) = cd.animations.get_mut(ai) {
-                        anim.key_frames.push(KeyFrame {
-                            frame_ref: 0,
-                            duration: 4,
-                            lerp: false,
-                            scripts: Vec::new(),
-                        });
-                        app.anim_editor.selected_kf = Some(anim.key_frames.len() - 1);
-                        app.anim_editor.dirty = true;
-                    }
-                }
-            }
-            let can_del = app.anim_editor.selected_kf.is_some();
+            let can_add_keyframe = app
+                .anim_editor
+                .char_def
+                .as_ref()
+                .is_some_and(|cd| !cd.frames.is_empty());
             if ui
-                .add_enabled(can_del, egui::Button::new("- keyframe").small())
+                .add_enabled(can_add_keyframe, egui::Button::new("+ keyframe").small())
+                .on_hover_text("Add a keyframe using the selected frame")
+                .clicked()
+                && let Some(cd) = app.anim_editor.char_def.as_mut()
+                && let Some(anim) = cd.animations.get_mut(ai)
+            {
+                let frame_ref = selected_frame
+                    .unwrap_or(0)
+                    .min(cd.frames.len() - 1) as i32;
+                anim.key_frames.push(KeyFrame {
+                    frame_ref,
+                    duration: 4,
+                    lerp: false,
+                    scripts: Vec::new(),
+                });
+                app.anim_editor.selected_kf = Some(anim.key_frames.len() - 1);
+                app.anim_editor.selected_frame = Some(frame_ref as usize);
+                app.anim_editor.dirty = true;
+            }
+            let can_edit = app.anim_editor.selected_kf.is_some();
+            if ui
+                .add_enabled(can_edit, egui::Button::new("Duplicate").small())
+                .on_hover_text("Duplicate the selected keyframe")
+                .clicked()
+                && let (Some(cd), Some(ki)) =
+                    (app.anim_editor.char_def.as_mut(), app.anim_editor.selected_kf)
+                && let Some(anim) = cd.animations.get_mut(ai)
+                && let Some(new_index) = anim_tools::duplicate_keyframe(anim, ki)
+            {
+                app.anim_editor.selected_kf = Some(new_index);
+                app.anim_editor.dirty = true;
+            }
+            if ui
+                .add_enabled(can_edit, egui::Button::new("Delete").small())
                 .on_hover_text("Remove the selected keyframe")
                 .clicked()
+                && let (Some(cd), Some(ki)) =
+                    (app.anim_editor.char_def.as_mut(), app.anim_editor.selected_kf)
+                && let Some(anim) = cd.animations.get_mut(ai)
+                && ki < anim.key_frames.len()
             {
-                if let (Some(cd), Some(ki)) = (
+                anim.key_frames.remove(ki);
+                app.anim_editor.selected_kf = None;
+                app.anim_editor.dirty = true;
+            }
+            if ui
+                .add_enabled(can_edit, egui::Button::new("Move left").small())
+                .clicked()
+                && let (Some(cd), Some(ki)) =
+                    (app.anim_editor.char_def.as_mut(), app.anim_editor.selected_kf)
+                && let Some(anim) = cd.animations.get_mut(ai)
+                && anim_tools::move_keyframe(anim, ki, ki.saturating_sub(1))
+            {
+                app.anim_editor.selected_kf = Some(ki.saturating_sub(1));
+                app.anim_editor.dirty = true;
+            }
+            if ui
+                .add_enabled(can_edit, egui::Button::new("Move right").small())
+                .clicked()
+                && let (Some(cd), Some(ki)) =
+                    (app.anim_editor.char_def.as_mut(), app.anim_editor.selected_kf)
+                && let Some(anim) = cd.animations.get_mut(ai)
+                && anim_tools::move_keyframe(anim, ki, ki + 1)
+            {
+                app.anim_editor.selected_kf = Some(ki + 1);
+                app.anim_editor.dirty = true;
+            }
+            if ui
+                .add_enabled(
+                    can_edit && selected_frame.is_some(),
+                    egui::Button::new("Use frame").small(),
+                )
+                .on_hover_text("Point the selected keyframe at the selected frame")
+                .clicked()
+                && let (Some(cd), Some(ki), Some(frame)) = (
                     app.anim_editor.char_def.as_mut(),
                     app.anim_editor.selected_kf,
-                ) {
-                    if let Some(anim) = cd.animations.get_mut(ai) {
-                        if ki < anim.key_frames.len() {
-                            anim.key_frames.remove(ki);
-                            app.anim_editor.selected_kf = None;
-                            app.anim_editor.dirty = true;
-                        }
-                    }
-                }
+                    selected_frame,
+                )
+                && let Some(anim) = cd.animations.get_mut(ai)
+                && frame < cd.frames.len()
+                && anim_tools::replace_keyframe_frame(anim, ki, frame as i32)
+            {
+                app.anim_editor.dirty = true;
             }
         });
 
@@ -689,6 +1299,9 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
                         let label = format!("#{}\nf{} d{}", ki, fref, dur);
                         if ui.selectable_label(sel, label).clicked() {
                             app.anim_editor.selected_kf = Some(ki);
+                            if *fref >= 0 {
+                                app.anim_editor.selected_frame = Some(*fref as usize);
+                            }
                             app.anim_editor.selected_part = None;
                             app.anim_editor.playing = false;
                         }
@@ -703,7 +1316,11 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
     match app.anim_editor.current_frame_index() {
         Some(fi) => {
             app.anim_editor.ensure_preview(ui.ctx(), fi);
-            if let Some((handle, (w, h))) = app.anim_editor.preview() {
+            if let Some((handle, (w, h))) = app
+                .anim_editor
+                .preview()
+                .map(|(handle, size)| (handle.clone(), size))
+            {
                 let avail = ui.available_size();
                 let scale = (avail.x / w as f32)
                     .min(avail.y / h as f32)
@@ -711,13 +1328,73 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .max(0.1);
                 let size = egui::vec2(w as f32 * scale, h as f32 * scale);
                 egui::ScrollArea::both().id_salt("preview").show(ui, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let (rect, response) =
+                        ui.allocate_exact_size(size, egui::Sense::click_and_drag());
                     ui.painter().image(
                         handle.id(),
                         rect,
                         Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
                         Color32::WHITE,
                     );
+                    if (response.clicked()
+                        || response.drag_started_by(egui::PointerButton::Primary))
+                        && let Some(pointer) = response.interact_pointer_pos()
+                    {
+                        let x = (pointer.x - rect.min.x) / scale;
+                        let y = (pointer.y - rect.min.y) / scale;
+                        let keep_selected = app
+                            .anim_editor
+                            .selected_part
+                            .filter(|part| {
+                                app.anim_editor.part_render_info(*part).is_some_and(|bounds| {
+                                    x >= bounds.min_x
+                                        && x <= bounds.max_x
+                                        && y >= bounds.min_y
+                                        && y <= bounds.max_y
+                                })
+                            });
+                        app.anim_editor.selected_part =
+                            keep_selected.or_else(|| app.anim_editor.part_at_canvas(x, y));
+                        app.anim_editor.playing = false;
+                    }
+                    if response.dragged_by(egui::PointerButton::Primary)
+                        && let Some(part_index) = app.anim_editor.selected_part
+                    {
+                        let delta = ui.input(|input| input.pointer.delta());
+                        let dx = delta.x / scale;
+                        let dy = delta.y / scale;
+                        let shift = ui.input(|input| input.modifiers.shift);
+                        if let Some(frame) = app
+                            .anim_editor
+                            .char_def
+                            .as_mut()
+                            .and_then(|char_def| char_def.frames.get_mut(fi))
+                        {
+                            let result = match app.anim_editor.gizmo_mode {
+                                AnimGizmoMode::Move => {
+                                    anim_tools::move_part(frame, part_index, dx, dy)
+                                }
+                                AnimGizmoMode::Rotate => anim_tools::rotate_part(
+                                    frame,
+                                    part_index,
+                                    dx * if shift { 0.005 } else { 0.02 },
+                                ),
+                                AnimGizmoMode::Scale => {
+                                    let sx = (1.0 + dx * 0.01).clamp(0.05, 20.0);
+                                    let sy = (1.0 + dy * 0.01).clamp(0.05, 20.0);
+                                    if shift {
+                                        anim_tools::scale_part(frame, part_index, sx, sx)
+                                    } else {
+                                        anim_tools::scale_part(frame, part_index, sx, sy)
+                                    }
+                                }
+                            };
+                            if result.is_ok() {
+                                app.anim_editor.dirty = true;
+                                app.anim_editor.invalidate_preview();
+                            }
+                        }
+                    }
                     draw_part_overlay(app, ui, rect, scale);
                 });
             } else {
@@ -775,7 +1452,7 @@ fn draw_part_overlay(app: &ResalinatedApp, ui: &mut Ui, rect: Rect, scale: f32) 
 
 fn default_part() -> Part {
     Part {
-        idx: 0,
+        idx: -1,
         location: (0.0, 0.0),
         rotation: 0.0,
         scaling: (1.0, 1.0),
@@ -787,14 +1464,32 @@ fn default_part() -> Part {
 }
 
 pub mod sas1 {
+    use crate::anim_editor::AnimGizmoMode;
+    use crate::anim_tools;
     use crate::sas1_resalinated::Sas1State;
     use eframe::egui;
     use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
-    use sas_parser::char_def::KeyFrame;
+    use sas_parser::char_def::{Frame, KeyFrame};
     use sas_parser::sas1::char_def::Sas1CharDef;
+    use super::script_command_editor;
 
     impl Sas1State {
         pub fn show_animations(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+            if !ctx.text_edit_focused() {
+                let ctrl = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
+                let shift = ctx.input(|input| input.modifiers.shift);
+                if ctrl && ctx.input(|input| input.key_pressed(egui::Key::Z)) {
+                    if shift {
+                        self.anim_pending_redo = true;
+                    } else {
+                        self.anim_pending_undo = true;
+                    }
+                }
+                if ctrl && ctx.input(|input| input.key_pressed(egui::Key::Y)) {
+                    self.anim_pending_redo = true;
+                }
+            }
+
             egui::Panel::left("sas1_res_char_list")
                 .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
                 .resizable(true)
@@ -833,10 +1528,122 @@ pub mod sas1 {
                     self.show_animations_preview(ui, ctx);
                 });
 
+            self.show_part_picker(ctx);
+
+            if self.anim_pending_undo {
+                self.anim_pending_undo = false;
+                self.anim_undo_history();
+            } else if self.anim_pending_redo {
+                self.anim_pending_redo = false;
+                self.anim_redo_history();
+            }
+            let signature = super::animation_history_signature(ctx);
+            let time = ctx.input(|input| input.time);
+            self.anim_observe_history(signature, time);
+
             if self.anim_playing {
                 let dt = ui.input(|input| input.stable_dt);
                 self.anim_advance_playback(dt);
                 ui.ctx().request_repaint();
+            }
+        }
+
+        fn show_part_picker(&mut self, ctx: &egui::Context) {
+            if !self.anim_part_picker_open {
+                return;
+            }
+            let Some(frame_index) = self.anim_current_frame_index() else {
+                self.anim_part_picker_open = false;
+                return;
+            };
+            let mut cells: Vec<(i32, String)> = Vec::new();
+            if let Some(char_def) = self.char_def.as_ref()
+                && let Some(sheets) = self.sheets.as_ref()
+                && let Some(sheet) = sheets.get(&char_def.tex_name)
+            {
+                for (index, cell) in sheet.cells.iter().enumerate() {
+                    if let Some(cell) = cell {
+                        cells.push((
+                            index as i32,
+                            if cell.name.is_empty() {
+                                format!("cell {}", index)
+                            } else {
+                                format!("cell {}  {}", index, cell.name)
+                            },
+                        ));
+                    }
+                }
+            }
+            let mut open = true;
+            let mut chosen = None;
+            egui::Window::new("Pick animation part")
+                .open(&mut open)
+                .default_width(430.0)
+                .default_height(460.0)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Search:");
+                        ui.text_edit_singleline(&mut self.anim_part_picker_search);
+                    });
+                    ui.small(format!("Sheet: {}", self.char_def.as_ref().map(|c| c.tex_name.as_str()).unwrap_or("")));
+                    egui::ScrollArea::vertical()
+                        .id_salt("sas1_anim_part_picker_cells")
+                        .max_height(390.0)
+                        .show(ui, |ui| {
+                            let needle = self.anim_part_picker_search.trim().to_lowercase();
+                            for (index, label) in &cells {
+                                if !needle.is_empty()
+                                    && !label.to_lowercase().contains(&needle)
+                                {
+                                    continue;
+                                }
+                                if ui
+                                    .add(egui::Button::selectable(false, label))
+                                    .clicked()
+                                {
+                                    chosen = Some(*index);
+                                }
+                            }
+                            for (index, name) in crate::anim_triggers::TRIGGER_NAMES.iter().enumerate()
+                            {
+                                let trigger = 1000 + index as i32;
+                                let label = format!("trigger {}  {}", name, trigger);
+                                if !needle.is_empty()
+                                    && !label.to_lowercase().contains(&needle)
+                                {
+                                    continue;
+                                }
+                                if ui
+                                    .add(egui::Button::selectable(false, label))
+                                    .clicked()
+                                {
+                                    chosen = Some(trigger);
+                                }
+                            }
+                        });
+                });
+            if let Some(tile) = chosen {
+                let selected = self.anim_selected_part;
+                if let Some(char_def) = self.char_def.as_mut()
+                    && let Some(Some(frame)) = char_def.frames.get_mut(frame_index)
+                {
+                    if let Some(part_index) = selected
+                        && let Some(part) = frame.parts.get_mut(part_index)
+                    {
+                        part.idx = tile;
+                    } else if frame.parts.len() < anim_tools::MAX_PARTS {
+                        let mut part = super::default_part();
+                        part.idx = tile;
+                        frame.parts.push(part);
+                        self.anim_selected_part = Some(frame.parts.len() - 1);
+                    }
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+                open = false;
+            }
+            if !open {
+                self.anim_part_picker_open = false;
             }
         }
 
@@ -903,6 +1710,7 @@ pub mod sas1 {
                         {
                             self.animation_selected = Some(*index);
                             self.keyframe_selected = None;
+                            self.anim_selected_frame = None;
                             self.anim_selected_part = None;
                             self.anim_playing = false;
                         }
@@ -920,6 +1728,7 @@ pub mod sas1 {
                 {
                     self.animation_selected = Some(index);
                     self.keyframe_selected = None;
+                    self.anim_selected_frame = None;
                     self.anim_selected_part = None;
                     self.anim_dirty = true;
                     self.anim_invalidate_preview();
@@ -932,6 +1741,7 @@ pub mod sas1 {
                 {
                     self.animation_selected = Some(index);
                     self.keyframe_selected = None;
+                    self.anim_selected_frame = None;
                     self.anim_selected_part = None;
                     self.anim_dirty = true;
                     self.anim_invalidate_preview();
@@ -946,6 +1756,7 @@ pub mod sas1 {
                 {
                     self.animation_selected = Some(index);
                     self.keyframe_selected = None;
+                    self.anim_selected_frame = None;
                     self.anim_selected_part = None;
                     self.anim_dirty = true;
                     self.anim_invalidate_preview();
@@ -971,6 +1782,143 @@ pub mod sas1 {
                         Ok(()) => {
                             self.anim_dirty = true;
                             self.status = "Reset animation to vanilla.".to_string();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            });
+
+            ui.separator();
+            ui.heading("Frames");
+            let frames: Vec<(usize, usize, usize)> = self
+                .char_def
+                .as_ref()
+                .map(|char_def| {
+                    let usage =
+                        anim_tools::frame_usage_optional(&char_def.animations, char_def.frames.len());
+                    char_def
+                        .frames
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, frame)| {
+                            frame.as_ref().map(|frame| (index, frame.parts.len(), usage[index]))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let current_frame = self.anim_current_frame_index();
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_anim_frames")
+                .max_height(220.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, parts, uses) in &frames {
+                        let label = format!(
+                            "f{}  {} parts  {} use{}",
+                            index,
+                            parts,
+                            uses,
+                            if *uses == 1 { "" } else { "s" }
+                        );
+                        if ui
+                            .add(
+                                egui::Button::selectable(
+                                    current_frame == Some(*index),
+                                    label,
+                                )
+                                .truncate(),
+                            )
+                            .clicked()
+                        {
+                            self.anim_selected_frame = Some(*index);
+                            self.anim_selected_part = None;
+                            self.anim_playing = false;
+                        }
+                    }
+                });
+
+            let source = self
+                .anim_selected_frame
+                .or(current_frame)
+                .filter(|index| frames.iter().any(|(frame, _, _)| frame == index));
+            ui.horizontal(|ui| {
+                if ui
+                    .button("New frame")
+                    .on_hover_text("Add a blank frame, filling the first empty slot")
+                    .clicked()
+                    && let Some(char_def) = self.char_def.as_mut()
+                {
+                    let frame = Frame { parts: Vec::new() };
+                    let index = if let Some(slot) =
+                        char_def.frames.iter().position(|frame| frame.is_none())
+                    {
+                        char_def.frames[slot] = Some(frame);
+                        slot
+                    } else {
+                        char_def.frames.push(Some(frame));
+                        char_def.frames.len() - 1
+                    };
+                    self.anim_selected_frame = Some(index);
+                    self.anim_selected_part = None;
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+                if ui
+                    .add_enabled(source.is_some(), egui::Button::new("Duplicate frame"))
+                    .on_hover_text("Append a copy of the selected frame")
+                    .clicked()
+                    && let (Some(index), Some(char_def)) =
+                        (source, self.char_def.as_mut())
+                    && let Some(Some(frame)) = char_def.frames.get(index)
+                {
+                    let clone = anim_tools::duplicate_frame(frame);
+                    char_def.frames.push(Some(clone));
+                    self.anim_selected_frame = Some(char_def.frames.len() - 1);
+                    self.anim_dirty = true;
+                    self.anim_invalidate_preview();
+                }
+                if ui
+                    .add_enabled(source.is_some(), egui::Button::new("Insert copy"))
+                    .on_hover_text(
+                        "Insert a copy after this frame and remap keyframe references",
+                    )
+                    .clicked()
+                    && let (Some(index), Some(char_def)) =
+                        (source, self.char_def.as_mut())
+                {
+                    match anim_tools::insert_duplicate_frame_optional(
+                        &mut char_def.frames,
+                        &mut char_def.animations,
+                        index,
+                        index,
+                    ) {
+                        Ok(inserted) => {
+                            self.anim_selected_frame = Some(inserted);
+                            self.anim_dirty = true;
+                            self.anim_invalidate_preview();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+                if ui
+                    .add_enabled(source.is_some(), egui::Button::new("Delete frame"))
+                    .on_hover_text(
+                        "Delete an unused frame. Referenced frames are protected.",
+                    )
+                    .clicked()
+                    && let Some(index) = source
+                    && let Some(char_def) = self.char_def.as_mut()
+                {
+                    match anim_tools::delete_frame_optional(
+                        &mut char_def.frames,
+                        &char_def.animations,
+                        index,
+                    ) {
+                        Ok(()) => {
+                            self.anim_selected_frame = None;
+                            self.anim_selected_part = None;
+                            self.anim_dirty = true;
+                            self.anim_invalidate_preview();
                         }
                         Err(error) => self.status = error,
                     }
@@ -1019,6 +1967,7 @@ pub mod sas1 {
                     .clicked()
                 {
                     self.char_def = self.vanilla_char_def.clone();
+                    self.anim_reset_history();
                     // Mark the reverted state for the next preset save, so the working override
                     // is rewritten from the vanilla file instead of keeping the old edits.
                     self.anim_dirty = true;
@@ -1145,13 +2094,15 @@ pub mod sas1 {
 
                         ui.label("Scripts:");
                         for (script_index, script) in keyframe.scripts.iter_mut().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.text_edit_singleline(script).changed() {
-                                    dirty = true;
-                                }
-                                if ui.small_button("x").clicked() {
-                                    remove_script = Some(script_index);
-                                }
+                            ui.push_id(("sas1_anim_script", script_index), |ui| {
+                                ui.horizontal(|ui| {
+                                    if script_command_editor(ui, script) {
+                                        dirty = true;
+                                    }
+                                    if ui.small_button("x").clicked() {
+                                        remove_script = Some(script_index);
+                                    }
+                                });
                             });
                         }
                         if remove_script.is_some() {
@@ -1188,110 +2139,334 @@ pub mod sas1 {
         fn show_part_editor(&mut self, ui: &mut Ui) -> bool {
             ui.heading("Frame Parts");
             let Some(frame_index) = self.anim_current_frame_index() else {
-                ui.label("Select a keyframe whose frame ref is valid.");
+                ui.label("Select a frame to edit its parts.");
                 return false;
             };
             ui.label(format!("Frame index: {}", frame_index));
 
-            let parts_len = self
+            let sheet_name = self
+                .char_def
+                .as_ref()
+                .map(|char_def| char_def.tex_name.clone())
+                .unwrap_or_default();
+            let cell_names: Vec<Option<String>> = self
+                .sheets
+                .as_ref()
+                .and_then(|sheets| sheets.get(&sheet_name))
+                .map(|sheet| {
+                    sheet
+                        .cells
+                        .iter()
+                        .map(|cell| cell.as_ref().map(|cell| cell.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let frame_info: Vec<(usize, i32, i32)> = self
                 .char_def
                 .as_ref()
                 .and_then(|char_def| char_def.frames.get(frame_index))
                 .and_then(|frame| frame.as_ref())
-                .map(|frame| frame.parts.len())
-                .unwrap_or(0);
-
+                .map(|frame| {
+                    frame
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .map(|(index, part)| (index, part.idx, part.parent))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (frame_count, previous_frame, next_frame) = self
+                .char_def
+                .as_ref()
+                .map(|char_def| {
+                    (
+                        char_def.frames.len(),
+                        frame_index
+                            .checked_sub(1)
+                            .and_then(|index| char_def.frames.get(index))
+                            .and_then(|frame| frame.clone()),
+                        char_def
+                            .frames
+                            .get(frame_index + 1)
+                            .and_then(|frame| frame.clone()),
+                    )
+                })
+                .unwrap_or((0, None, None));
             let selected_part = self.anim_selected_part;
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(selected_part.is_none(), "deselect")
-                    .clicked()
-                {
-                    self.anim_selected_part = None;
-                }
-                for part_index in 0..parts_len {
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_anim_part_list")
+                .max_height(150.0)
+                .show(ui, |ui| {
                     if ui
-                        .selectable_label(selected_part == Some(part_index), part_index.to_string())
+                        .selectable_label(selected_part.is_none(), "deselect")
                         .clicked()
                     {
-                        self.anim_selected_part = Some(part_index);
+                        self.anim_selected_part = None;
                     }
-                }
-            });
+                    for (index, tile, parent) in &frame_info {
+                        let tile_label = if *tile >= 1000 {
+                            crate::anim_triggers::trigger_label(*tile)
+                                .unwrap_or_else(|| format!("trigger {}", tile))
+                        } else {
+                            let cell_name = cell_names
+                                .get(*tile as usize)
+                                .and_then(|name| name.as_ref())
+                                .map(|name| format!(" {}", name))
+                                .unwrap_or_default();
+                            format!("tile {}{}", tile, cell_name)
+                        };
+                        let label = format!(
+                            "part {}  {}  parent {}",
+                            index,
+                            tile_label,
+                            if *parent < 0 {
+                                "-".to_string()
+                            } else {
+                                parent.to_string()
+                            }
+                        );
+                        if ui
+                            .selectable_label(selected_part == Some(*index), label)
+                            .clicked()
+                        {
+                            self.anim_selected_part = Some(*index);
+                        }
+                    }
+                });
 
             let vanilla_part = selected_part
                 .and_then(|part_index| self.anim_vanilla_part_clone(frame_index, part_index));
             let mut dirty = false;
+            let mut invalidate = false;
             let mut remove_part = false;
-            let mut add_part = false;
+            let mut duplicate_part = false;
             let mut revert_part = false;
+            let mut swap_up = false;
+            let mut swap_down = false;
+            let mut flip_part = false;
+            let mut detach_part = false;
+            let mut copy_previous = false;
+            let mut copy_next = false;
+            let mut lerp_neighbors = false;
+            let mut parent_choice = None;
+            let mut select_part = None;
+            let mut add_part = false;
 
             if let Some(char_def) = self.char_def.as_mut()
                 && let Some(Some(frame)) = char_def.frames.get_mut(frame_index)
             {
-                if let Some(part_index) = selected_part {
-                    if let Some(part) = frame.parts.get_mut(part_index) {
-                        if super::part_fields(ui, part, vanilla_part.as_ref()) {
-                            dirty = true;
+                let parts_len = frame.parts.len();
+                if let Some(part_index) = selected_part
+                    && let Some(part) = frame.parts.get_mut(part_index)
+                {
+                    if super::part_fields(ui, part, vanilla_part.as_ref()) {
+                        dirty = true;
+                        invalidate = true;
+                    }
+                    parent_choice = Some(part.parent);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Duplicate").clicked() {
+                            duplicate_part = true;
                         }
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Remove part").clicked() {
-                                remove_part = true;
+                        if ui.button("Remove").clicked() {
+                            remove_part = true;
+                        }
+                        if ui
+                            .add_enabled(part_index > 0, egui::Button::new("Up"))
+                            .clicked()
+                        {
+                            swap_up = true;
+                        }
+                        if ui
+                            .add_enabled(part_index + 1 < parts_len, egui::Button::new("Down"))
+                            .clicked()
+                        {
+                            swap_down = true;
+                        }
+                        if ui.button("Flip").clicked() {
+                            flip_part = true;
+                        }
+                        if ui.button("Detach").clicked() {
+                            detach_part = true;
+                        }
+                        if ui
+                            .add_enabled(vanilla_part.is_some(), egui::Button::new("Revert"))
+                            .clicked()
+                        {
+                            revert_part = true;
+                        }
+                    });
+                    let parent_label = if part.parent < 0 {
+                        "none".to_string()
+                    } else {
+                        format!("part {}", part.parent)
+                    };
+                    egui::ComboBox::from_id_salt("sas1_anim_part_parent")
+                        .selected_text(format!("Parent: {}", parent_label))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(part.parent < 0, "none").clicked() {
+                                parent_choice = Some(-1);
                             }
-                            if ui
-                                .add_enabled(
-                                    vanilla_part.is_some(),
-                                    egui::Button::new("Revert part"),
-                                )
-                                .on_hover_text(
-                                    "Restore every field of this part from the vanilla file",
-                                )
-                                .clicked()
-                            {
-                                revert_part = true;
+                            for (index, tile, _) in &frame_info {
+                                if *index == part_index {
+                                    continue;
+                                }
+                                if ui
+                                    .selectable_label(
+                                        part.parent == *index as i32,
+                                        format!("part {} (tile {})", index, tile),
+                                    )
+                                    .clicked()
+                                {
+                                    parent_choice = Some(*index as i32);
+                                }
                             }
                         });
-                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                previous_frame.is_some(),
+                                egui::Button::new("Fix prev"),
+                            )
+                            .on_hover_text(
+                                "Copy this part's transform from the previous frame",
+                            )
+                            .clicked()
+                        {
+                            copy_previous = true;
+                        }
+                        if ui
+                            .add_enabled(next_frame.is_some(), egui::Button::new("Fix next"))
+                            .on_hover_text("Copy this part's transform from the next frame")
+                            .clicked()
+                        {
+                            copy_next = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                previous_frame.is_some() && next_frame.is_some(),
+                                egui::Button::new("Lerp neighbors"),
+                            )
+                            .on_hover_text(
+                                "Average this part's transform from the previous and next frames",
+                            )
+                            .clicked()
+                        {
+                            lerp_neighbors = true;
+                        }
+                    });
                 } else {
-                    ui.label("Select a part above.");
+                    ui.label("Select a part above or add a new one.");
                 }
 
-                ui.add_space(4.0);
-                if frame.parts.len() < 32 && ui.button("Add part").clicked() {
+                if frame.parts.len() < anim_tools::MAX_PARTS && ui.button("Add part").clicked() {
                     add_part = true;
                 }
 
-                if remove_part {
-                    if let Some(part_index) = selected_part
-                        && part_index < frame.parts.len()
-                    {
-                        frame.parts.remove(part_index);
-                        self.anim_selected_part = None;
+                if let Some(part_index) = selected_part {
+                    if remove_part {
+                        if anim_tools::remove_part(frame, part_index).is_ok() {
+                            self.anim_selected_part = None;
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    } else if duplicate_part {
+                        if let Some(index) = anim_tools::duplicate_part(frame, part_index) {
+                            select_part = Some(index);
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    } else if swap_up && part_index > 0 {
+                        if anim_tools::swap_parts(frame, part_index, part_index - 1).is_ok() {
+                            select_part = Some(part_index - 1);
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    } else if swap_down && part_index + 1 < frame.parts.len() {
+                        if anim_tools::swap_parts(frame, part_index, part_index + 1).is_ok() {
+                            select_part = Some(part_index + 1);
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    } else if flip_part {
+                        frame.parts[part_index].flip = 1 - frame.parts[part_index].flip;
                         dirty = true;
-                    }
-                } else if revert_part {
-                    if let Some(part_index) = selected_part
-                        && let Some(vanilla) = vanilla_part
-                        && part_index < frame.parts.len()
+                        invalidate = true;
+                    } else if detach_part {
+                        if anim_tools::set_parent(frame, part_index, None).is_ok() {
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    } else if revert_part
+                        && let Some(vanilla) = vanilla_part.as_ref()
                     {
-                        frame.parts[part_index] = vanilla;
+                        frame.parts[part_index] = vanilla.clone();
                         dirty = true;
+                        invalidate = true;
                     }
-                } else if add_part {
-                    frame.parts.push(super::default_part());
-                    self.anim_selected_part = Some(frame.parts.len() - 1);
-                    dirty = true;
+                    if let Some(parent) = parent_choice {
+                        let new_parent =
+                            if parent < 0 { None } else { Some(parent as usize) };
+                        let current_parent = (frame.parts[part_index].parent >= 0)
+                            .then_some(frame.parts[part_index].parent as usize);
+                        if new_parent != current_parent
+                            && anim_tools::set_parent(frame, part_index, new_parent).is_ok()
+                        {
+                            dirty = true;
+                            invalidate = true;
+                        }
+                    }
+                    if copy_previous
+                        && let Some(source) = previous_frame.as_ref()
+                        && anim_tools::copy_part_transform(frame, source, part_index)
+                    {
+                        dirty = true;
+                        invalidate = true;
+                    }
+                    if copy_next
+                        && let Some(source) = next_frame.as_ref()
+                        && anim_tools::copy_part_transform(frame, source, part_index)
+                    {
+                        dirty = true;
+                        invalidate = true;
+                    }
+                    if lerp_neighbors
+                        && let (Some(previous), Some(next)) =
+                            (previous_frame.as_ref(), next_frame.as_ref())
+                        && anim_tools::lerp_part_with_neighbors(
+                            previous,
+                            frame,
+                            next,
+                            part_index,
+                        )
+                    {
+                        dirty = true;
+                        invalidate = true;
+                    }
                 }
-
+                if add_part {
+                    frame.parts.push(super::default_part());
+                    select_part = Some(frame.parts.len() - 1);
+                    dirty = true;
+                    invalidate = true;
+                }
+                if let Some(index) = select_part {
+                    self.anim_selected_part = Some(index);
+                }
                 if let Some(part_index) = self.anim_selected_part
                     && part_index >= frame.parts.len()
                 {
                     self.anim_selected_part = None;
                 }
+                let _ = frame_count;
             }
 
-            if dirty {
+            if ui.button("Pick part tile...").clicked() {
+                self.anim_part_picker_open = true;
+                self.anim_part_picker_search.clear();
+            }
+
+            if dirty || invalidate {
                 self.anim_invalidate_preview();
             }
             dirty
@@ -1309,6 +2484,36 @@ pub mod sas1 {
                     self.anim_playing = false;
                     self.keyframe_selected = Some(0);
                 }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        self.anim_history.can_undo(),
+                        egui::Button::new("Undo"),
+                    )
+                    .on_hover_text("Undo animation edit (Ctrl+Z)")
+                    .clicked()
+                {
+                    self.anim_pending_undo = true;
+                }
+                if ui
+                    .add_enabled(
+                        self.anim_history.can_redo(),
+                        egui::Button::new("Redo"),
+                    )
+                    .on_hover_text("Redo animation edit (Ctrl+Y or Ctrl+Shift+Z)")
+                    .clicked()
+                {
+                    self.anim_pending_redo = true;
+                }
+                ui.separator();
+                ui.label("Drag part:");
+                for mode in [
+                    AnimGizmoMode::Move,
+                    AnimGizmoMode::Rotate,
+                    AnimGizmoMode::Scale,
+                ] {
+                    ui.selectable_value(&mut self.anim_gizmo_mode, mode, mode.label());
+                }
             });
             ui.separator();
 
@@ -1324,38 +2529,115 @@ pub mod sas1 {
                     .enumerate()
                     .map(|(index, key)| (index, key.frame_ref, key.duration))
                     .collect();
-                ui.horizontal(|ui| {
+                let selected_frame = self.anim_selected_frame;
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Timeline:");
-                    if ui.small_button("+ keyframe").clicked() {
-                        if let Some(Some(animation)) = self
-                            .char_def
-                            .as_mut()
-                            .and_then(|char_def| char_def.animations.get_mut(animation_index))
-                        {
-                            animation.key_frames.push(KeyFrame {
-                                frame_ref: 0,
-                                duration: 4,
-                                lerp: false,
-                                scripts: Vec::new(),
-                            });
-                            self.keyframe_selected = Some(animation.key_frames.len() - 1);
-                            self.anim_dirty = true;
-                        }
-                    }
-                    let can_delete = self.keyframe_selected.is_some();
+                    let can_add_keyframe = self
+                        .char_def
+                        .as_ref()
+                        .is_some_and(|char_def| !char_def.frames.is_empty());
                     if ui
-                        .add_enabled(can_delete, egui::Button::new("- keyframe").small())
+                        .add_enabled(
+                            can_add_keyframe,
+                            egui::Button::new("+ keyframe").small(),
+                        )
+                        .on_hover_text("Add a keyframe using the selected frame")
+                        .clicked()
+                        && let Some(char_def) = self.char_def.as_mut()
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
+                    {
+                        let frame_ref =
+                            selected_frame.unwrap_or(0).min(char_def.frames.len() - 1)
+                                as i32;
+                        animation.key_frames.push(KeyFrame {
+                            frame_ref,
+                            duration: 4,
+                            lerp: false,
+                            scripts: Vec::new(),
+                        });
+                        self.keyframe_selected = Some(animation.key_frames.len() - 1);
+                        self.anim_selected_frame = Some(frame_ref as usize);
+                        self.anim_dirty = true;
+                    }
+                    let can_edit = self.keyframe_selected.is_some();
+                    if ui
+                        .add_enabled(can_edit, egui::Button::new("Duplicate").small())
+                        .on_hover_text("Duplicate the selected keyframe")
+                        .clicked()
+                        && let (Some(char_def), Some(keyframe_index)) =
+                            (self.char_def.as_mut(), self.keyframe_selected)
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
+                        && let Some(new_index) =
+                            anim_tools::duplicate_keyframe(animation, keyframe_index)
+                    {
+                        self.keyframe_selected = Some(new_index);
+                        self.anim_dirty = true;
+                    }
+                    if ui
+                        .add_enabled(can_edit, egui::Button::new("Delete").small())
                         .on_hover_text("Remove the selected keyframe")
                         .clicked()
-                        && let Some(keyframe_index) = self.keyframe_selected
-                        && let Some(Some(animation)) = self
-                            .char_def
-                            .as_mut()
-                            .and_then(|char_def| char_def.animations.get_mut(animation_index))
+                        && let (Some(char_def), Some(keyframe_index)) =
+                            (self.char_def.as_mut(), self.keyframe_selected)
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
                         && keyframe_index < animation.key_frames.len()
                     {
                         animation.key_frames.remove(keyframe_index);
                         self.keyframe_selected = None;
+                        self.anim_dirty = true;
+                    }
+                    if ui
+                        .add_enabled(can_edit, egui::Button::new("Move left").small())
+                        .clicked()
+                        && let (Some(char_def), Some(keyframe_index)) =
+                            (self.char_def.as_mut(), self.keyframe_selected)
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
+                        && anim_tools::move_keyframe(
+                            animation,
+                            keyframe_index,
+                            keyframe_index.saturating_sub(1),
+                        )
+                    {
+                        self.keyframe_selected = Some(keyframe_index.saturating_sub(1));
+                        self.anim_dirty = true;
+                    }
+                    if ui
+                        .add_enabled(can_edit, egui::Button::new("Move right").small())
+                        .clicked()
+                        && let (Some(char_def), Some(keyframe_index)) =
+                            (self.char_def.as_mut(), self.keyframe_selected)
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
+                        && anim_tools::move_keyframe(animation, keyframe_index, keyframe_index + 1)
+                    {
+                        self.keyframe_selected = Some(keyframe_index + 1);
+                        self.anim_dirty = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            can_edit && selected_frame.is_some(),
+                            egui::Button::new("Use frame").small(),
+                        )
+                        .on_hover_text("Point the selected keyframe at the selected frame")
+                        .clicked()
+                        && let (Some(char_def), Some(keyframe_index), Some(frame_index)) = (
+                            self.char_def.as_mut(),
+                            self.keyframe_selected,
+                            selected_frame,
+                        )
+                        && let Some(Some(animation)) =
+                            char_def.animations.get_mut(animation_index)
+                        && frame_index < char_def.frames.len()
+                        && anim_tools::replace_keyframe_frame(
+                            animation,
+                            keyframe_index,
+                            frame_index as i32,
+                        )
+                    {
                         self.anim_dirty = true;
                     }
                 });
@@ -1370,6 +2652,9 @@ pub mod sas1 {
                                     format!("#{}\nf{} d{}", keyframe_index, frame_ref, duration);
                                 if ui.selectable_label(selected, label).clicked() {
                                     self.keyframe_selected = Some(*keyframe_index);
+                                    if *frame_ref >= 0 {
+                                        self.anim_selected_frame = Some(*frame_ref as usize);
+                                    }
                                     self.anim_selected_part = None;
                                     self.anim_playing = false;
                                 }
@@ -1393,14 +2678,84 @@ pub mod sas1 {
                         egui::ScrollArea::both()
                             .id_salt("sas1_res_anim_preview")
                             .show(ui, |ui| {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(display_size, egui::Sense::hover());
+                                let (rect, response) =
+                                    ui.allocate_exact_size(display_size, egui::Sense::click_and_drag());
                                 ui.painter().image(
                                     handle.id(),
                                     rect,
                                     Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
                                     Color32::WHITE,
                                 );
+                                if (response.clicked()
+                                    || response.drag_started_by(egui::PointerButton::Primary))
+                                    && let Some(pointer) = response.interact_pointer_pos()
+                                {
+                                    let x = (pointer.x - rect.min.x) / scale;
+                                    let y = (pointer.y - rect.min.y) / scale;
+                                    let keep_selected = self
+                                        .anim_selected_part
+                                        .filter(|part| {
+                                            self.anim_part_bounds(*part).is_some_and(|bounds| {
+                                                x >= bounds.min_x
+                                                    && x <= bounds.max_x
+                                                    && y >= bounds.min_y
+                                                    && y <= bounds.max_y
+                                            })
+                                        });
+                                    self.anim_selected_part =
+                                        keep_selected.or_else(|| self.anim_part_at_canvas(x, y));
+                                    self.anim_playing = false;
+                                }
+                                if response.dragged_by(egui::PointerButton::Primary)
+                                    && let Some(part_index) = self.anim_selected_part
+                                {
+                                    let delta = ui.input(|input| input.pointer.delta());
+                                    let dx = delta.x / scale;
+                                    let dy = delta.y / scale;
+                                    let shift = ui.input(|input| input.modifiers.shift);
+                                    if let Some(Some(frame)) = self
+                                        .char_def
+                                        .as_mut()
+                                        .and_then(|char_def| char_def.frames.get_mut(frame_index))
+                                    {
+                                        let result = match self.anim_gizmo_mode {
+                                            AnimGizmoMode::Move => anim_tools::move_part(
+                                                frame,
+                                                part_index,
+                                                dx,
+                                                dy,
+                                            ),
+                                            AnimGizmoMode::Rotate => anim_tools::rotate_part(
+                                                frame,
+                                                part_index,
+                                                dx * if shift { 0.005 } else { 0.02 },
+                                            ),
+                                            AnimGizmoMode::Scale => {
+                                                let sx = (1.0 + dx * 0.01).clamp(0.05, 20.0);
+                                                let sy = (1.0 + dy * 0.01).clamp(0.05, 20.0);
+                                                if shift {
+                                                    anim_tools::scale_part(
+                                                        frame,
+                                                        part_index,
+                                                        sx,
+                                                        sx,
+                                                    )
+                                                } else {
+                                                    anim_tools::scale_part(
+                                                        frame,
+                                                        part_index,
+                                                        sx,
+                                                        sy,
+                                                    )
+                                                }
+                                            }
+                                        };
+                                        if result.is_ok() {
+                                            self.anim_dirty = true;
+                                            self.anim_invalidate_preview();
+                                        }
+                                    }
+                                }
                                 if let Some(part_index) = self.anim_selected_part
                                     && let Some(bounds) = self.anim_part_bounds(part_index)
                                 {
@@ -1480,10 +2835,12 @@ pub mod sas1 {
                     char_def.name = name;
                     self.vanilla_char_def = Sas1CharDef::load(&vanilla_path).ok();
                     self.char_def = Some(char_def);
+                    self.anim_reset_history();
                     self.char_def_path = Some(path);
                     self.char_def_selected = Some(index);
                     self.animation_selected = Some(0);
                     self.keyframe_selected = Some(0);
+                    self.anim_selected_frame = None;
                     self.anim_selected_part = None;
                     self.anim_playing = false;
                     self.anim_dirty = false;

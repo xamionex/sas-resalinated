@@ -1,3 +1,4 @@
+use crate::anim_history::{AnimHistory, HistorySignature, char_def_hash};
 use crate::atlas::{PartRenderInfo, assemble_frame_with_parts};
 use egui::TextureHandle;
 use image::RgbaImage;
@@ -7,6 +8,24 @@ use sas_parser::xnb_loader::load_texture_from_path;
 use sas_parser::xtexture::XTextureMeta;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimGizmoMode {
+    #[default]
+    Move,
+    Rotate,
+    Scale,
+}
+
+impl AnimGizmoMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Move => "Move",
+            Self::Rotate => "Rotate",
+            Self::Scale => "Scale",
+        }
+    }
+}
 
 /// Editor state for the animation timeline tab (Phase 4).
 ///
@@ -25,7 +44,14 @@ pub struct AnimEditor {
 
     pub selected_anim: Option<usize>,
     pub selected_kf: Option<usize>,
+    pub selected_frame: Option<usize>,
     pub selected_part: Option<usize>,
+    pub gizmo_mode: AnimGizmoMode,
+    pub part_picker_open: bool,
+    pub part_picker_search: String,
+    pub history: AnimHistory<CharDef>,
+    pub pending_undo: bool,
+    pub pending_redo: bool,
 
     /// Cell metadata for the character's sheet, keyed by texture name (lossy is fine for preview).
     tex_meta: Option<XTextureMeta>,
@@ -122,11 +148,15 @@ impl AnimEditor {
                 self.load_preview_assets(game_path, &cd.tex_name);
                 // Keep a pristine vanilla copy (always from the game's own file) for reset.
                 self.vanilla_char = CharDef::load_from_path(&Self::game_zsx(game_path, stem)).ok();
+                self.history.reset(cd.clone(), char_def_hash(&cd));
                 self.char_def = Some(cd);
                 self.loaded_stem = Some(stem.to_string());
                 self.dirty = false;
+                self.pending_undo = false;
+                self.pending_redo = false;
                 self.selected_anim = Some(0);
                 self.selected_kf = None;
+                self.selected_frame = None;
                 self.selected_part = None;
                 self.preview_for = None;
                 self.preview_handle = None;
@@ -171,6 +201,11 @@ impl AnimEditor {
     /// The frame index displayed for the current selection (selected keyframe's frame_ref).
     pub fn current_frame_index(&self) -> Option<usize> {
         let cd = self.char_def.as_ref()?;
+        if let Some(frame) = self.selected_frame
+            && frame < cd.frames.len()
+        {
+            return Some(frame);
+        }
         let anim = cd.animations.get(self.selected_anim?)?;
         let kf = anim.key_frames.get(self.selected_kf?)?;
         let idx = kf.frame_ref;
@@ -222,9 +257,111 @@ impl AnimEditor {
             .copied()
     }
 
+    pub fn part_at_canvas(&self, x: f32, y: f32) -> Option<usize> {
+        self.part_render
+            .iter()
+            .rev()
+            .find(|part| {
+                x >= part.min_x && x <= part.max_x && y >= part.min_y && y <= part.max_y
+            })
+            .map(|part| part.part_index)
+    }
+
+    pub fn texture_cell_rects(&self) -> Vec<(usize, (i32, i32, i32, i32))> {
+        self.tex_meta
+            .as_ref()
+            .map(|meta| {
+                meta.cells
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, cell)| cell.as_ref().map(|cell| (index, cell.src_rect)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Invalidate the cached preview (call after editing parts/frames).
     pub fn invalidate_preview(&mut self) {
         self.preview_for = None;
+    }
+
+    pub fn observe_history(&mut self, signature: HistorySignature, time: f64) {
+        if let Some(char_def) = self.char_def.as_ref() {
+            let hash = char_def_hash(char_def);
+            self.history.observe(char_def, hash, signature, time);
+        }
+    }
+
+    pub fn undo_history(&mut self) -> bool {
+        let Some(char_def) = self.char_def.as_ref() else {
+            return false;
+        };
+        let hash = char_def_hash(char_def);
+        let Some(previous) = self.history.undo(char_def, hash) else {
+            return false;
+        };
+        self.apply_history_snapshot(previous, "Undid animation edit");
+        true
+    }
+
+    pub fn redo_history(&mut self) -> bool {
+        let Some(char_def) = self.char_def.as_ref() else {
+            return false;
+        };
+        let hash = char_def_hash(char_def);
+        let Some(next) = self.history.redo(char_def, hash) else {
+            return false;
+        };
+        self.apply_history_snapshot(next, "Redid animation edit");
+        true
+    }
+
+    fn apply_history_snapshot(&mut self, char_def: CharDef, message: &str) {
+        self.char_def = Some(char_def);
+        self.dirty = true;
+        self.playing = false;
+        self.invalidate_preview();
+        self.clamp_selection();
+        self.status = Some(message.to_string());
+    }
+
+    fn clamp_selection(&mut self) {
+        let Some(cd) = self.char_def.as_ref() else {
+            self.selected_anim = None;
+            self.selected_kf = None;
+            self.selected_frame = None;
+            self.selected_part = None;
+            return;
+        };
+        if self
+            .selected_anim
+            .is_none_or(|index| index >= cd.animations.len())
+        {
+            self.selected_anim = (!cd.animations.is_empty()).then_some(0);
+            self.selected_kf = None;
+        }
+        if let Some(animation) = self
+            .selected_anim
+            .and_then(|index| cd.animations.get(index))
+            && self
+                .selected_kf
+                .is_none_or(|index| index >= animation.key_frames.len())
+        {
+            self.selected_kf = None;
+        }
+        if self
+            .selected_frame
+            .is_none_or(|index| index >= cd.frames.len())
+        {
+            self.selected_frame = None;
+        }
+        if self.selected_part.is_some_and(|index| {
+            self.current_frame_index()
+                .and_then(|frame| cd.frames.get(frame))
+                .is_none_or(|frame| index >= frame.parts.len())
+        }) {
+            self.selected_part = None;
+        }
     }
 
     /// Advance playback across the selected animation's keyframes (durations are in ticks).
