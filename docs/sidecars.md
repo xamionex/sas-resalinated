@@ -41,8 +41,13 @@ Extended spell definitions keyed by the loot item's internal name.
 
 Every field is optional. A preset can override only the fields it sets; an empty object removes
 the entry from the merged result. `script_id` is the key in `spell_scripts.json`. When it is set
-and exists, the loader runs the script for that spell. When it is empty, the loader keeps the
-vanilla or built-in behavior.
+and exists, the loader runs the script for that spell. When it is empty, the loader uses a
+built-in action effect when `action_effect` matches one of LitBolt, LitBoltSingle, LitArc,
+FlashFire, FireBall, DarkCoil, DarkCoilSingle, DarkSwarm, DarkSwarmSingle, PoisonGas,
+PoisonGasInstant, HolyRay or Revive. Built-in effects run through the same ScriptVm cast host
+and cost path as custom scripts. Item `actionEffect` values support built-ins for Sip, Crush,
+Eat, Rub, Enchant, Stomp, CallingHorn, WillHorn, CoopBell, Torch, EggWrath and CrystalSphere.
+Unknown names or missing files fall back to the vanilla behavior and log once.
 
 ## spell_scripts.json (schema version 2)
 
@@ -444,8 +449,13 @@ evaluator, keyword reference, resets and modified markers.
 
 Later enabled presets merge item fields field by field (nested objects by key, `null` removes
 a field), replace the affix list when provided and remove the item entry when both fields and
-affixes are empty. Runtime consumption of item fields and affixes is handled by the
-SaS1Resalter rules and affix engines.
+affixes are empty. SaS1Resalter reads item affixes into the affix runtime and reads
+`fields.actionEffect` into the action effect runtime. Items without item_ext affixes stay on
+the vanilla flag and special path, so unmodified items behave identically and nothing is
+applied twice. Affix hooks cover stats, HP/MP/SP pools, run speed, defense types, physical
+attack damage, stagger attack and on-hit HP/MP/SP attack triggers; the remaining affix
+families are evaluated by the shared affix rules but still need gameplay hooks. Item fields
+other than actionEffect still need dedicated game hooks.
 
 ## rules/charactersheet.json (schema version 1)
 
@@ -476,8 +486,21 @@ Later enabled presets merge groups field by field and nested coordinate objects 
 values win, `null` removes a field, an empty object/array removes a group or nested object, and
 arrays such as `charAffixes` replace earlier arrays. Only values that differ from vanilla are
 stored. Legacy `formulas` strings from 2.1 mods are parsed and evaluated with the shared value
-expression evaluator; identifier keywords include `vala` and `valb`. Runtime consumption of
-the character sheet groups is handled by the SaS1Resalter rules patches.
+expression evaluator; identifier keywords include `vala` and `valb`.
+
+Runtime consumption in SaS1Resalter reads the file at startup and reloads it at the main menu.
+Every hook is a pass-through when its fields are absent. Wired fields are base stats, health,
+focus, stamina, drop rate, equip load, softcap and softercap ratios, CustomDualStatsOn
+softcaps, heathPerLevel, healthPerVit, defensePerLevel, focusPerWill, staminaPerWill,
+dropratePerWill, dropratePerLuck, loadPerEnd, maxLevel, upgrade toggles and MaxItemRank,
+Wounds_DamageRatio, Wounds_MaximumHP, Fatigue_StaminaRatio, Fatigue_MaxSP,
+StaminaCanGoNegative, run speed and roll thresholds, Melee_DamageRatio, Death_GoldLossRatio,
+respawn coordinates, the fall_Pain/fall_LedgePain/fall_GreaterPain ratios and
+items.DisableTwohandStaggerBoost. charAffixes feed the affix runtime and the three
+multiplicative flags select the affix stacking mode. Pending hooks:
+skillTree.ClassSkillsGiveStats, items.DisableTwohandStrengthBoost, block rules,
+dodge/jump/dart brand stamina costs, stamina regen constants, bow charge, charge stagger,
+stagger ratios, sanctuary counts and fall_DeathAltPain.
 
 ## rules/globals.json (schema version 1)
 
@@ -499,7 +522,11 @@ a field, and an empty group object removes the group.
 }
 ```
 
-Runtime consumption of the applied groups is handled by the SaS1Resalter rules patches.
+Runtime consumption in SaS1Resalter reloads at the main menu. Wired fields:
+defenseRules.ArmorDefenseDivisor for armor damage reduction and
+defenseRules.ArmorPoiseDivisor for shield poise. Pending hooks: damageRules variance and
+BuffsIgnoreBlock, UseEnemyEvade and MaxEvadeChance, staggerMonsterRules, defiledFlaskRules and
+the poison/fire/lightning/arcane damage rule groups.
 
 ## rules/hitstable.json (schema version 1)
 
@@ -525,8 +552,11 @@ cost of -1 disables the stamina cost.
 
 Later enabled presets replace rows for the same trigger name. A default/empty row removes an
 earlier row during merge. Missing fields in a partial row default to a neutral 100 percent
-damage row. Runtime consumption of the applied rows is handled by the SaS1Resalter rules
-patches.
+damage row. SaS1Resalter embeds the vanilla trigger rows and reloads the file at the main
+menu. damagePercent and staggerAdd scale the vanilla melee result by the ratio between the
+configured value and the vanilla trigger default. staminaCost, staminaCostOneHand and
+staminaRegenFreeze replace the trigger switch values in CharTrigs.UpdateTrigs before the
+vanilla modifiers run. A missing or invalid file keeps the vanilla values exactly.
 
 ## Shared value expression evaluator
 
