@@ -452,10 +452,16 @@ a field), replace the affix list when provided and remove the item entry when bo
 affixes are empty. SaS1Resalter reads item affixes into the affix runtime and reads
 `fields.actionEffect` into the action effect runtime. Items without item_ext affixes stay on
 the vanilla flag and special path, so unmodified items behave identically and nothing is
-applied twice. Affix hooks cover stats, HP/MP/SP pools, run speed, defense types, physical
-attack damage, stagger attack and on-hit HP/MP/SP attack triggers; the remaining affix
-families are evaluated by the shared affix rules but still need gameplay hooks. Item fields
-other than actionEffect still need dedicated game hooks.
+applied twice. Affix hooks cover stats, HP/MP/SP pools and regen, run speed, defense types,
+physical and magic attack damage, stagger attack and knockback, on-hit attack and spell
+HP/MP/SP/salt/poison/projectile/elemental balance triggers, block/parry/get-hit/kill
+triggers, parry duration, thorns, potion and buff effects on item use, charge damage and
+stamina cost, global stamina cost, spell focus cost, item find, gold, salt and fall damage
+reduction. Projectile triggers resolve their property through built-in action effects.
+Potion/enchant buff ids use the vanilla 8-13 slots as an assumption. Remaining unbounded
+affix names such as attack speed, reach, crits, charge animation/release, stagger recovery
+and ON_FALL_NO_DEATH still need dedicated hooks. Item fields other than actionEffect still
+need dedicated game hooks.
 
 ## rules/charactersheet.json (schema version 1)
 
