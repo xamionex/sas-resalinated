@@ -20,6 +20,7 @@ pub mod script;
 pub mod skilltree;
 pub mod skilltree_sas2;
 pub mod spell_weapons;
+pub mod spell_assets;
 pub mod spells;
 pub mod tabs;
 pub mod texture_editor;
