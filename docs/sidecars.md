@@ -386,6 +386,55 @@ the previous valid data on parse errors, resolves named groups against the loade
 catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
 upgrade compare preview.
 
+## rules/globals.json (schema version 1)
+
+Global combat rules grouped by Desalinated group name. The editor covers `damageRules`,
+`defenseRules`, `staggerMonsterRules`, `defiledFlaskRules`, `poisonDamageRules`,
+`fireDamageRules`, `lightningDamageRules` and `arcaneDamageRules`. Values may be booleans or
+numbers and are merged field by field across enabled presets; later values win, `null` removes
+a field, and an empty group object removes the group.
+
+```json
+{
+  "schema_version": 1,
+  "groups": {
+    "damageRules": {
+      "UsePlayerWeaponVariance": false,
+      "EnemyAtkVariance_Val": 0.25
+    }
+  }
+}
+```
+
+Runtime consumption of the applied groups is handled by the SaS1Resalter rules patches.
+
+## rules/hitstable.json (schema version 1)
+
+Per-trigger hit values keyed by trigger name. `damage_percent` is stored as percent points
+(100.0 means 100%, matching the P0 contract fixture); the other fields are Desalinated
+`staggerAdd`, `staminaCost`, `staminaCostOneHand` and `staminaRegenFreeze` values. A stamina
+cost of -1 disables the stamina cost.
+
+```json
+{
+  "schema_version": 1,
+  "triggers": {
+    "TRIGGER_SLASH_LIGHT": {
+      "damage_percent": 150.0,
+      "stagger_add": 20.0,
+      "stamina_cost": 12.0,
+      "stamina_cost_one_hand": 10.0,
+      "stamina_regen_freeze": 1.5
+    }
+  }
+}
+```
+
+Later enabled presets replace rows for the same trigger name. A default/empty row removes an
+earlier row during merge. Missing fields in a partial row default to a neutral 100 percent
+damage row. Runtime consumption of the applied rows is handled by the SaS1Resalter rules
+patches.
+
 ## Shared value expression evaluator
 
 The expression grammar and evaluator used by Desalinated affix and rule fields live in
@@ -409,6 +458,5 @@ removed, and sidecars without a dedicated editor are round-tripped through prese
 ## Planned sidecars (later phases)
 
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.
-- `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
-  `rules/texturelist.json`.
+- `rules/charactersheet.json`, `rules/texturelist.json`.
 - `randomizer.json`, `map/data/...zax`.

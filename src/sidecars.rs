@@ -1,7 +1,7 @@
 //! Typed sidecar merge and deploy helpers for Creed Items, Letter Scaling and Loot Upgrades.
 use sas_parser::sidecars::{
-    CreedItem, CreedItemsFile, LetterScalingFile, LootUpgradeGroup, LootUpgradesFile,
-    SIDECAR_SCHEMA_VERSION, merge_map,
+    CreedItem, CreedItemsFile, GlobalsFile, HitRow, HitTableFile, LetterScalingFile,
+    LootUpgradeGroup, LootUpgradesFile, SIDECAR_SCHEMA_VERSION, merge_map,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,6 +9,8 @@ use std::path::Path;
 pub const CREED_ITEMS_FILE: &str = "rules/creeditems.json";
 pub const LETTER_SCALING_FILE: &str = "rules/letterscaling.json";
 pub const LOOT_UPGRADES_FILE: &str = "rules/lootupgrades.json";
+pub const GLOBALS_FILE: &str = "rules/globals.json";
+pub const HIT_TABLE_FILE: &str = "rules/hitstable.json";
 
 /// Scaling letter rows in display order: label, sidecar key and vanilla game threshold.
 pub const LETTER_ROWS: [(&str, &str, f32); 6] = [
@@ -106,6 +108,54 @@ pub fn merge_loot_upgrades(base: &mut LootUpgradesFile, overlay: &LootUpgradesFi
     base.schema_version = SIDECAR_SCHEMA_VERSION;
 }
 
+pub fn merge_globals(base: &mut GlobalsFile, overlay: &GlobalsFile) {
+    for (group_key, overlay_value) in &overlay.groups {
+        if overlay_value.is_null() {
+            base.groups.remove(group_key);
+            continue;
+        }
+        let Some(overlay_obj) = overlay_value.as_object() else {
+            base.groups.insert(group_key.clone(), overlay_value.clone());
+            continue;
+        };
+        if overlay_obj.is_empty() {
+            base.groups.remove(group_key);
+            continue;
+        }
+        let entry = base
+            .groups
+            .entry(group_key.clone())
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if !entry.is_object() {
+            *entry = serde_json::Value::Object(Default::default());
+        }
+        let base_obj = entry.as_object_mut().expect("globals group object");
+        for (field_key, field_value) in overlay_obj {
+            if field_value.is_null()
+                || field_value.as_object().is_some_and(|object| object.is_empty())
+            {
+                base_obj.remove(field_key);
+            } else {
+                base_obj.insert(field_key.clone(), field_value.clone());
+            }
+        }
+        let empty = base_obj.is_empty();
+        if empty {
+            base.groups.remove(group_key);
+        }
+    }
+    base.schema_version = SIDECAR_SCHEMA_VERSION;
+}
+
+fn hit_row_is_empty(row: &HitRow) -> bool {
+    *row == HitRow::default()
+}
+
+pub fn merge_hit_table(base: &mut HitTableFile, overlay: &HitTableFile) {
+    merge_map(&mut base.triggers, &overlay.triggers, hit_row_is_empty);
+    base.schema_version = SIDECAR_SCHEMA_VERSION;
+}
+
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -137,6 +187,26 @@ pub fn write_letter_scaling(config_dir: &Path, file: &LetterScalingFile) -> Resu
 pub fn write_loot_upgrades(config_dir: &Path, file: &LootUpgradesFile) -> Result<(), String> {
     let path = config_dir.join(LOOT_UPGRADES_FILE);
     if file.groups.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        Ok(())
+    } else {
+        write_json(&path, file)
+    }
+}
+
+pub fn write_globals(config_dir: &Path, file: &GlobalsFile) -> Result<(), String> {
+    let path = config_dir.join(GLOBALS_FILE);
+    if file.groups.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        Ok(())
+    } else {
+        write_json(&path, file)
+    }
+}
+
+pub fn write_hit_table(config_dir: &Path, file: &HitTableFile) -> Result<(), String> {
+    let path = config_dir.join(HIT_TABLE_FILE);
+    if file.triggers.is_empty() {
         let _ = std::fs::remove_file(&path);
         Ok(())
     } else {
@@ -192,6 +262,57 @@ mod tests {
         merge_letter_scaling(&mut base, &remove);
         assert!(!base.entries.contains_key("S_Tier"));
         assert_eq!(base.entries["A_Tier"], 3.125);
+    }
+
+    #[test]
+    fn globals_merge_is_field_level_and_removes_empty_groups() {
+        let mut base = GlobalsFile::default();
+        let mut first = GlobalsFile::default();
+        first.groups.insert(
+            "damageRules".into(),
+            serde_json::json!({ "UsePlayerWeaponVariance": false, "BuffsIgnoreBlock": true }),
+        );
+        merge_globals(&mut base, &first);
+        assert_eq!(base.groups["damageRules"]["UsePlayerWeaponVariance"], false);
+        let mut second = GlobalsFile::default();
+        second.groups.insert(
+            "damageRules".into(),
+            serde_json::json!({ "BuffsIgnoreBlock": null, "UseEnemyDamageVariance": true }),
+        );
+        merge_globals(&mut base, &second);
+        assert_eq!(base.groups["damageRules"]["UsePlayerWeaponVariance"], false);
+        assert_eq!(base.groups["damageRules"]["UseEnemyDamageVariance"], true);
+        assert!(base.groups["damageRules"].get("BuffsIgnoreBlock").is_none());
+        let mut clear = GlobalsFile::default();
+        clear
+            .groups
+            .insert("damageRules".into(), serde_json::json!({}));
+        merge_globals(&mut base, &clear);
+        assert!(!base.groups.contains_key("damageRules"));
+    }
+
+    #[test]
+    fn hit_table_merge_replaces_rows_and_default_row_removes() {
+        let mut base = HitTableFile::default();
+        let mut overlay = HitTableFile::default();
+        overlay.triggers.insert(
+            "TRIGGER_SLASH_LIGHT".into(),
+            HitRow {
+                damage_percent: 150.0,
+                stagger_add: 20.0,
+                stamina_cost: 12.0,
+                stamina_cost_one_hand: 10.0,
+                stamina_regen_freeze: 1.5,
+            },
+        );
+        merge_hit_table(&mut base, &overlay);
+        assert_eq!(base.triggers["TRIGGER_SLASH_LIGHT"].damage_percent, 150.0);
+        let mut remove = HitTableFile::default();
+        remove
+            .triggers
+            .insert("TRIGGER_SLASH_LIGHT".into(), HitRow::default());
+        merge_hit_table(&mut base, &remove);
+        assert!(!base.triggers.contains_key("TRIGGER_SLASH_LIGHT"));
     }
 
     #[test]

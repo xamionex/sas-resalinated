@@ -194,6 +194,8 @@ fn sas1_uses_only_the_characters_dropdown_and_keeps_items_direct() {
             Tab::Spells,
             Tab::CreedItems,
             Tab::Helpers,
+            Tab::Globals,
+            Tab::HitTable,
         ]
     );
 

@@ -11,6 +11,8 @@ pub mod catalog;
 pub mod charclass;
 pub mod charm_boost;
 pub mod config;
+pub mod globals;
+pub mod hit_table_defaults;
 pub mod image_editor;
 pub mod magic_slot;
 pub mod preset;

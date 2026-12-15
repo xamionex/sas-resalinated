@@ -12,8 +12,8 @@ use crate::config::{
 use crate::magic_slot::MagicSlotOverrides;
 use crate::preset::{PresetManager, PresetMeta, guid_folder_name};
 use crate::tabs::{
-    Tab, animations, artifacts, creed_items, hazeburnt_spawns, helpers, images, items, manager,
-    monsters, preset_info, projectiles, shop, talismans, textures,
+    Tab, animations, artifacts, creed_items, globals, hazeburnt_spawns, helpers, hit_table, images,
+    items, manager, monsters, preset_info, projectiles, shop, talismans, textures,
 };
 use eframe::egui;
 use rfd::FileDialog;
@@ -352,6 +352,9 @@ pub struct ResalinatedApp {
     pub letter_scaling: sas_parser::sidecars::LetterScalingFile,
     pub loot_upgrades: sas_parser::sidecars::LootUpgradesFile,
     pub helpers_ui: crate::tabs::helpers::HelpersUi,
+    pub globals: sas_parser::sidecars::GlobalsFile,
+    pub hit_table: sas_parser::sidecars::HitTableFile,
+    pub hit_table_ui: crate::tabs::hit_table::HitTableUi,
 }
 
 impl ResalinatedApp {
@@ -505,6 +508,9 @@ impl ResalinatedApp {
             letter_scaling: sas_parser::sidecars::LetterScalingFile::default(),
             loot_upgrades: sas_parser::sidecars::LootUpgradesFile::default(),
             helpers_ui: crate::tabs::helpers::HelpersUi::default(),
+            globals: sas_parser::sidecars::GlobalsFile::default(),
+            hit_table: sas_parser::sidecars::HitTableFile::default(),
+            hit_table_ui: crate::tabs::hit_table::HitTableUi::default(),
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -566,6 +572,9 @@ impl ResalinatedApp {
         self.letter_scaling = Default::default();
         self.loot_upgrades = Default::default();
         self.helpers_ui = Default::default();
+        self.globals = Default::default();
+        self.hit_table = Default::default();
+        self.hit_table_ui = Default::default();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
@@ -1574,11 +1583,9 @@ impl ResalinatedApp {
 
     /// Planned sidecar files that flow through presets and Apply. Relative path is both the
     /// preset path and the loader config path.
-    const GENERIC_SIDECARS: [&'static str; 5] = [
+    const GENERIC_SIDECARS: [&'static str; 3] = [
         "item_ext.json",
         "rules/charactersheet.json",
-        "rules/globals.json",
-        "rules/hitstable.json",
         "randomizer.json",
     ];
 
@@ -1742,6 +1749,64 @@ impl ResalinatedApp {
                     )
                 })?;
             crate::sidecars::merge_loot_upgrades(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_globals(&self) -> Result<sas_parser::sidecars::GlobalsFile, String> {
+        let mut merged = sas_parser::sidecars::GlobalsFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::GLOBALS_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::GlobalsFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::GLOBALS_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_globals(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_hit_table(&self) -> Result<sas_parser::sidecars::HitTableFile, String> {
+        let mut merged = sas_parser::sidecars::HitTableFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::HIT_TABLE_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::HitTableFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::HIT_TABLE_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_hit_table(&mut merged, &overlay);
         }
         Ok(merged)
     }
@@ -2144,6 +2209,36 @@ impl ResalinatedApp {
             }
             _ => Default::default(),
         };
+        self.globals = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::GLOBALS_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message = Some(format!("Failed to load globals: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.hit_table = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::HIT_TABLE_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message = Some(format!("Failed to load hit table: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
         let mut dialog = self.sas1.vanilla_dialog.clone();
         if let Some(data) = self
             .preset_manager
@@ -2270,6 +2365,20 @@ impl ResalinatedApp {
             folder_name,
             crate::sidecars::LOOT_UPGRADES_FILE,
             &loot_upgrades_bytes,
+        )?;
+        let globals_bytes = serde_json::to_vec_pretty(&self.globals)
+            .map_err(|e| format!("Failed to save globals: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::GLOBALS_FILE,
+            &globals_bytes,
+        )?;
+        let hit_table_bytes = serde_json::to_vec_pretty(&self.hit_table)
+            .map_err(|e| format!("Failed to save hit table: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::HIT_TABLE_FILE,
+            &hit_table_bytes,
         )?;
         let spell_defs_bytes = serde_json::to_vec_pretty(&self.spell_defs)
             .map_err(|e| format!("Failed to save spell definitions: {e}"))?;
@@ -2475,6 +2584,20 @@ impl ResalinatedApp {
                 Default::default()
             }
         };
+        let merged_globals = match self.merged_globals() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge globals: {error}"));
+                Default::default()
+            }
+        };
+        let merged_hit_table = match self.merged_hit_table() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge hit table: {error}"));
+                Default::default()
+            }
+        };
         let mut validation_rules = merged_rules.clone();
         let mut upgrade_warnings = crate::sas1_resalinated::expand_loot_upgrade_groups(
             &merged_loot,
@@ -2524,6 +2647,14 @@ impl ResalinatedApp {
                 self.error_message = Some(format!("Failed to write loot upgrades: {error}"));
                 return;
             }
+            if let Err(error) = crate::sidecars::write_globals(&config_dir, &merged_globals) {
+                self.error_message = Some(format!("Failed to write globals: {error}"));
+                return;
+            }
+            if let Err(error) = crate::sidecars::write_hit_table(&config_dir, &merged_hit_table) {
+                self.error_message = Some(format!("Failed to write hit table: {error}"));
+                return;
+            }
         } else if !upgrade_warnings.is_empty() {
             let message = format!("Upgrade rules skipped: {}", upgrade_warnings.join("; "));
             self.error_message = Some(match self.error_message.take() {
@@ -2535,6 +2666,8 @@ impl ResalinatedApp {
         self.creed_items = merged_creed_items;
         self.letter_scaling = merged_letter_scaling;
         self.loot_upgrades = merged_loot_upgrades;
+        self.globals = merged_globals;
+        self.hit_table = merged_hit_table;
 
         // Texture cell metadata and pixel overrides follow the enabled-preset merge too.
         if let Some(root) = self.sas1.root.clone() {
@@ -4118,6 +4251,8 @@ impl eframe::App for ResalinatedApp {
                         | Tab::SkillTree
                         | Tab::CreedItems
                         | Tab::Helpers
+                        | Tab::Globals
+                        | Tab::HitTable
                 ) {
                     self.active_tab = Tab::Manager;
                 }
@@ -4178,6 +4313,8 @@ impl eframe::App for ResalinatedApp {
                     Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
                     Tab::CreedItems => creed_items::show(self, ui),
                     Tab::Helpers => helpers::show(self, ui),
+                    Tab::Globals => globals::show(self, ui),
+                    Tab::HitTable => hit_table::show(self, ui),
                     _ => {}
                 }
             } else {
@@ -4223,7 +4360,7 @@ impl eframe::App for ResalinatedApp {
                     let ctx = ui.ctx().clone();
                     self.skilltree_sas2.show_skilltree(ui, &ctx);
                 }
-                Tab::CreedItems | Tab::Helpers => {}
+                Tab::CreedItems | Tab::Helpers | Tab::Globals | Tab::HitTable => {}
             }
             }
         });
@@ -4360,6 +4497,23 @@ mod tests {
                 items: Vec::new(),
             },
         );
+        app.globals.groups.insert(
+            "damageRules".into(),
+            serde_json::json!({
+                "UsePlayerWeaponVariance": false,
+                "EnemyAtkVariance_Val": 0.5
+            }),
+        );
+        app.hit_table.triggers.insert(
+            "TRIGGER_SLASH_LIGHT".into(),
+            sas_parser::sidecars::HitRow {
+                damage_percent: 150.0,
+                stagger_add: 20.0,
+                stamina_cost: 12.0,
+                stamina_cost_one_hand: 10.0,
+                stamina_regen_freeze: 1.5,
+            },
+        );
 
         let vanilla_dialog = DialogCatalog {
             npcs: vec![NpcDialog {
@@ -4426,6 +4580,8 @@ mod tests {
         assert!(presets.join("Test/rules/creeditems.json").exists());
         assert!(presets.join("Test/rules/letterscaling.json").exists());
         assert!(presets.join("Test/rules/lootupgrades.json").exists());
+        assert!(presets.join("Test/rules/globals.json").exists());
+        assert!(presets.join("Test/rules/hitstable.json").exists());
         assert!(presets.join("Test/spell_defs.json").exists());
         assert!(presets.join("Test/spell_scripts.json").exists());
         assert!(presets.join("Test/rules/charclass.json").exists());
@@ -4554,6 +4710,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(written_upgrades.groups["soldier"].materials.len(), 2);
+        let written_globals: sas_parser::sidecars::GlobalsFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::GLOBALS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            written_globals.groups["damageRules"]["UsePlayerWeaponVariance"],
+            false
+        );
+        assert_eq!(
+            written_globals.groups["damageRules"]["EnemyAtkVariance_Val"],
+            0.5
+        );
+        let written_hit_table: sas_parser::sidecars::HitTableFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::HIT_TABLE_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            written_hit_table.triggers["TRIGGER_SLASH_LIGHT"].damage_percent,
+            150.0
+        );
         let written_defs =
             crate::spells::load_spell_defs(&override_root.join("spell_defs.json")).unwrap();
         assert_eq!(
@@ -4607,6 +4783,8 @@ mod tests {
         assert!(!override_root.join(crate::sidecars::CREED_ITEMS_FILE).exists());
         assert!(!override_root.join(crate::sidecars::LETTER_SCALING_FILE).exists());
         assert!(!override_root.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::GLOBALS_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::HIT_TABLE_FILE).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4802,6 +4980,35 @@ mod tests {
             "schema_version": 1,
             "entries": { "S_Tier": 3.75, "A_Tier": 3.125 }
         });
+        let p1_globals = serde_json::json!({
+            "schema_version": 1,
+            "groups": {
+                "damageRules": {
+                    "UsePlayerWeaponVariance": false,
+                    "EnemyAtkVariance_Val": 0.25
+                },
+                "defenseRules": { "UseEnemyEvade": true }
+            }
+        });
+        let p1_hit = serde_json::json!({
+            "schema_version": 1,
+            "triggers": {
+                "TRIGGER_SLASH_LIGHT": {
+                    "damage_percent": 150.0,
+                    "stagger_add": 20.0,
+                    "stamina_cost": 12.0,
+                    "stamina_cost_one_hand": 10.0,
+                    "stamina_regen_freeze": 1.5
+                },
+                "TRIGGER_SLASH_MED": {
+                    "damage_percent": 125.0,
+                    "stagger_add": 10.0,
+                    "stamina_cost": 10.0,
+                    "stamina_cost_one_hand": 10.0,
+                    "stamina_regen_freeze": 1.0
+                }
+            }
+        });
         let p1_upgrades = serde_json::json!({
             "schema_version": 1,
             "groups": {
@@ -4823,6 +5030,29 @@ mod tests {
             "schema_version": 1,
             "entries": { "S_Tier": 0.0, "A_Tier": 3.5 }
         });
+        let p2_globals = serde_json::json!({
+            "schema_version": 1,
+            "groups": {
+                "damageRules": {
+                    "EnemyAtkVariance_Val": null,
+                    "BuffsIgnoreBlock": false
+                },
+                "defenseRules": {}
+            }
+        });
+        let p2_hit = serde_json::json!({
+            "schema_version": 1,
+            "triggers": {
+                "TRIGGER_SLASH_LIGHT": {},
+                "TRIGGER_SLASH_HEAVY": {
+                    "damage_percent": 100.0,
+                    "stagger_add": 15.0,
+                    "stamina_cost": 9.0,
+                    "stamina_cost_one_hand": 9.0,
+                    "stamina_regen_freeze": 1.0
+                }
+            }
+        });
         let p2_upgrades = serde_json::json!({
             "schema_version": 1,
             "groups": {
@@ -4835,9 +5065,9 @@ mod tests {
                 }
             }
         });
-        for (folder, creeds, letters, upgrades) in [
-            ("P1", &p1_creeds, &p1_letters, &p1_upgrades),
-            ("P2", &p2_creeds, &p2_letters, &p2_upgrades),
+        for (folder, creeds, letters, upgrades, globals_json, hit_json) in [
+            ("P1", &p1_creeds, &p1_letters, &p1_upgrades, &p1_globals, &p1_hit),
+            ("P2", &p2_creeds, &p2_letters, &p2_upgrades, &p2_globals, &p2_hit),
         ] {
             app.preset_manager
                 .save_preset_file(
@@ -4860,6 +5090,20 @@ mod tests {
                     &serde_json::to_vec(upgrades).unwrap(),
                 )
                 .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::GLOBALS_FILE,
+                    &serde_json::to_vec(globals_json).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::HIT_TABLE_FILE,
+                    &serde_json::to_vec(hit_json).unwrap(),
+                )
+                .unwrap();
             app.preset_manager.enable_preset(folder);
         }
 
@@ -4873,14 +5117,32 @@ mod tests {
         assert!(!upgrades.groups.contains_key("soldier"));
         assert_eq!(upgrades.groups["drowned"].materials[0].salt_cost, 500);
         assert_eq!(upgrades.groups["drowned"].items, vec!["sword"]);
+        let globals = app.merged_globals().unwrap();
+        assert_eq!(
+            globals.groups["damageRules"]["UsePlayerWeaponVariance"],
+            false
+        );
+        assert!(globals.groups["damageRules"]
+            .get("EnemyAtkVariance_Val")
+            .is_none());
+        assert_eq!(globals.groups["damageRules"]["BuffsIgnoreBlock"], false);
+        assert!(!globals.groups.contains_key("defenseRules"));
+        let hit_table = app.merged_hit_table().unwrap();
+        assert!(!hit_table.triggers.contains_key("TRIGGER_SLASH_LIGHT"));
+        assert_eq!(hit_table.triggers["TRIGGER_SLASH_MED"].damage_percent, 125.0);
+        assert_eq!(hit_table.triggers["TRIGGER_SLASH_HEAVY"].stagger_add, 15.0);
 
         let config_dir = game.join("BepInEx/config/amione.SaS1Resalter");
         crate::sidecars::write_creed_items(&config_dir, &creeds).unwrap();
         crate::sidecars::write_letter_scaling(&config_dir, &letters).unwrap();
         crate::sidecars::write_loot_upgrades(&config_dir, &upgrades).unwrap();
+        crate::sidecars::write_globals(&config_dir, &globals).unwrap();
+        crate::sidecars::write_hit_table(&config_dir, &hit_table).unwrap();
         assert!(config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
         assert!(config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
         assert!(config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
+        assert!(config_dir.join(crate::sidecars::GLOBALS_FILE).exists());
+        assert!(config_dir.join(crate::sidecars::HIT_TABLE_FILE).exists());
         assert!(!game.join("loot.zls").exists());
 
         crate::sidecars::write_creed_items(
@@ -4898,9 +5160,18 @@ mod tests {
             &sas_parser::sidecars::LootUpgradesFile::default(),
         )
         .unwrap();
+        crate::sidecars::write_globals(&config_dir, &sas_parser::sidecars::GlobalsFile::default())
+            .unwrap();
+        crate::sidecars::write_hit_table(
+            &config_dir,
+            &sas_parser::sidecars::HitTableFile::default(),
+        )
+        .unwrap();
         assert!(!config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
         assert!(!config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
+        assert!(!config_dir.join(crate::sidecars::GLOBALS_FILE).exists());
+        assert!(!config_dir.join(crate::sidecars::HIT_TABLE_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
