@@ -495,12 +495,19 @@ softcaps, heathPerLevel, healthPerVit, defensePerLevel, focusPerWill, staminaPer
 dropratePerWill, dropratePerLuck, loadPerEnd, maxLevel, upgrade toggles and MaxItemRank,
 Wounds_DamageRatio, Wounds_MaximumHP, Fatigue_StaminaRatio, Fatigue_MaxSP,
 StaminaCanGoNegative, run speed and roll thresholds, Melee_DamageRatio, Death_GoldLossRatio,
-respawn coordinates, the fall_Pain/fall_LedgePain/fall_GreaterPain ratios and
-items.DisableTwohandStaggerBoost. charAffixes feed the affix runtime and the three
+respawn coordinates, the fall_Pain/fall_LedgePain/fall_GreaterPain ratios,
+items.DisableTwohandStaggerBoost, items.DisableTwohandStrengthBoost,
+blockRules.BlockStaggerStaminaMultiplier and BlockBaseStaminaCost, the stamina regen and
+dodge/jump/blockjump/dart brand cost fields, charge Melee_StaggerRatio, Melee_StaggerBonus
+and Melee_ShieldBreakerPoiseBonus, Bow_BowsUseChargeup and Bow_DamageRatio,
+stagger.Stagger_KnockbackRatio and sanctuary RedPotions, BluePotions, CreedItemOne through
+CreedItemFour and NPCSanctuaryMultiplier. charAffixes feed the affix runtime and the three
 multiplicative flags select the affix stacking mode. Pending hooks:
-skillTree.ClassSkillsGiveStats, items.DisableTwohandStrengthBoost, block rules,
-dodge/jump/dart brand stamina costs, stamina regen constants, bow charge, charge stagger,
-stagger ratios, sanctuary counts and fall_DeathAltPain.
+skillTree.ClassSkillsGiveStats, BlockDamageAbsorbedByStamina, BlockStaminaDamageOverflowRatio,
+ShieldAddsDefense, BlockIsDirectional, ArmorBenefitsBlock, BlockStaminaRegenPause,
+Bow_ArrowDistanceRatio, Bow_BowAimDurationRatio, Melee_StaminaRatio, Stagger_DurationRatio,
+Stagger_BigHitPoiseRatio, Stagger_BigHitWeightRatio, stagger monster decay and duration
+rules and fall_DeathAltPain.
 
 ## rules/globals.json (schema version 1)
 
@@ -523,10 +530,15 @@ a field, and an empty group object removes the group.
 ```
 
 Runtime consumption in SaS1Resalter reloads at the main menu. Wired fields:
-defenseRules.ArmorDefenseDivisor for armor damage reduction and
-defenseRules.ArmorPoiseDivisor for shield poise. Pending hooks: damageRules variance and
-BuffsIgnoreBlock, UseEnemyEvade and MaxEvadeChance, staggerMonsterRules, defiledFlaskRules and
-the poison/fire/lightning/arcane damage rule groups.
+defenseRules.ArmorDefenseDivisor for armor damage reduction, ArmorPoiseDivisor for shield
+poise, UseEnemyEvade and MaxEvadeChance, damageRules UsePlayerWeaponVariance (±10 percent
+assumption), UseEnemyDamageVariance and EnemyAtkVariance_Val, defiledFlaskRules
+DefiledBonusDamageRatio and DefiledResistFactor, fireDamageRules FireBurstDamRatio_Val and
+FireDotRatio_Val, lightningDamageRules LitBurstDamRatio_Val, LitDotRatio_Val and
+LitDrainStaminaRatio_Val, poisonDamageRules.PoisonDotRatio_Val and staggerMonsterRules
+Stagger_EnemyPoiseBreakResetRatio and Stagger_EnemyKnockbackRatio. Pending hooks:
+BuffsIgnoreBlock, poison buildup/burst/duration, fire duration and bonus wounds, lightning
+duration, arcane damage rules and stagger monster reset decay time and duration ratio.
 
 ## rules/hitstable.json (schema version 1)
 
