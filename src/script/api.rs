@@ -186,6 +186,20 @@ pub fn arg_choices(function: &str, param: &str) -> Option<&'static [&'static str
     }
 }
 
+/// Check a literal string argument against the finite choices of an API parameter.
+/// Returns a warning message when the value is not recognized; non-choice parameters and
+/// functions return None.
+pub fn bad_literal_argument(function: &str, index: usize, value: &str) -> Option<String> {
+    let def = lookup(function)?;
+    let param = param_names(def).get(index).copied()?;
+    let choices = arg_choices(function, param)?;
+    if choices.iter().any(|choice| choice.eq_ignore_ascii_case(value)) {
+        None
+    } else {
+        Some(format!("{}: unknown {} '{}'", function, param, value))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +212,23 @@ mod tests {
         assert_eq!(arg_choices("damage_enemy", "element"), Some(elements()));
         assert!(arg_choices("spawn_effect", "kind").is_none());
         assert!(arg_choices("heal", "amount").is_none());
+    }
+
+    #[test]
+    fn bad_literal_argument_flags_unknown_choices() {
+        assert!(bad_literal_argument("spawn_projectile", 0, "fire_orb").is_none());
+        assert!(bad_literal_argument("spawn_projectile", 6, "fire").is_none());
+        assert!(bad_literal_argument("damage_area", 4, "arcane").is_none());
+        assert!(
+            bad_literal_argument("spawn_projectile", 0, "not_a_kind")
+                .unwrap()
+                .contains("unknown kind 'not_a_kind'")
+        );
+        assert!(
+            bad_literal_argument("damage_enemy", 2, "ice")
+                .unwrap()
+                .contains("unknown element 'ice'")
+        );
+        assert!(bad_literal_argument("play_sound", 0, "anything").is_none());
     }
 }

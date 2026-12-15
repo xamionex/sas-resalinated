@@ -125,6 +125,20 @@ fn validate_graph(
                                 ),
                             ));
                         }
+                        let params = api::param_names(func);
+                        for (index, _param) in params.iter().enumerate() {
+                            let port = format!("arg{}", index);
+                            if let Some(Expr::Str { value }) = node.inputs.get(&port) {
+                                if let Some(message) =
+                                    api::bad_literal_argument(&node.function, index, value)
+                                {
+                                    errors.push(ScriptError::new(
+                                        0,
+                                        format!("{}: {}", node_context, message),
+                                    ));
+                                }
+                            }
+                        }
                     }
                     None => errors.push(ScriptError::new(
                         0,

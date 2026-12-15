@@ -134,6 +134,19 @@ func burst(count, angle):
     }
 
     #[test]
+    fn validator_catches_unknown_projectile_kind_and_element() {
+        let script = parse_script(
+            "bad_assets",
+            "Bad Assets",
+            "event cast:\n  spawn_projectile(\"ice_orb\", 0, 0, 0, 10, 1, \"ice\")\n  damage_area(0, 0, 10, 1, \"arcane\")\n",
+        )
+        .unwrap();
+        let errors = validate_script(&script);
+        assert!(errors.iter().any(|e| e.message.contains("unknown kind 'ice_orb'")));
+        assert!(errors.iter().any(|e| e.message.contains("unknown element 'ice'")));
+    }
+
+    #[test]
     fn validator_catches_arity_and_void_in_expression() {
         let script = parse_script(
             "bad",

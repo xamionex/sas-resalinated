@@ -453,6 +453,28 @@ mod tests {
     }
 
     #[test]
+    fn missing_script_references_and_unique_names() {
+        let mut defs = SpellDefsFile::default();
+        defs.spells.insert(
+            "lit_bolt".into(),
+            SpellDef {
+                script_id: "missing_script".into(),
+                ..Default::default()
+            },
+        );
+        let scripts = SpellScriptsFile::default();
+        let missing = missing_script_references(&defs, &scripts);
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].contains("missing_script"));
+
+        let existing = ["custom_spell", "custom_spell_2"];
+        assert_eq!(
+            unique_name(existing.into_iter(), "custom_spell"),
+            "custom_spell_3"
+        );
+    }
+
+    #[test]
     fn custom_sas1_spell_appends_only() {
         use sas_parser::sas1::catalog::{LOOT_CATEGORIES, LootCatalog};
         let mut loot = LootCatalog {

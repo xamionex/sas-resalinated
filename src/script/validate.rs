@@ -210,6 +210,13 @@ impl<'a> Validator<'a> {
                         format!("'{}' does not return a value and cannot be used in an expression", name),
                     );
                 }
+                for (index, arg) in args.iter().enumerate() {
+                    if let Expr::Str { value } = arg {
+                        if let Some(message) = api::bad_literal_argument(name, index, value) {
+                            self.err(context, message);
+                        }
+                    }
+                }
             }
             None => {
                 self.err(context, format!("unknown function '{}'", name));
