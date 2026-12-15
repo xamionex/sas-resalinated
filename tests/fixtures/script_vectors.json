@@ -1,0 +1,2269 @@
+{
+  "cases": [
+    {
+      "event": "cast",
+      "expected_actions": [],
+      "expected_trace": [
+        "14",
+        "20",
+        "-2",
+        "10",
+        "true",
+        "\"yes\"",
+        "true",
+        "true",
+        "true"
+      ],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "arithmetic_and_logic",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0005",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "exec_out",
+              "to": "n0006",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "exec_out",
+              "to": "n0007",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0007",
+              "from_port": "exec_out",
+              "to": "n0008",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "exec_out",
+              "to": "n0009",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0009",
+              "from_port": "exec_out",
+              "to": "n0010",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 10,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "number",
+                    "value": 2.0
+                  },
+                  "op": "add",
+                  "right": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "number",
+                      "value": 3.0
+                    },
+                    "op": "mul",
+                    "right": {
+                      "kind": "number",
+                      "value": 4.0
+                    }
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "number",
+                      "value": 2.0
+                    },
+                    "op": "add",
+                    "right": {
+                      "kind": "number",
+                      "value": 3.0
+                    }
+                  },
+                  "op": "mul",
+                  "right": {
+                    "kind": "number",
+                    "value": 4.0
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "expr": {
+                      "kind": "number",
+                      "value": 5.0
+                    },
+                    "kind": "unary",
+                    "op": "neg"
+                  },
+                  "op": "add",
+                  "right": {
+                    "args": [
+                      {
+                        "expr": {
+                          "kind": "number",
+                          "value": 3.0
+                        },
+                        "kind": "unary",
+                        "op": "neg"
+                      }
+                    ],
+                    "kind": "call",
+                    "name": "abs"
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                970.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "number",
+                      "value": 12.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 0.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 10.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "clamp"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1290.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0006": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "number",
+                      "value": 2.0
+                    },
+                    "op": "lt",
+                    "right": {
+                      "kind": "number",
+                      "value": 3.0
+                    }
+                  },
+                  "op": "and",
+                  "right": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "number",
+                      "value": 4.0
+                    },
+                    "op": "ge",
+                    "right": {
+                      "kind": "number",
+                      "value": 4.0
+                    }
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0007": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "cond": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "number",
+                      "value": 3.0
+                    },
+                    "op": "eq",
+                    "right": {
+                      "kind": "number",
+                      "value": 3.0
+                    }
+                  },
+                  "else_expr": {
+                    "kind": "str",
+                    "value": "no"
+                  },
+                  "kind": "ternary",
+                  "then_expr": {
+                    "kind": "str",
+                    "value": "yes"
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0008": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "str",
+                    "value": "a"
+                  },
+                  "op": "eq",
+                  "right": {
+                    "kind": "str",
+                    "value": "a"
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2250.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0009": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "str",
+                    "value": "a"
+                  },
+                  "op": "ne",
+                  "right": {
+                    "kind": "str",
+                    "value": "b"
+                  }
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2570.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0010": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "expr": {
+                    "kind": "bool",
+                    "value": false
+                  },
+                  "kind": "unary",
+                  "op": "not"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2890.0,
+                40.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "arithmetic_and_logic",
+        "name": "arithmetic_and_logic",
+        "schema_version": 2
+      }
+    },
+    {
+      "event": "cast",
+      "expected_actions": [],
+      "expected_trace": [
+        "8",
+        "\"tick\"",
+        "\"tick\"",
+        "\"tick\"",
+        "16"
+      ],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "control_flow",
+      "script": {
+        "functions": {
+          "double": {
+            "graph": {
+              "links": [
+                {
+                  "from": "n0001",
+                  "from_port": "exec_out",
+                  "to": "n0002",
+                  "to_port": "exec_in"
+                }
+              ],
+              "next_id": 2,
+              "nodes": {
+                "n0001": {
+                  "branches": 0,
+                  "call_kind": "api",
+                  "function": "",
+                  "inputs": {},
+                  "kind": "function_entry",
+                  "pos": [
+                    40.0,
+                    40.0
+                  ],
+                  "variable": ""
+                },
+                "n0002": {
+                  "branches": 0,
+                  "call_kind": "api",
+                  "function": "",
+                  "inputs": {
+                    "value": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "ident",
+                        "name": "value"
+                      },
+                      "op": "mul",
+                      "right": {
+                        "kind": "number",
+                        "value": 2.0
+                      }
+                    }
+                  },
+                  "kind": "return",
+                  "pos": [
+                    330.0,
+                    40.0
+                  ],
+                  "variable": ""
+                }
+              }
+            },
+            "id": "double",
+            "name": "double",
+            "params": [
+              "value"
+            ]
+          }
+        },
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "body",
+              "to": "n0005",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "exec_out",
+              "to": "n0006",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "then0",
+              "to": "n0007",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "exec_out",
+              "to": "n0008",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "then0",
+              "to": "n0009",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "exec_out",
+              "to": "n0010",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0011",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0011",
+              "from_port": "exec_out",
+              "to": "n0012",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0012",
+              "from_port": "body",
+              "to": "n0013",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0012",
+              "from_port": "exec_out",
+              "to": "n0014",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 14,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "number",
+                  "value": 0.0
+                }
+              },
+              "kind": "let",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": "sum"
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "number",
+                  "value": 0.0
+                }
+              },
+              "kind": "let",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": "i"
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "cond": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "ident",
+                    "name": "i"
+                  },
+                  "op": "lt",
+                  "right": {
+                    "kind": "number",
+                    "value": 6.0
+                  }
+                }
+              },
+              "kind": "while",
+              "pos": [
+                970.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "number",
+                  "value": 1.0
+                }
+              },
+              "kind": "change",
+              "pos": [
+                970.0,
+                220.0
+              ],
+              "variable": "i"
+            },
+            "n0006": {
+              "branches": 1,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "cond0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "ident",
+                    "name": "i"
+                  },
+                  "op": "eq",
+                  "right": {
+                    "kind": "number",
+                    "value": 2.0
+                  }
+                }
+              },
+              "kind": "if",
+              "pos": [
+                1290.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0007": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "continue",
+              "pos": [
+                1290.0,
+                560.0
+              ],
+              "variable": ""
+            },
+            "n0008": {
+              "branches": 1,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "cond0": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "ident",
+                    "name": "i"
+                  },
+                  "op": "eq",
+                  "right": {
+                    "kind": "number",
+                    "value": 5.0
+                  }
+                }
+              },
+              "kind": "if",
+              "pos": [
+                1610.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0009": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "break",
+              "pos": [
+                1610.0,
+                560.0
+              ],
+              "variable": ""
+            },
+            "n0010": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "ident",
+                  "name": "i"
+                }
+              },
+              "kind": "change",
+              "pos": [
+                1930.0,
+                220.0
+              ],
+              "variable": "sum"
+            },
+            "n0011": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "ident",
+                  "name": "sum"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1290.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0012": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "count": {
+                  "kind": "number",
+                  "value": 3.0
+                }
+              },
+              "kind": "repeat",
+              "pos": [
+                1610.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0013": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "tick"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0014": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "sum"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "double"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                40.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "control_flow",
+        "name": "control_flow",
+        "schema_version": 2
+      }
+    },
+    {
+      "event": "cast",
+      "expected_actions": [],
+      "expected_trace": [
+        "3",
+        "20",
+        "1",
+        "true",
+        "100",
+        "0",
+        "100",
+        "2",
+        "true",
+        "-60",
+        "20",
+        "50",
+        "100",
+        "45",
+        "5"
+      ],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "lists_and_enemies",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0005",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "body",
+              "to": "n0006",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "exec_out",
+              "to": "n0007",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0007",
+              "from_port": "exec_out",
+              "to": "n0008",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "exec_out",
+              "to": "n0009",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0009",
+              "from_port": "exec_out",
+              "to": "n0010",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "exec_out",
+              "to": "n0011",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0011",
+              "from_port": "exec_out",
+              "to": "n0012",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0012",
+              "from_port": "exec_out",
+              "to": "n0013",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 13,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "items": [
+                    {
+                      "kind": "number",
+                      "value": 10.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 20.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 30.0
+                    }
+                  ],
+                  "kind": "list"
+                }
+              },
+              "kind": "let",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": "items"
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "items"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "list_len"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "items"
+                    },
+                    {
+                      "kind": "number",
+                      "value": 1.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "list_get"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                970.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "list": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "enemy_list"
+                }
+              },
+              "kind": "for_each",
+              "pos": [
+                1290.0,
+                40.0
+              ],
+              "variable": "id"
+            },
+            "n0006": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "ident",
+                  "name": "id"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1290.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0007": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "id"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "enemy_alive"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0008": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "id"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "enemy_x"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0009": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "id"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "enemy_y"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2250.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0010": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "ident",
+                      "name": "id"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "enemy_hp"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2570.0,
+                220.0
+              ],
+              "variable": ""
+            },
+            "n0011": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "number",
+                      "value": 1.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "enemy_distance"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0012": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "number",
+                      "value": 0.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 0.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 1.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 1.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "angle_to"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0013": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [
+                    {
+                      "kind": "number",
+                      "value": 0.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 0.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 3.0
+                    },
+                    {
+                      "kind": "number",
+                      "value": 4.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "dist"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2250.0,
+                40.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "lists_and_enemies",
+        "name": "lists_and_enemies",
+        "schema_version": 2
+      }
+    },
+    {
+      "event": "cast",
+      "expected_actions": [
+        {
+          "args": [
+            0.5
+          ],
+          "name": "wait"
+        }
+      ],
+      "expected_trace": [
+        "0",
+        "0",
+        "0",
+        "-40",
+        "100",
+        "50",
+        "50",
+        "1",
+        "0",
+        "0.5"
+      ],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "queries_and_wait",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0005",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "exec_out",
+              "to": "n0006",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "exec_out",
+              "to": "n0007",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0007",
+              "from_port": "exec_out",
+              "to": "n0008",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "exec_out",
+              "to": "n0009",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0009",
+              "from_port": "exec_out",
+              "to": "n0010",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0010",
+              "from_port": "exec_out",
+              "to": "n0011",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0011",
+              "from_port": "exec_out",
+              "to": "n0012",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 12,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_x"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_y"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "cast_x"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                970.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "cast_y"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1290.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0006": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_hp"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0007": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_mp"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0008": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_sp"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2250.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0009": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "self_facing"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2570.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0010": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "aim_angle"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2890.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0011": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "seconds": {
+                  "kind": "number",
+                  "value": 0.5
+                }
+              },
+              "kind": "wait",
+              "pos": [
+                3210.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0012": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "time"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                3530.0,
+                40.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "queries_and_wait",
+        "name": "queries_and_wait",
+        "schema_version": 2
+      }
+    },
+    {
+      "event": "cast",
+      "expected_actions": [
+        {
+          "args": [
+            "fire_orb",
+            10.0,
+            20.0,
+            45.0,
+            600.0,
+            20.0,
+            "fire"
+          ],
+          "name": "spawn_projectile"
+        },
+        {
+          "args": [
+            "spark",
+            1.0,
+            2.0,
+            90.0,
+            1.5
+          ],
+          "name": "spawn_effect"
+        },
+        {
+          "args": [
+            25.0
+          ],
+          "name": "heal"
+        },
+        {
+          "args": [
+            3.0,
+            4.0
+          ],
+          "name": "apply_buff"
+        },
+        {
+          "args": [
+            5.0,
+            6.0
+          ],
+          "name": "teleport"
+        },
+        {
+          "args": [
+            180.0,
+            300.0
+          ],
+          "name": "dash"
+        },
+        {
+          "args": [
+            2.0
+          ],
+          "name": "set_cooldown"
+        },
+        {
+          "args": [],
+          "name": "cancel_spell"
+        },
+        {
+          "args": [
+            "heal"
+          ],
+          "name": "play_sound"
+        },
+        {
+          "args": [
+            1.0,
+            2.0,
+            30.0,
+            12.0,
+            "holy"
+          ],
+          "name": "damage_area"
+        },
+        {
+          "args": [
+            1.0,
+            5.0,
+            "arcane"
+          ],
+          "name": "damage_enemy"
+        }
+      ],
+      "expected_trace": [],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "cast_actions",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0005",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0005",
+              "from_port": "exec_out",
+              "to": "n0006",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0006",
+              "from_port": "exec_out",
+              "to": "n0007",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0007",
+              "from_port": "exec_out",
+              "to": "n0008",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0008",
+              "from_port": "exec_out",
+              "to": "n0009",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0009",
+              "from_port": "exec_out",
+              "to": "n0010",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0010",
+              "from_port": "exec_out",
+              "to": "n0011",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0011",
+              "from_port": "exec_out",
+              "to": "n0012",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 12,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "spawn_projectile",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "fire_orb"
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 10.0
+                },
+                "arg2": {
+                  "kind": "number",
+                  "value": 20.0
+                },
+                "arg3": {
+                  "kind": "number",
+                  "value": 45.0
+                },
+                "arg4": {
+                  "kind": "number",
+                  "value": 600.0
+                },
+                "arg5": {
+                  "kind": "number",
+                  "value": 20.0
+                },
+                "arg6": {
+                  "kind": "str",
+                  "value": "fire"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "spawn_effect",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "spark"
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 1.0
+                },
+                "arg2": {
+                  "kind": "number",
+                  "value": 2.0
+                },
+                "arg3": {
+                  "kind": "number",
+                  "value": 90.0
+                },
+                "arg4": {
+                  "kind": "number",
+                  "value": 1.5
+                }
+              },
+              "kind": "call",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "heal",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 25.0
+                }
+              },
+              "kind": "call",
+              "pos": [
+                970.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "apply_buff",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 3.0
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 4.0
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1290.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0006": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "teleport",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 5.0
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 6.0
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1610.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0007": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "dash",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 180.0
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 300.0
+                }
+              },
+              "kind": "call",
+              "pos": [
+                1930.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0008": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "set_cooldown",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 2.0
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2250.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0009": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "cancel_spell",
+              "inputs": {},
+              "kind": "call",
+              "pos": [
+                2570.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0010": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "play_sound",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "heal"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                2890.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0011": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "damage_area",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 1.0
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 2.0
+                },
+                "arg2": {
+                  "kind": "number",
+                  "value": 30.0
+                },
+                "arg3": {
+                  "kind": "number",
+                  "value": 12.0
+                },
+                "arg4": {
+                  "kind": "str",
+                  "value": "holy"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                3210.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0012": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "damage_enemy",
+              "inputs": {
+                "arg0": {
+                  "kind": "number",
+                  "value": 1.0
+                },
+                "arg1": {
+                  "kind": "number",
+                  "value": 5.0
+                },
+                "arg2": {
+                  "kind": "str",
+                  "value": "arcane"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                3530.0,
+                40.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "cast_actions",
+        "name": "cast_actions",
+        "schema_version": 2
+      }
+    },
+    {
+      "event": "hit",
+      "expected_actions": [],
+      "expected_trace": [
+        "\"hit\"",
+        "-1"
+      ],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "hit_event",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "exec_out",
+              "to": "n0004",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0004",
+              "from_port": "exec_out",
+              "to": "n0005",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 5,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "cast"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_hit",
+              "pos": [
+                40.0,
+                280.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "kind": "str",
+                  "value": "hit"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                330.0,
+                280.0
+              ],
+              "variable": ""
+            },
+            "n0005": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "debug",
+              "inputs": {
+                "arg0": {
+                  "args": [],
+                  "kind": "call",
+                  "name": "hit_target"
+                }
+              },
+              "kind": "call",
+              "pos": [
+                650.0,
+                280.0
+              ],
+              "variable": ""
+            }
+          }
+        },
+        "id": "hit_event",
+        "name": "hit_event",
+        "schema_version": 2
+      }
+    },
+    {
+      "error_contains": "step limit of 40",
+      "event": "cast",
+      "expected_actions": [],
+      "expected_trace": [],
+      "max_depth": 64,
+      "max_steps": 40,
+      "name": "step_budget",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0002",
+              "from_port": "exec_out",
+              "to": "n0003",
+              "to_port": "exec_in"
+            },
+            {
+              "from": "n0003",
+              "from_port": "body",
+              "to": "n0004",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 4,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "number",
+                  "value": 0.0
+                }
+              },
+              "kind": "let",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": "i"
+            },
+            "n0003": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "cond": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "ident",
+                    "name": "i"
+                  },
+                  "op": "lt",
+                  "right": {
+                    "kind": "number",
+                    "value": 100.0
+                  }
+                }
+              },
+              "kind": "while",
+              "pos": [
+                650.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0004": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "kind": "number",
+                  "value": 1.0
+                }
+              },
+              "kind": "change",
+              "pos": [
+                650.0,
+                220.0
+              ],
+              "variable": "i"
+            }
+          }
+        },
+        "id": "step_budget",
+        "name": "step_budget",
+        "schema_version": 2
+      }
+    },
+    {
+      "error_contains": "unknown function 'nope'",
+      "event": "cast",
+      "expected_actions": [],
+      "expected_trace": [],
+      "max_depth": 64,
+      "max_steps": 100000,
+      "name": "unknown_function",
+      "script": {
+        "functions": {},
+        "graph": {
+          "links": [
+            {
+              "from": "n0001",
+              "from_port": "exec_out",
+              "to": "n0002",
+              "to_port": "exec_in"
+            }
+          ],
+          "next_id": 2,
+          "nodes": {
+            "n0001": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {},
+              "kind": "event_cast",
+              "pos": [
+                40.0,
+                40.0
+              ],
+              "variable": ""
+            },
+            "n0002": {
+              "branches": 0,
+              "call_kind": "api",
+              "function": "",
+              "inputs": {
+                "value": {
+                  "args": [
+                    {
+                      "kind": "number",
+                      "value": 1.0
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "nope"
+                }
+              },
+              "kind": "let",
+              "pos": [
+                330.0,
+                40.0
+              ],
+              "variable": "x"
+            }
+          }
+        },
+        "id": "unknown_function",
+        "name": "unknown_function",
+        "schema_version": 2
+      }
+    }
+  ]
+}
