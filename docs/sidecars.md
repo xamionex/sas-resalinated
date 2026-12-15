@@ -307,6 +307,17 @@ files are removed from the loader config on Apply. Loaders parse and cache both 
 from `textures/`, redraw active sheets in the additive particle pass, and keep previous valid
 data on parse errors.
 
+## Shared sidecar contract (P0)
+
+All sidecars share `schema_version` 1, deterministic key ordering, tolerant parsing, per-file
+error logging, previous-valid fallback and main-menu hot reload. `sas-parser::sidecars` holds the
+shared serde models and frozen fixture `tests/fixtures/sidecar_contract.json` for `value_expr`,
+`item_ext`, `charactersheet` (group map), `globals`, `hitstable` (trigger rows),
+`creeditems`, `letterscaling`, `lootupgrades`, `randomizer` and map sidecar metadata.
+Preset and Apply plumbing uses a shared ordered registry: later enabled presets merge per key,
+empty objects remove earlier entries, disabled presets are excluded, stale deployed files are
+removed, and sidecars without a dedicated editor are round-tripped through presets unchanged.
+
 ## Planned sidecars (later phases)
 
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.

@@ -1560,6 +1560,96 @@ impl ResalinatedApp {
         Ok(())
     }
 
+    /// Planned sidecar files that flow through presets and Apply. Relative path is both the
+    /// preset path and the loader config path.
+    const GENERIC_SIDECARS: [&'static str; 8] = [
+        "item_ext.json",
+        "rules/charactersheet.json",
+        "rules/globals.json",
+        "rules/hitstable.json",
+        "rules/creeditems.json",
+        "rules/letterscaling.json",
+        "rules/lootupgrades.json",
+        "randomizer.json",
+    ];
+
+    fn merge_generic_value(base: &mut serde_json::Value, overlay: &serde_json::Value) {
+        if let (serde_json::Value::Object(base_obj), serde_json::Value::Object(overlay_obj)) =
+            (&mut *base, overlay)
+        {
+            for (key, value) in overlay_obj {
+                let empty = value.is_null()
+                    || value.as_object().is_some_and(|object| object.is_empty())
+                    || value.as_array().is_some_and(|array| array.is_empty());
+                if empty {
+                    base_obj.remove(key);
+                } else {
+                    let entry = base_obj
+                        .entry(key.clone())
+                        .or_insert_with(|| serde_json::Value::Object(Default::default()));
+                    if entry.is_object() && value.is_object() {
+                        Self::merge_generic_value(entry, value);
+                    } else {
+                        *entry = value.clone();
+                    }
+                }
+            }
+        } else {
+            *base = overlay.clone();
+        }
+    }
+
+    fn merged_generic_sidecars(&self) -> Result<BTreeMap<String, serde_json::Value>, String> {
+        let mut merged: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            for path in Self::GENERIC_SIDECARS {
+                if let Some(data) = self.preset_manager.get_preset_file(folder, path) {
+                    if data.iter().all(|b| b.is_ascii_whitespace()) {
+                        continue;
+                    }
+                    let overlay: serde_json::Value = serde_json::from_slice(&data)
+                        .map_err(|e| format!("Invalid {} in '{}': {}", path, folder, e))?;
+                    let entry = merged
+                        .entry(path.to_string())
+                        .or_insert_with(|| serde_json::Value::Object(Default::default()));
+                    Self::merge_generic_value(entry, &overlay);
+                }
+            }
+        }
+        merged.retain(|_, value| {
+            !value.is_null()
+                && !value.as_object().is_some_and(|object| object.is_empty())
+                && !value.as_array().is_some_and(|array| array.is_empty())
+        });
+        Ok(merged)
+    }
+
+    fn write_generic_sidecars(
+        &self,
+        config_dir: &Path,
+        sidecars: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        for path in Self::GENERIC_SIDECARS {
+            let dest = config_dir.join(path);
+            match sidecars.get(path) {
+                Some(value) if !value.is_null() => {
+                    if let Some(parent) = dest.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    let data = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+                    std::fs::write(&dest, data).map_err(|e| e.to_string())?;
+                }
+                _ => {
+                    let _ = std::fs::remove_file(&dest);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn load_spell_sidecars_from_preset(&mut self, folder_name: &str) {
         self.spell_editor.open = false;
         self.spell_editor.snapshot = None;
@@ -2383,6 +2473,18 @@ impl ResalinatedApp {
             }
         }
 
+        match self.merged_generic_sidecars() {
+            Ok(sidecars) => {
+                if let Some(root) = self.sas1.root.clone() {
+                    let config_dir = crate::sas1_resalinated::loader_root(&root);
+                    if let Err(error) = self.write_generic_sidecars(&config_dir, &sidecars) {
+                        self.error_message = Some(format!("Failed to write sidecars: {error}"));
+                    }
+                }
+            }
+            Err(error) => self.error_message = Some(format!("Failed to merge sidecars: {error}")),
+        }
+
         let mut merged_charclasses = crate::charclass::CharacterClassesFile::default();
         for folder_name in self.preset_manager.enabled_presets().to_vec() {
             if folder_name == "Vanilla (Base)" {
@@ -2586,6 +2688,18 @@ impl ResalinatedApp {
             Err(error) => {
                 self.error_message = Some(format!("Failed to merge spell assets: {error}"));
             }
+        }
+
+        match self.merged_generic_sidecars() {
+            Ok(sidecars) => {
+                if let Some(gp) = self.game_path.clone() {
+                    let config_dir = gp.join("BepInEx/config/amione.SaS2Resalter");
+                    if let Err(error) = self.write_generic_sidecars(&config_dir, &sidecars) {
+                        self.error_message = Some(format!("Failed to write sidecars: {error}"));
+                    }
+                }
+            }
+            Err(error) => self.error_message = Some(format!("Failed to merge sidecars: {error}")),
         }
 
         let mut merged_charclasses = sas_parser::charclass_sas2::Sas2CharacterClassesFile::default();
@@ -4360,6 +4474,63 @@ mod tests {
         .unwrap();
         assert!(!config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL).exists());
         assert!(!config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generic_sidecars_merge_apply_and_leave_game_data_untouched() {
+        let dir = std::env::temp_dir().join(format!(
+            "resalinated-p0-sidecars-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("Loot/data")).unwrap();
+        let loot_file = game.join("Loot/data/loot.zls");
+        let loot_bytes = b"vanilla loot bytes".to_vec();
+        std::fs::write(&loot_file, &loot_bytes).unwrap();
+        let before = std::fs::read(&loot_file).unwrap();
+
+        let presets = dir.join("presets");
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.active_game = Some(Game::Sas2);
+        app.game_path = Some(game.clone());
+        app.preset_manager = PresetManager::new_at(Game::Sas2, presets.clone());
+
+        let p1 = serde_json::json!({
+            "schema_version": 1,
+            "groups": { "charStats": { "baseHP": 100, "dropRate": 1.0 } }
+        });
+        let p2 = serde_json::json!({
+            "schema_version": 1,
+            "groups": { "charStats": { "baseHP": 120 } }
+        });
+        app.preset_manager
+            .save_preset_file("P1", "rules/charactersheet.json", &serde_json::to_vec(&p1).unwrap())
+            .unwrap();
+        app.preset_manager.enable_preset("P1");
+        app.preset_manager
+            .save_preset_file("P2", "rules/charactersheet.json", &serde_json::to_vec(&p2).unwrap())
+            .unwrap();
+        app.preset_manager.enable_preset("P2");
+        app.preset_manager
+            .save_preset_file("P3", "rules/globals.json", &serde_json::to_vec(&serde_json::json!({"schema_version":1,"groups":{"x":1}})).unwrap())
+            .unwrap();
+
+        let merged = app.merged_generic_sidecars().unwrap();
+        let sheet = &merged["rules/charactersheet.json"];
+        assert_eq!(sheet["groups"]["charStats"]["baseHP"], 120);
+        assert_eq!(sheet["groups"]["charStats"]["dropRate"], 1.0);
+        assert!(!merged.contains_key("rules/globals.json"));
+
+        let config_dir = game.join("BepInEx/config/amione.SaS2Resalter");
+        app.write_generic_sidecars(&config_dir, &merged).unwrap();
+        assert!(config_dir.join("rules/charactersheet.json").exists());
+        assert!(!config_dir.join("rules/globals.json").exists());
+        assert_eq!(std::fs::read(&loot_file).unwrap(), before);
+
+        app.write_generic_sidecars(&config_dir, &BTreeMap::new()).unwrap();
+        assert!(!config_dir.join("rules/charactersheet.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
