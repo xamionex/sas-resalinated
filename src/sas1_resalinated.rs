@@ -502,6 +502,140 @@ pub fn is_upgrade_material(def: &sas_parser::sas1::LootDef) -> bool {
     def.flags <= 3 || def.flags >= CUSTOM_MATERIAL_FLAG_BASE
 }
 
+/// Human-readable material family label for the upgrade group editor.
+pub fn material_type_name(material_type: i32) -> &'static str {
+    match material_type {
+        0 => "Charred (red)",
+        1 => "Frozen (blue)",
+        2 => "Soldier (white)",
+        4 => "Drowned (drowning)",
+        6 => "Beastly (beast)",
+        _ => "Unknown family",
+    }
+}
+
+fn canonical_group_family(name: &str) -> Option<i32> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "soldier" => Some(2),
+        "drowned" => Some(4),
+        "charred" => Some(0),
+        "frozen" => Some(1),
+        "beast" => Some(6),
+        _ => None,
+    }
+}
+
+/// Expand named Loot Upgrades groups into per-item rules. Explicit per-item rules win.
+/// Returns warnings for groups or materials that cannot be resolved.
+pub fn expand_loot_upgrade_groups(
+    loot: &LootCatalog,
+    upgrades: &sas_parser::sidecars::LootUpgradesFile,
+    rules: &mut BTreeMap<String, UpgradeRule>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let Some(materials) = loot.categories.get(7) else {
+        if !upgrades.groups.is_empty() {
+            warnings.push("The loot catalog has no category 7 materials.".to_string());
+        }
+        return warnings;
+    };
+    let canonical = ["soldier", "drowned", "charred", "frozen", "beast"];
+    let mut ordered: Vec<(&String, &sas_parser::sidecars::LootUpgradeGroup)> =
+        upgrades.groups.iter().collect();
+    ordered.sort_by_key(|(name, _)| {
+        let lower = name.to_ascii_lowercase();
+        canonical
+            .iter()
+            .position(|candidate| *candidate == lower)
+            .unwrap_or(canonical.len())
+    });
+    for (group_name, group) in ordered {
+        if group.materials.is_empty() {
+            continue;
+        }
+        let mut family: Option<i32> = None;
+        let mut levels = Vec::with_capacity(group.materials.len());
+        let mut invalid = false;
+        for (level, entry) in group.materials.iter().enumerate() {
+            let Some(material) = materials.items.iter().find(|def| def.name == entry.name) else {
+                warnings.push(format!(
+                    "group '{group_name}' level {level}: material '{}' not found",
+                    entry.name
+                ));
+                invalid = true;
+                break;
+            };
+            if material.name.chars().any(char::is_whitespace) {
+                warnings.push(format!(
+                    "group '{group_name}' level {level}: material name cannot contain spaces"
+                ));
+                invalid = true;
+                break;
+            }
+            match family {
+                None => family = Some(material.loot_type),
+                Some(expected) if expected != material.loot_type => {
+                    warnings.push(format!(
+                        "group '{group_name}' level {level}: material '{}' uses type {}, expected {}",
+                        material.name, material.loot_type, expected
+                    ));
+                    invalid = true;
+                    break;
+                }
+                _ => {}
+            }
+            levels.push(UpgradeLevelRule {
+                material: material.name.clone(),
+                count: entry.req_count.max(0),
+                salt: entry.salt_cost.max(0),
+            });
+        }
+        if invalid {
+            continue;
+        }
+        let Some(family) = family else {
+            continue;
+        };
+        if let Some(expected) = canonical_group_family(group_name)
+            && expected != family
+        {
+            warnings.push(format!(
+                "group '{group_name}' materials use type {family}, expected {expected} for that group name"
+            ));
+            continue;
+        }
+        let explicit_targets: Vec<String> = group
+            .items
+            .iter()
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+        let targets: Vec<String> = if !explicit_targets.is_empty() {
+            explicit_targets
+        } else {
+            loot.categories
+                .iter()
+                .take(3)
+                .flat_map(|category| category.items.iter())
+                .filter(|def| upgrade_material_type(def.upgrade) == family)
+                .map(|def| def.name.clone())
+                .collect()
+        };
+        for target in targets {
+            if rules.contains_key(&target) {
+                continue;
+            }
+            rules.insert(
+                target,
+                UpgradeRule {
+                    levels: levels.clone(),
+                },
+            );
+        }
+    }
+    warnings
+}
+
 /// Build the default seven-level rule for an item from the current loot catalog.
 /// Returns None when the item is missing or a family material is missing.
 pub fn default_upgrade_rule(loot: &LootCatalog, item_name: &str) -> Option<UpgradeRule> {
@@ -614,16 +748,15 @@ pub fn upgrade_rules_text(
             ));
             continue;
         }
+        if rule.levels.is_empty() {
+            warnings.push(format!("{item_name}: upgrade rule has no levels"));
+            continue;
+        }
         let family_type = upgrade_material_type(def.upgrade);
         let mut material_type: Option<i32> = None;
         let mut level_lines = Vec::new();
         let mut invalid = false;
-        for level in 0..7 {
-            let Some(entry) = rule.levels.get(level) else {
-                warnings.push(format!("{item_name}: level {level} is missing"));
-                invalid = true;
-                break;
-            };
+        for (level, entry) in rule.levels.iter().enumerate() {
             let Some(material) = loot
                 .categories
                 .get(7)
@@ -1774,6 +1907,84 @@ mod tests {
         assert_eq!(rule.levels[0].material, "white_nova");
         assert_eq!(rule.levels[0].count, 9);
         assert_eq!(rule.levels[0].salt, 9);
+    }
+
+    #[test]
+    fn upgrade_rules_text_writes_arbitrary_level_counts() {
+        let mut loot = catalog_with(vec![(0, "sword_a")]);
+        category7_material(&mut loot, "white_spark", 2, 0);
+        category7_material(&mut loot, "white_flame", 2, 1);
+        let levels = (0..9)
+            .map(|level| UpgradeLevelRule {
+                material: if level % 2 == 0 {
+                    "white_spark"
+                } else {
+                    "white_flame"
+                }
+                .into(),
+                count: level + 1,
+                salt: 100 * (level + 1),
+            })
+            .collect();
+        let mut rules = BTreeMap::new();
+        rules.insert("sword_a".into(), UpgradeRule { levels });
+        let (text, warnings) = upgrade_rules_text(&loot, &rules);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("L 8 0 9 900\n"), "{text}");
+    }
+
+    #[test]
+    fn loot_upgrade_groups_expand_to_family_items_with_explicit_rules_winning() {
+        let mut loot = catalog_with(vec![(0, "sword_a"), (0, "sword_b"), (1, "shield_a")]);
+        loot.categories[0].items[0].upgrade = 0;
+        loot.categories[0].items[1].upgrade = 0;
+        loot.categories[1].items[0].upgrade = 4;
+        category7_material(&mut loot, "white_spark", 2, 0);
+        category7_material(&mut loot, "white_nova", 2, 3);
+        category7_material(&mut loot, "blue_spark", 1, 0);
+        let mut upgrades = sas_parser::sidecars::LootUpgradesFile::default();
+        upgrades.groups.insert(
+            "soldier".into(),
+            sas_parser::sidecars::LootUpgradeGroup {
+                materials: vec![
+                    sas_parser::sidecars::LootUpgradeMaterial {
+                        name: "white_spark".into(),
+                        req_count: 1,
+                        salt_cost: 250,
+                    },
+                    sas_parser::sidecars::LootUpgradeMaterial {
+                        name: "white_nova".into(),
+                        req_count: 3,
+                        salt_cost: 9000,
+                    },
+                ],
+                items: Vec::new(),
+            },
+        );
+        let mut rules = BTreeMap::new();
+        let mut explicit = UpgradeRule {
+            levels: vec![UpgradeLevelRule {
+                material: "white_nova".into(),
+                count: 1,
+                salt: 1,
+            }],
+        };
+        explicit.levels.push(UpgradeLevelRule {
+            material: "white_nova".into(),
+            count: 2,
+            salt: 2,
+        });
+        rules.insert("sword_a".into(), explicit);
+        let warnings = expand_loot_upgrade_groups(&loot, &upgrades, &mut rules);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(rules["sword_a"].levels.len(), 2);
+        assert_eq!(rules["sword_a"].levels[0].count, 1);
+        let generated = &rules["sword_b"];
+        assert_eq!(generated.levels.len(), 2);
+        assert_eq!(generated.levels[1].material, "white_nova");
+        assert_eq!(generated.levels[1].count, 3);
+        assert_eq!(generated.levels[1].salt, 9000);
+        assert!(!rules.contains_key("shield_a"));
     }
 
     #[test]

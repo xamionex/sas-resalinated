@@ -12,8 +12,8 @@ use crate::config::{
 use crate::magic_slot::MagicSlotOverrides;
 use crate::preset::{PresetManager, PresetMeta, guid_folder_name};
 use crate::tabs::{
-    Tab, animations, artifacts, hazeburnt_spawns, images, items, manager, monsters, preset_info,
-    projectiles, shop, talismans, textures,
+    Tab, animations, artifacts, creed_items, hazeburnt_spawns, helpers, images, items, manager,
+    monsters, preset_info, projectiles, shop, talismans, textures,
 };
 use eframe::egui;
 use rfd::FileDialog;
@@ -348,6 +348,10 @@ pub struct ResalinatedApp {
     pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
+    pub creed_items: sas_parser::sidecars::CreedItemsFile,
+    pub letter_scaling: sas_parser::sidecars::LetterScalingFile,
+    pub loot_upgrades: sas_parser::sidecars::LootUpgradesFile,
+    pub helpers_ui: crate::tabs::helpers::HelpersUi,
 }
 
 impl ResalinatedApp {
@@ -497,6 +501,10 @@ impl ResalinatedApp {
             charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
+            creed_items: sas_parser::sidecars::CreedItemsFile::default(),
+            letter_scaling: sas_parser::sidecars::LetterScalingFile::default(),
+            loot_upgrades: sas_parser::sidecars::LootUpgradesFile::default(),
+            helpers_ui: crate::tabs::helpers::HelpersUi::default(),
         };
 
         // Load catalogs immediately if we already have a game path stored
@@ -554,6 +562,10 @@ impl ResalinatedApp {
         self.charclasses = Default::default();
         self.charclasses_sas2 = Default::default();
         self.charclasses_ui = Default::default();
+        self.creed_items = Default::default();
+        self.letter_scaling = Default::default();
+        self.loot_upgrades = Default::default();
+        self.helpers_ui = Default::default();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
@@ -1562,14 +1574,11 @@ impl ResalinatedApp {
 
     /// Planned sidecar files that flow through presets and Apply. Relative path is both the
     /// preset path and the loader config path.
-    const GENERIC_SIDECARS: [&'static str; 8] = [
+    const GENERIC_SIDECARS: [&'static str; 5] = [
         "item_ext.json",
         "rules/charactersheet.json",
         "rules/globals.json",
         "rules/hitstable.json",
-        "rules/creeditems.json",
-        "rules/letterscaling.json",
-        "rules/lootupgrades.json",
         "randomizer.json",
     ];
 
@@ -1648,6 +1657,93 @@ impl ResalinatedApp {
             }
         }
         Ok(())
+    }
+
+    fn merged_creed_items(&self) -> Result<sas_parser::sidecars::CreedItemsFile, String> {
+        let mut merged = sas_parser::sidecars::CreedItemsFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::CREED_ITEMS_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::CreedItemsFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::CREED_ITEMS_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_creed_items(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_letter_scaling(&self) -> Result<sas_parser::sidecars::LetterScalingFile, String> {
+        let mut merged = sas_parser::sidecars::LetterScalingFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::LETTER_SCALING_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::LetterScalingFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::LETTER_SCALING_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_letter_scaling(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_loot_upgrades(&self) -> Result<sas_parser::sidecars::LootUpgradesFile, String> {
+        let mut merged = sas_parser::sidecars::LootUpgradesFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self
+                .preset_manager
+                .get_preset_file(folder, crate::sidecars::LOOT_UPGRADES_FILE)
+            else {
+                continue;
+            };
+            if data.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: sas_parser::sidecars::LootUpgradesFile = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    format!(
+                        "Invalid {} in '{}': {}",
+                        crate::sidecars::LOOT_UPGRADES_FILE,
+                        folder,
+                        e
+                    )
+                })?;
+            crate::sidecars::merge_loot_upgrades(&mut merged, &overlay);
+        }
+        Ok(merged)
     }
 
     fn load_spell_sidecars_from_preset(&mut self, folder_name: &str) {
@@ -2000,6 +2096,54 @@ impl ResalinatedApp {
                 .ok()
             })
             .unwrap_or_default();
+        self.creed_items = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::CREED_ITEMS_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load creed items: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.letter_scaling = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::LETTER_SCALING_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load letter scaling: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
+        self.loot_upgrades = match self
+            .preset_manager
+            .get_preset_file(folder_name, crate::sidecars::LOOT_UPGRADES_FILE)
+        {
+            Some(data) if !data.iter().all(|b| b.is_ascii_whitespace()) => {
+                match serde_json::from_slice(&data) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        self.error_message =
+                            Some(format!("Failed to load loot upgrades: {error}"));
+                        Default::default()
+                    }
+                }
+            }
+            _ => Default::default(),
+        };
         let mut dialog = self.sas1.vanilla_dialog.clone();
         if let Some(data) = self
             .preset_manager
@@ -2106,6 +2250,27 @@ impl ResalinatedApp {
             .map_err(|e| format!("Failed to save upgrade rules: {e}"))?;
         self.preset_manager
             .save_preset_file(folder_name, "upgrade_rules.json", &rules_bytes)?;
+        let creed_bytes = serde_json::to_vec_pretty(&self.creed_items)
+            .map_err(|e| format!("Failed to save creed items: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::CREED_ITEMS_FILE,
+            &creed_bytes,
+        )?;
+        let letter_bytes = serde_json::to_vec_pretty(&self.letter_scaling)
+            .map_err(|e| format!("Failed to save letter scaling: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::LETTER_SCALING_FILE,
+            &letter_bytes,
+        )?;
+        let loot_upgrades_bytes = serde_json::to_vec_pretty(&self.loot_upgrades)
+            .map_err(|e| format!("Failed to save loot upgrades: {e}"))?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            crate::sidecars::LOOT_UPGRADES_FILE,
+            &loot_upgrades_bytes,
+        )?;
         let spell_defs_bytes = serde_json::to_vec_pretty(&self.spell_defs)
             .map_err(|e| format!("Failed to save spell definitions: {e}"))?;
         self.preset_manager.save_preset_file(
@@ -2289,28 +2454,87 @@ impl ResalinatedApp {
             self.error_message = Some(error);
             return;
         }
+        let merged_creed_items = match self.merged_creed_items() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge creed items: {error}"));
+                Default::default()
+            }
+        };
+        let merged_letter_scaling = match self.merged_letter_scaling() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge letter scaling: {error}"));
+                Default::default()
+            }
+        };
+        let merged_loot_upgrades = match self.merged_loot_upgrades() {
+            Ok(file) => file,
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge loot upgrades: {error}"));
+                Default::default()
+            }
+        };
+        let mut validation_rules = merged_rules.clone();
+        let mut upgrade_warnings = crate::sas1_resalinated::expand_loot_upgrade_groups(
+            &merged_loot,
+            &merged_loot_upgrades,
+            &mut validation_rules,
+        );
         if let Some(root) = self.sas1.root.clone() {
             match crate::sas1_resalinated::write_upgrade_rules_file(
                 &root,
                 &merged_loot,
                 &merged_rules,
             ) {
-                Ok(warnings) => {
-                    if !warnings.is_empty() {
-                        let message = format!("Upgrade rules skipped: {}", warnings.join("; "));
+                Ok(mut warnings) => {
+                    upgrade_warnings.append(&mut warnings);
+                    if !upgrade_warnings.is_empty() {
+                        let message = format!(
+                            "Upgrade rules skipped: {}",
+                            upgrade_warnings.join("; ")
+                        );
                         self.error_message = Some(match self.error_message.take() {
                             Some(existing) => format!("{existing}\n{message}"),
                             None => message,
                         });
                     }
-                    self.sas1.upgrade_rules = merged_rules;
                 }
                 Err(error) => {
                     self.error_message = Some(format!("Failed to write upgrade rules: {error}"));
                     return;
                 }
             }
+            let config_dir = crate::sas1_resalinated::loader_root(&root);
+            if let Err(error) =
+                crate::sidecars::write_creed_items(&config_dir, &merged_creed_items)
+            {
+                self.error_message = Some(format!("Failed to write creed items: {error}"));
+                return;
+            }
+            if let Err(error) =
+                crate::sidecars::write_letter_scaling(&config_dir, &merged_letter_scaling)
+            {
+                self.error_message = Some(format!("Failed to write letter scaling: {error}"));
+                return;
+            }
+            if let Err(error) =
+                crate::sidecars::write_loot_upgrades(&config_dir, &merged_loot_upgrades)
+            {
+                self.error_message = Some(format!("Failed to write loot upgrades: {error}"));
+                return;
+            }
+        } else if !upgrade_warnings.is_empty() {
+            let message = format!("Upgrade rules skipped: {}", upgrade_warnings.join("; "));
+            self.error_message = Some(match self.error_message.take() {
+                Some(existing) => format!("{existing}\n{message}"),
+                None => message,
+            });
         }
+        self.sas1.upgrade_rules = merged_rules;
+        self.creed_items = merged_creed_items;
+        self.letter_scaling = merged_letter_scaling;
+        self.loot_upgrades = merged_loot_upgrades;
 
         // Texture cell metadata and pixel overrides follow the enabled-preset merge too.
         if let Some(root) = self.sas1.root.clone() {
@@ -3892,6 +4116,8 @@ impl eframe::App for ResalinatedApp {
                         | Tab::Spells
                         | Tab::CharClasses
                         | Tab::SkillTree
+                        | Tab::CreedItems
+                        | Tab::Helpers
                 ) {
                     self.active_tab = Tab::Manager;
                 }
@@ -3950,6 +4176,8 @@ impl eframe::App for ResalinatedApp {
                     Tab::Spells => crate::tabs::spells::show(self, ui),
                     Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                     Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
+                    Tab::CreedItems => creed_items::show(self, ui),
+                    Tab::Helpers => helpers::show(self, ui),
                     _ => {}
                 }
             } else {
@@ -3995,6 +4223,7 @@ impl eframe::App for ResalinatedApp {
                     let ctx = ui.ctx().clone();
                     self.skilltree_sas2.show_skilltree(ui, &ctx);
                 }
+                Tab::CreedItems | Tab::Helpers => {}
             }
             }
         });
@@ -4059,11 +4288,24 @@ mod tests {
             category: 0,
             ..Default::default()
         });
+        loot.categories[0].items.push(Sas1LootDef {
+            name: "group_item".into(),
+            category: 0,
+            upgrade: 0,
+            ..Default::default()
+        });
         loot.categories[7].items.push(Sas1LootDef {
             name: "white_spark".into(),
             category: 7,
             loot_type: 2,
             flags: 0,
+            ..Default::default()
+        });
+        loot.categories[7].items.push(Sas1LootDef {
+            name: "white_nova".into(),
+            category: 7,
+            loot_type: 2,
+            flags: 3,
             ..Default::default()
         });
         app.sas1.loot = Some(loot);
@@ -4081,6 +4323,43 @@ mod tests {
             },
         );
         app.sas1.monsters = Some(vanilla_monsters);
+        app.creed_items.creeds.insert(
+            "1".into(),
+            sas_parser::sidecars::CreedItem {
+                id: 1,
+                alt_monster_str: "_custom".into(),
+                consumables: vec![
+                    "roll".into(),
+                    "mana_crystal".into(),
+                    "buff_sanclit".into(),
+                    "horn_sanc_will".into(),
+                ],
+            },
+        );
+        app.letter_scaling
+            .entries
+            .insert("S_Tier".into(), 3.75);
+        app.letter_scaling
+            .entries
+            .insert("A_Tier".into(), 3.125);
+        app.loot_upgrades.groups.insert(
+            "soldier".into(),
+            sas_parser::sidecars::LootUpgradeGroup {
+                materials: vec![
+                    sas_parser::sidecars::LootUpgradeMaterial {
+                        name: "white_spark".into(),
+                        req_count: 1,
+                        salt_cost: 250,
+                    },
+                    sas_parser::sidecars::LootUpgradeMaterial {
+                        name: "white_nova".into(),
+                        req_count: 2,
+                        salt_cost: 9999,
+                    },
+                ],
+                items: Vec::new(),
+            },
+        );
 
         let vanilla_dialog = DialogCatalog {
             npcs: vec![NpcDialog {
@@ -4144,6 +4423,9 @@ mod tests {
         assert!(presets.join("Test/monsters.zox").exists());
         assert!(presets.join("Test/shop_edits.zdx").exists());
         assert!(presets.join("Test/upgrade_rules.json").exists());
+        assert!(presets.join("Test/rules/creeditems.json").exists());
+        assert!(presets.join("Test/rules/letterscaling.json").exists());
+        assert!(presets.join("Test/rules/lootupgrades.json").exists());
         assert!(presets.join("Test/spell_defs.json").exists());
         assert!(presets.join("Test/spell_scripts.json").exists());
         assert!(presets.join("Test/rules/charclass.json").exists());
@@ -4256,6 +4538,22 @@ mod tests {
         assert!(rules_text.contains("I test_item 2\n"), "{rules_text}");
         assert!(rules_text.contains("L 0 0 9 777\n"), "{rules_text}");
         assert!(rules_text.contains("L 6 0 9 777\n"), "{rules_text}");
+        assert!(!rules_text.contains("I group_item"), "{rules_text}");
+        let written_creeds: sas_parser::sidecars::CreedItemsFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::CREED_ITEMS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written_creeds.creeds["1"].alt_monster_str, "_custom");
+        let written_letters: sas_parser::sidecars::LetterScalingFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::LETTER_SCALING_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written_letters.entries["S_Tier"], 3.75);
+        let written_upgrades: sas_parser::sidecars::LootUpgradesFile = serde_json::from_slice(
+            &std::fs::read(override_root.join(crate::sidecars::LOOT_UPGRADES_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written_upgrades.groups["soldier"].materials.len(), 2);
         let written_defs =
             crate::spells::load_spell_defs(&override_root.join("spell_defs.json")).unwrap();
         assert_eq!(
@@ -4306,6 +4604,9 @@ mod tests {
         assert!(!override_root.join("skilltree/data/enhanced/skilltree.zsx").exists());
         assert!(!override_root.join(crate::skilltree::SKILLTREE_EXT_FILE).exists());
         assert!(!override_root.join(crate::charclass::CHARCLASS_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::CREED_ITEMS_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::LETTER_SCALING_FILE).exists());
+        assert!(!override_root.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4474,6 +4775,132 @@ mod tests {
         .unwrap();
         assert!(!config_dir.join(crate::spell_assets::TEXTURE_LIST_CONFIG_REL).exists());
         assert!(!config_dir.join(crate::spell_assets::SPELL_ASSETS_CONFIG_REL).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_sas1_sidecars_merge_last_enabled_and_remove_stale_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "resalinated-typed-sidecars-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        let game = dir.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas1);
+        app.active_game = Some(Game::Sas1);
+        app.preset_manager = PresetManager::new_at(Game::Sas1, presets.clone());
+
+        let p1_creeds = serde_json::json!({
+            "schema_version": 1,
+            "creeds": {
+                "1": { "id": 1, "alt_monster_str": "_p1", "consumables": ["roll"] }
+            }
+        });
+        let p1_letters = serde_json::json!({
+            "schema_version": 1,
+            "entries": { "S_Tier": 3.75, "A_Tier": 3.125 }
+        });
+        let p1_upgrades = serde_json::json!({
+            "schema_version": 1,
+            "groups": {
+                "soldier": {
+                    "materials": [
+                        { "name": "white_spark", "req_count": 1, "salt_cost": 250 }
+                    ]
+                }
+            }
+        });
+        let p2_creeds = serde_json::json!({
+            "schema_version": 1,
+            "creeds": {
+                "1": {},
+                "2": { "id": 2, "alt_monster_str": "_p2", "consumables": ["water"] }
+            }
+        });
+        let p2_letters = serde_json::json!({
+            "schema_version": 1,
+            "entries": { "S_Tier": 0.0, "A_Tier": 3.5 }
+        });
+        let p2_upgrades = serde_json::json!({
+            "schema_version": 1,
+            "groups": {
+                "soldier": { "materials": [] },
+                "drowned": {
+                    "materials": [
+                        { "name": "drowning_spark", "req_count": 2, "salt_cost": 500 }
+                    ],
+                    "items": ["sword"]
+                }
+            }
+        });
+        for (folder, creeds, letters, upgrades) in [
+            ("P1", &p1_creeds, &p1_letters, &p1_upgrades),
+            ("P2", &p2_creeds, &p2_letters, &p2_upgrades),
+        ] {
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::CREED_ITEMS_FILE,
+                    &serde_json::to_vec(creeds).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::LETTER_SCALING_FILE,
+                    &serde_json::to_vec(letters).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager
+                .save_preset_file(
+                    folder,
+                    crate::sidecars::LOOT_UPGRADES_FILE,
+                    &serde_json::to_vec(upgrades).unwrap(),
+                )
+                .unwrap();
+            app.preset_manager.enable_preset(folder);
+        }
+
+        let creeds = app.merged_creed_items().unwrap();
+        assert!(!creeds.creeds.contains_key("1"));
+        assert_eq!(creeds.creeds["2"].alt_monster_str, "_p2");
+        let letters = app.merged_letter_scaling().unwrap();
+        assert!(!letters.entries.contains_key("S_Tier"));
+        assert_eq!(letters.entries["A_Tier"], 3.5);
+        let upgrades = app.merged_loot_upgrades().unwrap();
+        assert!(!upgrades.groups.contains_key("soldier"));
+        assert_eq!(upgrades.groups["drowned"].materials[0].salt_cost, 500);
+        assert_eq!(upgrades.groups["drowned"].items, vec!["sword"]);
+
+        let config_dir = game.join("BepInEx/config/amione.SaS1Resalter");
+        crate::sidecars::write_creed_items(&config_dir, &creeds).unwrap();
+        crate::sidecars::write_letter_scaling(&config_dir, &letters).unwrap();
+        crate::sidecars::write_loot_upgrades(&config_dir, &upgrades).unwrap();
+        assert!(config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
+        assert!(config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
+        assert!(config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
+        assert!(!game.join("loot.zls").exists());
+
+        crate::sidecars::write_creed_items(
+            &config_dir,
+            &sas_parser::sidecars::CreedItemsFile::default(),
+        )
+        .unwrap();
+        crate::sidecars::write_letter_scaling(
+            &config_dir,
+            &sas_parser::sidecars::LetterScalingFile::default(),
+        )
+        .unwrap();
+        crate::sidecars::write_loot_upgrades(
+            &config_dir,
+            &sas_parser::sidecars::LootUpgradesFile::default(),
+        )
+        .unwrap();
+        assert!(!config_dir.join(crate::sidecars::CREED_ITEMS_FILE).exists());
+        assert!(!config_dir.join(crate::sidecars::LETTER_SCALING_FILE).exists());
+        assert!(!config_dir.join(crate::sidecars::LOOT_UPGRADES_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

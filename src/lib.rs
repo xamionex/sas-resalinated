@@ -17,6 +17,7 @@ pub mod preset;
 pub mod projectile_icons;
 pub mod sas1_resalinated;
 pub mod script;
+pub mod sidecars;
 pub mod skilltree;
 pub mod skilltree_sas2;
 pub mod spell_weapons;

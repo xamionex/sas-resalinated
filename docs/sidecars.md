@@ -307,6 +307,94 @@ files are removed from the loader config on Apply. Loaders parse and cache both 
 from `textures/`, redraw active sheets in the additive particle pass, and keep previous valid
 data on parse errors.
 
+## rules/creeditems.json (schema version 1)
+
+Salt and Sanctuary creed definitions keyed by creed id (`"1"` through `"9"`). The save stores
+only four creed unlock rows per creed, so `consumables` keeps four entries; Desalinated
+six-slot files keep the first four.
+
+```json
+{
+  "schema_version": 1,
+  "creeds": {
+    "1": {
+      "id": 1,
+      "alt_monster_str": "_iron",
+      "consumables": ["roll", "mana_crystal", "buff_sanclit", "horn_sanc_will"]
+    }
+  }
+}
+```
+
+Later enabled presets replace earlier entries for the same key. An empty object removes an
+earlier entry during merge. The loader applies the file in a `Creeds.Init` postfix, keeps
+vanilla values for missing or invalid entries, keeps the previous valid file on parse errors,
+and hot reloads from the main menu by re-running `Creeds.Init`.
+
+## rules/letterscaling.json (schema version 1)
+
+Stat scaling letter thresholds for the item tooltip letter. Keys are `S_Tier`, `A_Tier`,
+`B_Tier`, `C_Tier`, `D_Tier` and `E_Tier`; a scaling value at or above a threshold shows that
+letter. The sidecar uses the Desalinated tier keys and values.
+
+```json
+{
+  "schema_version": 1,
+  "entries": {
+    "S_Tier": 3.75,
+    "A_Tier": 3.125,
+    "B_Tier": 2.5,
+    "C_Tier": 1.875,
+    "D_Tier": 1.25,
+    "E_Tier": 0.001
+  }
+}
+```
+
+Missing keys keep the vanilla thresholds (3.0, 2.5, 2.0, 1.5, 1.0, 0.0). An entry with a
+value of zero or less removes an earlier preset entry during merge. The loader replaces the
+inline letter formula in `InvPicker.DrawItemInfo` with the configured thresholds, falls back to
+vanilla when the file is missing or invalid, and hot reloads from the main menu.
+
+## rules/lootupgrades.json (schema version 1)
+
+Named upgrade groups, matching the Desalinated `lootupgrades.sjson` shape. Each group has an
+arbitrary list of material levels and an optional `items` list. When `items` is empty the group
+applies to every upgradeable item in the material family of its materials; when it is set the
+group applies only to those item names.
+
+```json
+{
+  "schema_version": 1,
+  "groups": {
+    "soldier": {
+      "materials": [
+        { "name": "white_spark", "req_count": 1, "salt_cost": 250 },
+        { "name": "white_nova", "req_count": 1, "salt_cost": 10000 }
+      ],
+      "items": []
+    }
+  }
+}
+```
+
+A group with no materials removes an earlier group during merge. Explicit per-item rules from
+the Shop editor (`upgrade_rules.txt`) take precedence; group rules are the fallback for items
+without an explicit rule. The number of levels sets the item's maximum upgrade rank;
+`upgrade_rules.txt` levels are no longer limited to seven. The loader reads both files, keeps
+the previous valid data on parse errors, resolves named groups against the loaded material
+catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
+upgrade compare preview.
+
+## Shared value expression evaluator
+
+The expression grammar and evaluator used by Desalinated affix and rule fields live in
+`sas-parser/src/value_expr.rs` and in `ValueExpr.cs` in both loaders. Both implementations accept
+numbers, keywords, arithmetic, comparisons, `and`/`or`/`not`, ternary expressions, parentheses
+and `min`, `max`, `abs`, `sqrt`, `floor`, `ceil`, `round`, `clamp`, `pow`. Unknown keywords are
+errors. The shared fixture `sas-parser/tests/fixtures/value_expr_vectors.json` is tested by the
+Rust unit test and by both loader vector runners.
+
 ## Shared sidecar contract (P0)
 
 All sidecars share `schema_version` 1, deterministic key ordering, tolerant parsing, per-file
@@ -322,6 +410,5 @@ removed, and sidecars without a dedicated editor are round-tripped through prese
 
 - `item_ext.json`: extended loot fields and affix lists keyed by item name.
 - `rules/charactersheet.json`, `rules/globals.json`, `rules/hitstable.json`,
-  `rules/creeditems.json`, `rules/letterscaling.json`, `rules/lootupgrades.json`,
   `rules/texturelist.json`.
 - `randomizer.json`, `map/data/...zax`.

@@ -3664,9 +3664,11 @@ pub mod sas1 {
                         ui.colored_label(egui::Color32::LIGHT_BLUE, "custom");
                     }
                 });
-                ui.label(
-                    "Level is the current upgrade before the step. Level 0 to 6 ends at +VII.",
-                );
+                ui.label(format!(
+                    "Level is the current upgrade before the step. This rule has {} level(s), so the maximum rank is +{}.",
+                    rule.levels.len(),
+                    rule.levels.len()
+                ));
                 let mut pick_level = None;
                 let mut changed = false;
                 egui::Grid::new("sas1_upgrade_levels")
@@ -3678,10 +3680,7 @@ pub mod sas1 {
                         ui.label("Count");
                         ui.label("Salt");
                         ui.end_row();
-                        for level in 0..7 {
-                            let Some(entry) = rule.levels.get_mut(level) else {
-                                continue;
-                            };
+                        for (level, entry) in rule.levels.iter_mut().enumerate() {
                             ui.label(format!("{}", level));
                             let title = state
                                 .loot
@@ -3725,6 +3724,30 @@ pub mod sas1 {
                             ui.end_row();
                         }
                     });
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Add level")
+                        .on_hover_text("Add another upgrade step after the last level")
+                        .clicked()
+                    {
+                        let mut next = rule.levels.last().cloned().unwrap_or_default();
+                        next.count = 1;
+                        next.salt = 0;
+                        rule.levels.push(next);
+                        changed = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            rule.levels.len() > 1,
+                            egui::Button::new("Remove last level"),
+                        )
+                        .on_hover_text("Remove the last upgrade step from this item")
+                        .clicked()
+                    {
+                        rule.levels.pop();
+                        changed = true;
+                    }
+                });
                 if let Some(level) = pick_level {
                     state.shop_upgrade_material_pick =
                         Some(UpgradeMaterialPick {

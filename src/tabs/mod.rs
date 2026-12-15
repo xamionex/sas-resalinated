@@ -1,7 +1,9 @@
 pub mod animations;
 pub mod charclasses;
 pub mod artifacts;
+pub mod creed_items;
 pub mod hazeburnt_spawns;
+pub mod helpers;
 pub mod icon_picker;
 pub mod images;
 pub mod items;
@@ -39,6 +41,8 @@ pub enum Tab {
     Artifacts,
     Projectiles,
     HazeburntSpawns,
+    CreedItems,
+    Helpers,
 }
 
 impl Tab {
@@ -60,6 +64,8 @@ impl Tab {
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",
             Tab::HazeburntSpawns => "HazeburntSpawns",
+            Tab::CreedItems => "CreedItems",
+            Tab::Helpers => "Helpers",
         }
     }
 }
@@ -92,7 +98,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 15] = [
+const TAB_ENTRIES: [TabEntry; 17] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -168,6 +174,16 @@ const TAB_ENTRIES: [TabEntry; 15] = [
         label: "Projectiles",
         group: None,
     },
+    TabEntry {
+        tab: Tab::CreedItems,
+        label: "Creed Items",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Helpers,
+        label: "Helpers",
+        group: None,
+    },
 ];
 
 fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
@@ -176,7 +192,7 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
             tab,
             Tab::Talismans | Tab::Artifacts | Tab::Projectiles | Tab::HazeburntSpawns
         ),
-        sas_parser::Game::Sas2 => true,
+        sas_parser::Game::Sas2 => !matches!(tab, Tab::CreedItems | Tab::Helpers),
     }
 }
 
@@ -411,6 +427,8 @@ mod tests {
                 "Images",
                 "Shop",
                 "Spells",
+                "Creed Items",
+                "Helpers",
             ]
         );
     }
@@ -468,6 +486,8 @@ mod tests {
                 "Images",
                 "Shop",
                 "Spells",
+                "Creed Items",
+                "Helpers",
             ]
         );
     }
