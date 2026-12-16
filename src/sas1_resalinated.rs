@@ -228,6 +228,8 @@ pub struct Sas1State {
     pub anim_preview_handle: Option<TextureHandle>,
     pub anim_preview_bounds: Vec<sas_parser::sas1::sprite::FramePartBounds>,
     pub skilltree: crate::skilltree::SkillTreeEditor,
+    pub choice_picker: crate::tabs::picker::ChoicePicker,
+    pub icon_tile_picker: crate::tabs::picker::IconTilePicker,
 }
 
 impl Default for Sas1State {
@@ -338,6 +340,8 @@ impl Default for Sas1State {
             anim_preview_handle: None,
             anim_preview_bounds: Vec::new(),
             skilltree: crate::skilltree::SkillTreeEditor::default(),
+            choice_picker: Default::default(),
+            icon_tile_picker: Default::default(),
         }
     }
 }

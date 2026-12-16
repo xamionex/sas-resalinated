@@ -295,7 +295,7 @@ impl SkillTreeSas2Editor {
         self.observe_history(signature, time);
     }
 
-    fn ensure_textures(&mut self, ctx: &egui::Context, root: &std::path::Path) {
+    pub(crate) fn ensure_textures(&mut self, ctx: &egui::Context, root: &std::path::Path) {
         if self.texture_root.as_deref() == Some(root) {
             return;
         }
@@ -947,10 +947,17 @@ impl SkillTreeSas2Editor {
             ui.label("Background image mode: click a placed image.");
             return;
         };
-        let Some(image) = self.catalog.as_mut().and_then(|c| c.imgs.get_mut(index)) else {
+        let Some(mut image) = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.imgs.get(index))
+            .cloned()
+        else {
             self.selected_image = None;
             return;
         };
+        let mut changed = false;
+        let mut pick_cell = false;
         ui.heading(format!("Background image {}", index));
         let cell_name = usize::try_from(image.img)
             .ok()
@@ -963,16 +970,25 @@ impl SkillTreeSas2Editor {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label("cell");
-                if ui.add(egui::DragValue::new(&mut image.img)).changed() {
-                    self.dirty = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui.add(egui::DragValue::new(&mut image.img)).changed() {
+                        changed = true;
+                    }
+                    if ui
+                        .small_button("Pick")
+                        .on_hover_text("Pick a logos sheet cell")
+                        .clicked()
+                    {
+                        pick_cell = true;
+                    }
+                });
                 ui.end_row();
                 ui.label("x");
                 if ui
                     .add(egui::DragValue::new(&mut image.loc_x).speed(0.5))
                     .changed()
                 {
-                    self.dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("y");
@@ -980,7 +996,7 @@ impl SkillTreeSas2Editor {
                     .add(egui::DragValue::new(&mut image.loc_y).speed(0.5))
                     .changed()
                 {
-                    self.dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("rotation");
@@ -988,7 +1004,7 @@ impl SkillTreeSas2Editor {
                     .add(egui::DragValue::new(&mut image.rotation).speed(0.01))
                     .changed()
                 {
-                    self.dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("scale x");
@@ -996,7 +1012,7 @@ impl SkillTreeSas2Editor {
                     .add(egui::DragValue::new(&mut image.scale_x).speed(0.01))
                     .changed()
                 {
-                    self.dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("scale y");
@@ -1004,7 +1020,7 @@ impl SkillTreeSas2Editor {
                     .add(egui::DragValue::new(&mut image.scale_y).speed(0.01))
                     .changed()
                 {
-                    self.dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
             });
@@ -1012,18 +1028,59 @@ impl SkillTreeSas2Editor {
             if ui.button("Scale x1.1").clicked() {
                 image.scale_x *= 1.1;
                 image.scale_y *= 1.1;
-                self.dirty = true;
+                changed = true;
             }
             if ui.button("Scale /1.1").clicked() {
                 image.scale_x /= 1.1;
                 image.scale_y /= 1.1;
-                self.dirty = true;
+                changed = true;
             }
             if ui.button("Reset rotation").clicked() {
                 image.rotation = 0.0;
-                self.dirty = true;
+                changed = true;
             }
         });
+        if pick_cell {
+            let entries: Vec<crate::tabs::picker::ChoiceEntry> = self
+                .logos_cells
+                .iter()
+                .enumerate()
+                .filter_map(|(cell_index, cell)| {
+                    cell.as_ref().map(|cell| {
+                        let name = if cell.name.is_empty() {
+                            format!("cell {}", cell_index)
+                        } else {
+                            cell.name.clone()
+                        };
+                        crate::tabs::picker::ChoiceEntry::new(cell_index as i32, name).with_detail(
+                            format!("{}x{} at {},{}", cell.width, cell.height, cell.x, cell.y),
+                        )
+                    })
+                })
+                .collect();
+            self.choice_picker.open(
+                "sas2_skilltree_image_cell",
+                "Pick background image cell",
+                entries,
+                Some(image.img),
+                None,
+            );
+        }
+        if self.choice_picker.open {
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == "sas2_skilltree_image_cell" {
+                    image.img = result.value;
+                    changed = true;
+                }
+            }
+        }
+        if changed
+            && let Some(catalog) = self.catalog.as_mut()
+            && let Some(slot) = catalog.imgs.get_mut(index)
+        {
+            *slot = image;
+            self.dirty = true;
+        }
     }
 
     fn show_validation(&mut self, ui: &mut Ui) {

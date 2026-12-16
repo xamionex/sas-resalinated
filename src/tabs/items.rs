@@ -2589,6 +2589,7 @@ pub mod sas1 {
     use crate::config::ResalinatedConfig;
     use crate::sas1_resalinated::Sas1State;
     use crate::tabs::icon_picker;
+    use crate::tabs::picker::ChoiceEntry;
     use crate::tabs::monster_grid::{
         TileEntry, TileGroup, TileSelection, tile_grid, wrapped_label_styled,
     };
@@ -2602,6 +2603,28 @@ pub mod sas1 {
     use sas_parser::sas1::loot_names;
     use sas_parser::sidecars::ItemExtFile;
     use std::collections::{HashMap, HashSet};
+
+    const TAG_ITEM_TYPE: &str = "sas1_item_type";
+    const TAG_ITEM_UPGRADE: &str = "sas1_item_upgrade";
+    const TAG_MULTI_UPGRADE: &str = "sas1_item_upgrade_multi";
+
+    fn subtype_choice_entries(category: i32) -> Vec<ChoiceEntry> {
+        (0..64)
+            .filter_map(|value| {
+                let name = loot_names::subtype_name(category, value);
+                (!name.is_empty()).then(|| ChoiceEntry::new(value, name))
+            })
+            .collect()
+    }
+
+    fn upgrade_choice_entries() -> Vec<ChoiceEntry> {
+        (0..=5)
+            .filter_map(|value| {
+                let name = loot_names::upgrade_material_name(value);
+                (!name.is_empty()).then(|| ChoiceEntry::new(value, name))
+            })
+            .collect()
+    }
 
     impl Sas1State {
         pub fn show_items(
@@ -3369,11 +3392,26 @@ pub mod sas1 {
                             .map(|vanilla| vanilla.loot_type != def.loot_type)
                             .unwrap_or(true),
                         |ui| {
-                            ui.add(egui::DragValue::new(&mut def.loot_type));
-                            let name = loot_names::subtype_name(def.category, def.loot_type);
-                            if !name.is_empty() {
-                                ui.label(name);
-                            }
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut def.loot_type));
+                                if ui
+                                    .small_button("Pick")
+                                    .on_hover_text("Pick an item subtype")
+                                    .clicked()
+                                {
+                                    self.choice_picker.open(
+                                        TAG_ITEM_TYPE,
+                                        "Pick item type",
+                                        subtype_choice_entries(def.category),
+                                        Some(def.loot_type),
+                                        None,
+                                    );
+                                }
+                                let name = loot_names::subtype_name(def.category, def.loot_type);
+                                if !name.is_empty() {
+                                    ui.label(name);
+                                }
+                            });
                             if let Some(vanilla) = &vanilla
                                 && def.loot_type != vanilla.loot_type
                                 && ui.button("Reset").clicked()
@@ -3390,11 +3428,26 @@ pub mod sas1 {
                             .map(|vanilla| vanilla.upgrade != def.upgrade)
                             .unwrap_or(true),
                         |ui| {
-                            ui.add(egui::DragValue::new(&mut def.upgrade));
-                            let name = loot_names::upgrade_material_name(def.upgrade);
-                            if !name.is_empty() {
-                                ui.label(name);
-                            }
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut def.upgrade));
+                                if ui
+                                    .small_button("Pick")
+                                    .on_hover_text("Pick an upgrade material family")
+                                    .clicked()
+                                {
+                                    self.choice_picker.open(
+                                        TAG_ITEM_UPGRADE,
+                                        "Pick upgrade material",
+                                        upgrade_choice_entries(),
+                                        Some(def.upgrade),
+                                        None,
+                                    );
+                                }
+                                let name = loot_names::upgrade_material_name(def.upgrade);
+                                if !name.is_empty() {
+                                    ui.label(name);
+                                }
+                            });
                             if let Some(vanilla) = &vanilla
                                 && def.upgrade != vanilla.upgrade
                                 && ui.button("Reset").clicked()
@@ -3721,6 +3774,14 @@ pub mod sas1 {
                     });
                 });
 
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                match result.tag {
+                    TAG_ITEM_TYPE => def.loot_type = result.value,
+                    TAG_ITEM_UPGRADE => def.upgrade = result.value,
+                    _ => {}
+                }
+            }
+
             if delete {
                 self.delete_selected_item();
                 return;
@@ -3803,7 +3864,23 @@ pub mod sas1 {
                 .num_columns(2)
                 .show(ui, |ui| {
                     field_row(ui, "Upgrade material", false, |ui| {
-                        change_upgrade = ui.add(egui::DragValue::new(&mut upgrade)).changed();
+                        ui.horizontal(|ui| {
+                            change_upgrade =
+                                ui.add(egui::DragValue::new(&mut upgrade)).changed();
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick an upgrade material family")
+                                .clicked()
+                            {
+                                self.choice_picker.open(
+                                    TAG_MULTI_UPGRADE,
+                                    "Pick upgrade material",
+                                    upgrade_choice_entries(),
+                                    Some(upgrade),
+                                    None,
+                                );
+                            }
+                        });
                     });
                     ui.end_row();
                     field_row(ui, "Upgrade factor", false, |ui| {
@@ -3843,6 +3920,13 @@ pub mod sas1 {
                     });
                     ui.end_row();
                 });
+
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_MULTI_UPGRADE {
+                    upgrade = result.value;
+                    change_upgrade = true;
+                }
+            }
 
             if change_upgrade
                 || change_upgrade_fac

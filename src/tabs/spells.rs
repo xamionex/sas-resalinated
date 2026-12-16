@@ -11,10 +11,85 @@ use crate::spells::{
     ElementDamage, SpellAffix, SpellDef, SpellScriptsFile,
     add_sas1_spell, add_sas2_spell, unique_name,
 };
+use crate::tabs::picker::ChoiceEntry;
 use eframe::egui;
 use egui::{Color32, Ui};
 use sas_parser::Game;
 use std::collections::HashMap;
+
+const TAG_SAS1_CAST_FLAGS: &str = "spell_sas1_cast_flags";
+const TAG_SAS2_SPELL_CLASS: &str = "spell_sas2_class";
+
+/// Names from the game's LootEdit.loot.Magic FLAGS_* constants.
+const SPELL_CAST_FLAG_NAMES: [&str; 46] = [
+    "Bolt",
+    "Great Bolt",
+    "Missile",
+    "Great Missile",
+    "Heal",
+    "Great Heal",
+    "Regenerate",
+    "Fireball",
+    "Great Fireball",
+    "Storm",
+    "Great Storm",
+    "Buff Weapon",
+    "Great Buff Weapon",
+    "Buff Shield",
+    "Great Buff Shield",
+    "Protection",
+    "Great Protection",
+    "Cure",
+    "Great Cure",
+    "Ball",
+    "Great Ball",
+    "Light",
+    "Orbiters",
+    "Satellite",
+    "Ghost Wing",
+    "Turret",
+    "Poison Buff",
+    "Vision Buff",
+    "Rapid",
+    "Great Rapid",
+    "Dragonfire",
+    "Flashfire",
+    "Holy Orbiters",
+    "Bandage",
+    "Will Buff",
+    "Phys Protect",
+    "Mag Protect",
+    "Cleanse",
+    "Firestar",
+    "Poison Gas",
+    "Witch Swarm",
+    "Witch Laser",
+    "Revive",
+    "Stars",
+    "Starfall",
+    "Hover Blade",
+];
+
+fn cast_flag_entries() -> Vec<ChoiceEntry> {
+    SPELL_CAST_FLAG_NAMES
+        .iter()
+        .enumerate()
+        .map(|(index, name)| ChoiceEntry::new(index as i32, *name))
+        .collect()
+}
+
+fn spell_class_entries() -> Vec<ChoiceEntry> {
+    (0..=10)
+        .map(|value| {
+            let label = if value == 0 {
+                "None".to_string()
+            } else {
+                format!("Level {}", value)
+            };
+            ChoiceEntry::new(value, label)
+        })
+        .collect()
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct SpellUiState {
@@ -1152,6 +1227,22 @@ fn show_base_item(ui: &mut Ui, app: &mut ResalinatedApp, game: Game, name: &str)
                     .add(egui::DragValue::new(&mut edited.flags).range(0..=45))
                     .on_hover_text("Vanilla cast behaviour index (0..45). Ignored when a script is bound.")
                     .changed();
+                if ui
+                    .small_button("Pick")
+                    .on_hover_text("Pick a vanilla cast behaviour")
+                    .clicked()
+                {
+                    app.choice_picker.open(
+                        TAG_SAS1_CAST_FLAGS,
+                        "Pick cast flags",
+                        cast_flag_entries(),
+                        Some(edited.flags),
+                        None,
+                    );
+                }
+                if let Some(name) = SPELL_CAST_FLAG_NAMES.get(edited.flags.max(0) as usize) {
+                    ui.label(*name);
+                }
             });
             if edited.values.len() >= 3 {
                 ui.horizontal(|ui| {
@@ -1167,6 +1258,12 @@ fn show_base_item(ui: &mut Ui, app: &mut ResalinatedApp, game: Game, name: &str)
                 ui.label("Texture:");
                 changed |= ui.text_edit_singleline(&mut edited.texture).changed();
             });
+            if let Some(result) = app.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_SAS1_CAST_FLAGS {
+                    edited.flags = result.value;
+                    changed = true;
+                }
+            }
             if changed && let Some(loot) = app.sas1.loot.as_mut() {
                 if let Some(item) = loot.categories[5].items.iter_mut().find(|i| i.name == name) {
                     *item = edited;
@@ -1242,6 +1339,24 @@ fn show_base_item(ui: &mut Ui, app: &mut ResalinatedApp, game: Game, name: &str)
                 ui.horizontal(|ui| {
                     ui.label("Class:");
                     changed |= ui.add(egui::DragValue::new(v)).changed();
+                    if ui
+                        .small_button("Pick")
+                        .on_hover_text("Pick the required class level")
+                        .clicked()
+                    {
+                        app.choice_picker.open(
+                            TAG_SAS2_SPELL_CLASS,
+                            "Pick class level requirement",
+                            spell_class_entries(),
+                            Some(*v),
+                            None,
+                        );
+                    }
+                    ui.label(if *v == 0 {
+                        "None".to_string()
+                    } else {
+                        format!("Level {}", *v)
+                    });
                 });
             }
             if let Some(field) = edited.fields.iter_mut().find(|f| f.id == 3)
@@ -1258,6 +1373,15 @@ fn show_base_item(ui: &mut Ui, app: &mut ResalinatedApp, game: Game, name: &str)
                 ui.label("Texture:");
                 changed |= ui.text_edit_singleline(&mut edited.texture).changed();
             });
+            if let Some(result) = app.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_SAS2_SPELL_CLASS
+                    && let Some(field) = edited.fields.iter_mut().find(|f| f.id == 2)
+                    && let sas_parser::loot_catalog::LootFieldValue::Int(v) = &mut field.value
+                {
+                    *v = result.value;
+                    changed = true;
+                }
+            }
             if changed && let Some(cat) = app.working_catalog.as_mut() {
                 if let Some(item) = cat.loot_defs.iter_mut().find(|d| d.name == name) {
                     *item = edited;
@@ -1710,4 +1834,25 @@ fn show_spell_assets_window(app: &mut ResalinatedApp, ctx: &egui::Context, game:
             });
         });
     app.spells_ui.assets_open = open;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cast_flag_and_spell_class_choices_cover_expected_values() {
+        let flags = cast_flag_entries();
+        assert_eq!(flags.len(), 46);
+        assert_eq!(flags[0].value, 0);
+        assert_eq!(flags[0].label, "Bolt");
+        assert_eq!(flags[45].value, 45);
+        assert_eq!(flags[45].label, "Hover Blade");
+        let classes = spell_class_entries();
+        assert_eq!(classes.len(), 11);
+        assert_eq!(classes[0].value, 0);
+        assert_eq!(classes[0].label, "None");
+        assert_eq!(classes[10].value, 10);
+        assert_eq!(classes[10].label, "Level 10");
+    }
 }

@@ -3,10 +3,50 @@ use crate::anim_history::ui_history_signature;
 use crate::anim_scripts;
 use crate::anim_tools;
 use crate::app::ResalinatedApp;
+use crate::tabs::picker::ChoiceEntry;
 use eframe::egui;
 use egui::{Color32, Pos2, Rect, Stroke, Ui};
 use sas_parser::char_def::{Frame, KeyFrame, Part};
 use std::path::Path;
+
+const TAG_SAS2_ANIM_FRAME: &str = "anim_sas2_frame";
+const TAG_SAS1_ANIM_FRAME: &str = "anim_sas1_frame";
+
+fn sas2_frame_entries(cd: Option<&sas_parser::char_def::CharDef>) -> Vec<ChoiceEntry> {
+    cd.map(|cd| {
+        cd.frames
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| {
+                let parts = frame.parts.len();
+                ChoiceEntry::new(index as i32, format!("Frame {}", index)).with_detail(format!(
+                    "{} part{}",
+                    parts,
+                    if parts == 1 { "" } else { "s" }
+                ))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn sas1_frame_entries(cd: Option<&sas_parser::sas1::char_def::Sas1CharDef>) -> Vec<ChoiceEntry> {
+    cd.map(|cd| {
+        cd.frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| {
+                frame.as_ref().map(|frame| {
+                    let parts = frame.parts.len();
+                    ChoiceEntry::new(index as i32, format!("Frame {}", index)).with_detail(
+                        format!("{} part{}", parts, if parts == 1 { "" } else { "s" }),
+                    )
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
 
 /// Editable keyframe script row with a command picker and typed parameter field.
 fn script_command_editor(ui: &mut Ui, script: &mut String) -> bool {
@@ -571,6 +611,7 @@ fn show_keyframe_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     let mut dirty = false;
     let mut invalidate = false;
+    let mut open_frame_picker = false;
 
     if let Some(cd) = app.anim_editor.char_def.as_mut() {
         if let Some(anim) = cd.animations.get_mut(ai) {
@@ -584,13 +625,25 @@ fn show_keyframe_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
                     egui::Grid::new("kf_fields").num_columns(2).show(ui, |ui| {
                         ui.label("frame ref");
                         let max_ref = frame_count.saturating_sub(1) as i32;
-                        if ui
-                            .add(egui::DragValue::new(&mut kf.frame_ref).range(0..=max_ref.max(0)))
-                            .changed()
-                        {
-                            dirty = true;
-                            invalidate = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut kf.frame_ref)
+                                        .range(0..=max_ref.max(0)),
+                                )
+                                .changed()
+                            {
+                                dirty = true;
+                                invalidate = true;
+                            }
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick a frame")
+                                .clicked()
+                            {
+                                open_frame_picker = true;
+                            }
+                        });
                         ui.end_row();
                         ui.label("duration");
                         if ui
@@ -635,6 +688,43 @@ fn show_keyframe_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
             } else {
                 ui.label("Select a keyframe in the timeline.");
             }
+        }
+    }
+
+    if open_frame_picker {
+        let current = match (app.anim_editor.selected_anim, app.anim_editor.selected_kf) {
+            (Some(ai), Some(ki)) => app
+                .anim_editor
+                .char_def
+                .as_ref()
+                .and_then(|cd| cd.animations.get(ai))
+                .and_then(|anim| anim.key_frames.get(ki))
+                .map(|kf| kf.frame_ref),
+            _ => None,
+        };
+        let entries = sas2_frame_entries(app.anim_editor.char_def.as_ref());
+        app.choice_picker.open(
+            TAG_SAS2_ANIM_FRAME,
+            "Pick frame",
+            entries,
+            current,
+            None,
+        );
+    }
+    if let Some(result) = app.choice_picker.show(ui.ctx()) {
+        if result.tag == TAG_SAS2_ANIM_FRAME
+            && let (Some(ai), Some(ki)) =
+                (app.anim_editor.selected_anim, app.anim_editor.selected_kf)
+            && let Some(kf) = app
+                .anim_editor
+                .char_def
+                .as_mut()
+                .and_then(|cd| cd.animations.get_mut(ai))
+                .and_then(|anim| anim.key_frames.get_mut(ki))
+        {
+            kf.frame_ref = result.value;
+            dirty = true;
+            invalidate = true;
         }
     }
 
@@ -720,6 +810,7 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
     let mut parent_choice = None;
     let mut select_part = None;
     let mut add_part = false;
+    let mut open_part_picker = false;
 
     let vanilla_part = selected_part
         .and_then(|part_index| app.anim_editor.vanilla_part_clone(frame_idx, part_index));
@@ -745,9 +836,13 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
         if let Some(part_index) = selected_part
             && let Some(part) = frame.parts.get_mut(part_index)
         {
-            if part_fields(ui, part, vanilla_part.as_ref()) {
+            let (part_changed, pick_clicked) = part_fields(ui, part, vanilla_part.as_ref());
+            if part_changed {
                 dirty = true;
                 invalidate = true;
+            }
+            if pick_clicked {
+                open_part_picker = true;
             }
             parent_choice = Some(part.parent);
             ui.horizontal_wrapped(|ui| {
@@ -935,7 +1030,8 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
         }
     }
 
-    if ui.button("Pick part tile...").clicked() {
+    let bottom_pick_clicked = ui.button("Pick part tile...").clicked();
+    if open_part_picker || bottom_pick_clicked {
         app.anim_editor.part_picker_open = true;
         app.anim_editor.part_picker_search.clear();
     }
@@ -1002,9 +1098,10 @@ fn reset_field(part: &mut Part, vanilla: &Part, field: PartField) {
 }
 
 /// Numeric editors for one part, each with a reset-to-vanilla button.
-/// Returns true if any value changed.
-fn part_fields(ui: &mut Ui, part: &mut Part, vanilla: Option<&Part>) -> bool {
+/// Returns (changed, picker_clicked).
+fn part_fields(ui: &mut Ui, part: &mut Part, vanilla: Option<&Part>) -> (bool, bool) {
     let mut changed = false;
+    let mut picker_clicked = false;
 
     // Small reset button for one field: enabled only when it differs from vanilla.
     fn reset_button(ui: &mut Ui, part: &Part, vanilla: Option<&Part>, field: PartField) -> bool {
@@ -1022,7 +1119,16 @@ fn part_fields(ui: &mut Ui, part: &mut Part, vanilla: Option<&Part>) -> bool {
         .num_columns(3)
         .show(ui, |ui| {
             ui.label("tile idx");
-            changed |= ui.add(egui::DragValue::new(&mut part.idx)).changed();
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::DragValue::new(&mut part.idx)).changed();
+                if ui
+                    .small_button("Pick")
+                    .on_hover_text("Pick a sprite cell or trigger")
+                    .clicked()
+                {
+                    picker_clicked = true;
+                }
+            });
             if reset_button(ui, part, vanilla, PartField::Idx) {
                 pending = Some(PartField::Idx);
             }
@@ -1106,7 +1212,7 @@ fn part_fields(ui: &mut Ui, part: &mut Part, vanilla: Option<&Part>) -> bool {
         reset_field(part, v, field);
         changed = true;
     }
-    changed
+    (changed, picker_clicked)
 }
 
 fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -1447,6 +1553,7 @@ pub mod sas1 {
     use sas_parser::char_def::{Frame, KeyFrame};
     use sas_parser::sas1::char_def::Sas1CharDef;
     use super::script_command_editor;
+    use super::{TAG_SAS1_ANIM_FRAME, sas1_frame_entries};
 
     impl Sas1State {
         pub fn show_animations(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -2022,8 +2129,10 @@ pub mod sas1 {
                 .as_ref()
                 .map(|char_def| char_def.frames.len())
                 .unwrap_or(0);
+            let frame_entries = sas1_frame_entries(self.char_def.as_ref());
             let selected_keyframe = self.keyframe_selected;
             let mut remove_script = None;
+            let mut open_frame_picker = false;
 
             if let Some(char_def) = self.char_def.as_mut()
                 && let Some(Some(animation)) = char_def.animations.get_mut(animation_index)
@@ -2038,16 +2147,25 @@ pub mod sas1 {
                             .show(ui, |ui| {
                                 ui.label("frame ref");
                                 let max_ref = frame_count.saturating_sub(1) as i32;
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut keyframe.frame_ref)
-                                            .range(0..=max_ref.max(0)),
-                                    )
-                                    .changed()
-                                {
-                                    dirty = true;
-                                    invalidate = true;
-                                }
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut keyframe.frame_ref)
+                                                .range(0..=max_ref.max(0)),
+                                        )
+                                        .changed()
+                                    {
+                                        dirty = true;
+                                        invalidate = true;
+                                    }
+                                    if ui
+                                        .small_button("Pick")
+                                        .on_hover_text("Pick a frame")
+                                        .clicked()
+                                    {
+                                        open_frame_picker = true;
+                                    }
+                                });
                                 ui.end_row();
                                 ui.label("duration");
                                 if ui
@@ -2104,6 +2222,38 @@ pub mod sas1 {
                 && script_index < keyframe.scripts.len()
             {
                 keyframe.scripts.remove(script_index);
+            }
+            if open_frame_picker {
+                let current = selected_keyframe.and_then(|key| {
+                    self.char_def
+                        .as_ref()
+                        .and_then(|char_def| char_def.animations.get(animation_index))
+                        .and_then(|animation| animation.as_ref())
+                        .and_then(|animation| animation.key_frames.get(key))
+                        .map(|kf| kf.frame_ref)
+                });
+                self.choice_picker.open(
+                    TAG_SAS1_ANIM_FRAME,
+                    "Pick frame",
+                    frame_entries,
+                    current,
+                    None,
+                );
+            }
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_SAS1_ANIM_FRAME
+                    && let Some(key) = selected_keyframe
+                    && let Some(keyframe) = self
+                        .char_def
+                        .as_mut()
+                        .and_then(|char_def| char_def.animations.get_mut(animation_index))
+                        .and_then(|animation| animation.as_mut())
+                        .and_then(|animation| animation.key_frames.get_mut(key))
+                {
+                    keyframe.frame_ref = result.value;
+                    dirty = true;
+                    invalidate = true;
+                }
             }
             if invalidate {
                 self.anim_invalidate_preview();
@@ -2226,6 +2376,7 @@ pub mod sas1 {
             let mut parent_choice = None;
             let mut select_part = None;
             let mut add_part = false;
+            let mut open_part_picker = false;
 
             if let Some(char_def) = self.char_def.as_mut()
                 && let Some(Some(frame)) = char_def.frames.get_mut(frame_index)
@@ -2234,9 +2385,14 @@ pub mod sas1 {
                 if let Some(part_index) = selected_part
                     && let Some(part) = frame.parts.get_mut(part_index)
                 {
-                    if super::part_fields(ui, part, vanilla_part.as_ref()) {
+                    let (part_changed, pick_clicked) =
+                        super::part_fields(ui, part, vanilla_part.as_ref());
+                    if part_changed {
                         dirty = true;
                         invalidate = true;
+                    }
+                    if pick_clicked {
+                        open_part_picker = true;
                     }
                     parent_choice = Some(part.parent);
                     ui.horizontal_wrapped(|ui| {
@@ -2436,7 +2592,8 @@ pub mod sas1 {
                 let _ = frame_count;
             }
 
-            if ui.button("Pick part tile...").clicked() {
+            let bottom_pick_clicked = ui.button("Pick part tile...").clicked();
+            if open_part_picker || bottom_pick_clicked {
                 self.anim_part_picker_open = true;
                 self.anim_part_picker_search.clear();
             }
@@ -2826,5 +2983,48 @@ pub mod sas1 {
                 Err(error) => self.status = error.to_string(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sas_parser::char_def::{CharDef, Frame};
+    use sas_parser::sas1::char_def::Sas1CharDef;
+
+    #[test]
+    fn frame_choice_entries_show_part_counts_and_skip_absent_sas1_frames() {
+        let sas1 = Sas1CharDef {
+            frames: vec![
+                Some(Frame {
+                    parts: vec![Part::default()],
+                }),
+                None,
+                Some(Frame {
+                    parts: vec![Part::default(), Part::default()],
+                }),
+            ],
+            ..Default::default()
+        };
+        let entries = sas1_frame_entries(Some(&sas1));
+        assert_eq!(
+            entries.iter().map(|entry| entry.value).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        assert_eq!(entries[0].detail, "1 part");
+        assert_eq!(entries[1].detail, "2 parts");
+
+        let sas2 = CharDef {
+            name: String::new(),
+            path: String::new(),
+            tex_name: String::new(),
+            spec_tex: 0,
+            animations: Vec::new(),
+            frames: vec![Frame { parts: Vec::new() }],
+        };
+        let entries = sas2_frame_entries(Some(&sas2));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].value, 0);
+        assert_eq!(entries[0].detail, "0 parts");
     }
 }

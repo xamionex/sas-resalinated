@@ -32,7 +32,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     ui.horizontal(|ui| {
         ui.label("Name:");
-        ui.text_edit_singleline(&mut app.edit_meta.name);
+        let response = ui.text_edit_singleline(&mut app.edit_meta.name);
+        if app.focus_preset_name {
+            response.request_focus();
+            app.focus_preset_name = false;
+        }
     });
     ui.horizontal(|ui| {
         ui.label("Version:");
@@ -73,8 +77,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 let folder = overwrite_name.clone();
                 let meta = app.edit_meta.clone();
                 let _ = app.preset_manager.delete_preset(&folder);
-                match app.save_preset(&folder, meta) {
+                match app.save_preset(&folder, meta.clone()) {
                     Ok(()) => {
+                        app.edit_folder_name = folder;
+                        app.edit_meta = meta;
                         app.error_message = None;
                         app.active_tab = crate::tabs::Tab::Manager;
                         app.confirm_overwrite_folder = None;
@@ -151,8 +157,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         if exists {
                             let _ = app.preset_manager.delete_preset(&folder_name);
                         }
-                        match app.save_preset(&folder_name, meta) {
+                        match app.save_preset(&folder_name, meta.clone()) {
                             Ok(()) => {
+                                app.edit_folder_name = folder_name;
+                                app.edit_meta = meta;
                                 app.error_message = None;
                                 app.active_tab = crate::tabs::Tab::Manager;
                             }

@@ -2,29 +2,204 @@
 
 use crate::app::ResalinatedApp;
 use crate::charclass::{
-    CHARCLASS_KEYS, CHARCLASS_STARTING_SKILL_SLOTS, CHARCLASS_TITLE_COUNT,
+    CHARCLASS_KEYS, CHARCLASS_STARTING_SKILL_SLOTS, CHARCLASS_TITLE_COUNT, CharacterClassDef,
     NamedCharacterClassDef, blank_custom_class as s1_blank_custom_class,
     default_class as s1_default_class, effective_class as s1_effective_class,
     effective_classes as s1_effective_classes,
 };
+use crate::tabs::item_picker::{self, ItemPickerState};
+use crate::tabs::skill_picker::{SkillPick, SkillPickerState};
 use crate::tabs::utils::{CHANGED_COLOR, language_name, language_short};
 use eframe::egui;
 use egui::{Color32, Ui};
 use sas_parser::Game;
 use sas_parser::charclass_sas2::{
     SAS2_CHARCLASS_KEYS, SAS2_CHARCLASS_TITLE_COUNT, SAS2_STARTING_SKILL_SLOTS,
-    SAS2_STAT_COUNT, NamedSas2ClassDef, blank_custom_class as s2_blank_custom_class,
+    SAS2_STAT_COUNT, NamedSas2ClassDef, Sas2ClassDef, blank_custom_class as s2_blank_custom_class,
     default_class as s2_default_class, effective_class as s2_effective_class,
     effective_classes as s2_effective_classes,
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, Default)]
+/// Which Character Classes item-name field an item picker is filling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassItemField {
+    Helm,
+    Armor,
+    Gloves,
+    Boots,
+    Loadout(usize, usize),
+    Consumable(usize),
+    Incantation(usize),
+    Ring(usize),
+    Weapon,
+    Ranged,
+    Ammunition,
+    Ring1,
+    Ring2,
+    Amulet,
+    Dagger,
+}
+
+#[derive(Clone, Default)]
 pub struct CharclassesUi {
     /// Selected combined class index: 0..7 vanilla, 8.. custom classes in file order.
     pub selected: usize,
     pub language: usize,
     pub status: Option<String>,
+    pub skill_picker: SkillPickerState,
+    pub skill_picker_slot: Option<usize>,
+    pub item_picker: ItemPickerState,
+    pub item_picker_target: Option<ClassItemField>,
+}
+
+fn sas1_item_value(class: &CharacterClassDef, field: ClassItemField) -> String {
+    match field {
+        ClassItemField::Helm => class.helm.clone(),
+        ClassItemField::Armor => class.armor.clone(),
+        ClassItemField::Gloves => class.gloves.clone(),
+        ClassItemField::Boots => class.boots.clone(),
+        ClassItemField::Loadout(row, col) => class
+            .loadout
+            .get(row)
+            .and_then(|row| row.get(col))
+            .cloned()
+            .unwrap_or_default(),
+        ClassItemField::Consumable(slot) => {
+            class.consumables.get(slot).cloned().unwrap_or_default()
+        }
+        ClassItemField::Incantation(slot) => {
+            class.incantations.get(slot).cloned().unwrap_or_default()
+        }
+        ClassItemField::Ring(slot) => class.rings.get(slot).cloned().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn sas2_item_value(class: &Sas2ClassDef, field: ClassItemField) -> String {
+    match field {
+        ClassItemField::Helm => class.helm.clone(),
+        ClassItemField::Armor => class.armor.clone(),
+        ClassItemField::Gloves => class.gloves.clone(),
+        ClassItemField::Boots => class.boots.clone(),
+        ClassItemField::Weapon => class.weapon.clone(),
+        ClassItemField::Ranged => class.ranged.clone(),
+        ClassItemField::Ammunition => class.ammunition.clone(),
+        ClassItemField::Ring1 => class.ring1.clone(),
+        ClassItemField::Ring2 => class.ring2.clone(),
+        ClassItemField::Amulet => class.amulet.clone(),
+        ClassItemField::Dagger => class.dagger.clone(),
+        ClassItemField::Consumable(slot) => {
+            class.consumables.get(slot).cloned().unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+fn set_slot_text(slot: &mut String, name: Option<&str>, keep_count: bool) {
+    *slot = match name {
+        Some(name) if keep_count => item_picker::replace_item_preserving_count(slot, name),
+        Some(name) => name.to_string(),
+        None => String::new(),
+    };
+}
+
+fn apply_sas1_item_pick(class: &mut CharacterClassDef, field: ClassItemField, name: Option<&str>) {
+    match field {
+        ClassItemField::Helm => set_slot_text(&mut class.helm, name, false),
+        ClassItemField::Armor => set_slot_text(&mut class.armor, name, false),
+        ClassItemField::Gloves => set_slot_text(&mut class.gloves, name, false),
+        ClassItemField::Boots => set_slot_text(&mut class.boots, name, false),
+        ClassItemField::Loadout(row, col) => {
+            if let Some(slot) = class.loadout.get_mut(row).and_then(|row| row.get_mut(col)) {
+                set_slot_text(slot, name, false);
+            }
+        }
+        ClassItemField::Consumable(slot) => {
+            if let Some(value) = class.consumables.get_mut(slot) {
+                set_slot_text(value, name, true);
+            }
+        }
+        ClassItemField::Incantation(slot) => {
+            if let Some(value) = class.incantations.get_mut(slot) {
+                set_slot_text(value, name, false);
+            }
+        }
+        ClassItemField::Ring(slot) => {
+            if let Some(value) = class.rings.get_mut(slot) {
+                set_slot_text(value, name, false);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_sas2_item_pick(class: &mut Sas2ClassDef, field: ClassItemField, name: Option<&str>) {
+    match field {
+        ClassItemField::Helm => set_slot_text(&mut class.helm, name, false),
+        ClassItemField::Armor => set_slot_text(&mut class.armor, name, false),
+        ClassItemField::Gloves => set_slot_text(&mut class.gloves, name, false),
+        ClassItemField::Boots => set_slot_text(&mut class.boots, name, false),
+        ClassItemField::Weapon => set_slot_text(&mut class.weapon, name, false),
+        ClassItemField::Ranged => set_slot_text(&mut class.ranged, name, false),
+        ClassItemField::Ammunition => set_slot_text(&mut class.ammunition, name, false),
+        ClassItemField::Ring1 => set_slot_text(&mut class.ring1, name, false),
+        ClassItemField::Ring2 => set_slot_text(&mut class.ring2, name, false),
+        ClassItemField::Amulet => set_slot_text(&mut class.amulet, name, false),
+        ClassItemField::Dagger => set_slot_text(&mut class.dagger, name, false),
+        ClassItemField::Consumable(slot) => {
+            if let Some(value) = class.consumables.get_mut(slot) {
+                set_slot_text(value, name, true);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn sas1_skill_label(
+    catalog: Option<&sas_parser::sas1::skilltree::SkillTreeCatalog>,
+    id: i32,
+    language: usize,
+) -> String {
+    if id < 0 {
+        return "empty".to_string();
+    }
+    match catalog.and_then(|catalog| catalog.nodes.get(id as usize)) {
+        Some(node) => {
+            let title = node
+                .titles
+                .get(language)
+                .filter(|title| !title.is_empty())
+                .or_else(|| node.titles.first().filter(|title| !title.is_empty()))
+                .cloned()
+                .unwrap_or_else(|| node.name.clone());
+            format!("{} ({})", title, id)
+        }
+        None => format!("missing node {}", id),
+    }
+}
+
+fn sas2_skill_label(
+    catalog: Option<&sas_parser::skilltree::SkillTreeCatalog>,
+    id: i32,
+    language: usize,
+) -> String {
+    if id < 0 {
+        return "empty".to_string();
+    }
+    match catalog.and_then(|catalog| catalog.nodes.get(id as usize)) {
+        Some(node) => {
+            let title = node
+                .titles
+                .get(language)
+                .filter(|title| !title.is_empty())
+                .or_else(|| node.titles.first().filter(|title| !title.is_empty()))
+                .cloned()
+                .unwrap_or_else(|| node.name.clone());
+            format!("{} ({})", title, id)
+        }
+        None => format!("missing node {}", id),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +224,8 @@ fn slot_array(
     slots: &mut [String],
     vanilla: &[String],
     help: &str,
+    field_for: impl Fn(usize) -> ClassItemField,
+    pick_item: &mut Option<ClassItemField>,
 ) {
     ui.label(egui::RichText::new(title).strong())
         .on_hover_text(help);
@@ -60,7 +237,16 @@ fn slot_array(
             for (index, slot) in slots.iter_mut().enumerate() {
                 let changed = vanilla.get(index).is_none_or(|value| value != slot);
                 changed_label(ui, &format!("Slot {}:", index + 1), changed);
-                ui.add(egui::TextEdit::singleline(slot).desired_width(280.0));
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(slot).desired_width(260.0));
+                    if ui
+                        .small_button("Pick")
+                        .on_hover_text("Pick an item from the catalog")
+                        .clicked()
+                    {
+                        *pick_item = Some(field_for(index));
+                    }
+                });
                 ui.end_row();
             }
         });
@@ -334,6 +520,8 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
     let before = class.clone();
     let mut reset = false;
     let mut remove_custom = false;
+    let mut pick_skill: Option<usize> = None;
+    let mut pick_item: Option<ClassItemField> = None;
 
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -395,14 +583,45 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    for (label, field, base) in [
-                        ("Helm:", &mut class.helm, &vanilla.helm),
-                        ("Armor:", &mut class.armor, &vanilla.armor),
-                        ("Gloves:", &mut class.gloves, &vanilla.gloves),
-                        ("Boots:", &mut class.boots, &vanilla.boots),
+                    for (label, field, base, target) in [
+                        (
+                            "Helm:",
+                            &mut class.helm,
+                            &vanilla.helm,
+                            ClassItemField::Helm,
+                        ),
+                        (
+                            "Armor:",
+                            &mut class.armor,
+                            &vanilla.armor,
+                            ClassItemField::Armor,
+                        ),
+                        (
+                            "Gloves:",
+                            &mut class.gloves,
+                            &vanilla.gloves,
+                            ClassItemField::Gloves,
+                        ),
+                        (
+                            "Boots:",
+                            &mut class.boots,
+                            &vanilla.boots,
+                            ClassItemField::Boots,
+                        ),
                     ] {
                         changed_label(ui, label, field != base);
-                        ui.add(egui::TextEdit::singleline(field).desired_width(280.0));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(field).desired_width(260.0),
+                            );
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick an item from the catalog")
+                                .clicked()
+                            {
+                                pick_item = Some(target);
+                            }
+                        });
                         ui.end_row();
                     }
                 });
@@ -424,18 +643,27 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                     );
                     for col in 0..3 {
                         let changed = class.loadout[row][col] != vanilla.loadout[row][col];
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut class.loadout[row][col])
-                                .text_color(if changed {
-                                    CHANGED_COLOR
-                                } else {
-                                    ui.visuals().text_color()
-                                })
-                                .desired_width(170.0),
-                        );
-                        if changed {
-                            response.on_hover_text("Modified from vanilla");
-                        }
+                        ui.horizontal(|ui| {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut class.loadout[row][col])
+                                    .text_color(if changed {
+                                        CHANGED_COLOR
+                                    } else {
+                                        ui.visuals().text_color()
+                                    })
+                                    .desired_width(150.0),
+                            );
+                            if changed {
+                                response.on_hover_text("Modified from vanilla");
+                            }
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick an item from the catalog")
+                                .clicked()
+                            {
+                                pick_item = Some(ClassItemField::Loadout(row, col));
+                            }
+                        });
                     }
                 });
             }
@@ -448,6 +676,8 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                 &mut class.consumables,
                 &vanilla.consumables,
                 "Item names, optionally with a count such as waterpot/5.",
+                |slot| ClassItemField::Consumable(slot),
+                &mut pick_item,
             );
             ui.add_space(8.0);
             slot_array(
@@ -457,6 +687,8 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                 &mut class.incantations,
                 &vanilla.incantations,
                 "Prayer or spell names, one per slot.",
+                |slot| ClassItemField::Incantation(slot),
+                &mut pick_item,
             );
             ui.separator();
             slot_array(
@@ -466,6 +698,8 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                 &mut class.rings,
                 &vanilla.rings,
                 "Starting ring item names.",
+                |slot| ClassItemField::Ring(slot),
+                &mut pick_item,
             );
 
             ui.separator();
@@ -482,17 +716,37 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
+                    let language = app
+                        .sas1
+                        .skilltree
+                        .language
+                        .min(crate::skilltree::SKILLTREE_LANGUAGE_NAMES.len() - 1);
                     for slot in 0..CHARCLASS_STARTING_SKILL_SLOTS {
                         changed_label(
                             ui,
                             &format!("Skill {}:", slot + 1),
                             class.starting_skills[slot] != vanilla.starting_skills[slot],
                         );
-                        ui.add(
-                            egui::DragValue::new(&mut class.starting_skills[slot])
-                                .speed(1)
-                                .range(-1..=499),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut class.starting_skills[slot])
+                                    .speed(1)
+                                    .range(-1..=499),
+                            );
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick a skill node from the drawn skill tree")
+                                .clicked()
+                            {
+                                pick_skill = Some(slot);
+                            }
+                            let label = sas1_skill_label(
+                                app.sas1.skilltree.catalog.as_ref(),
+                                class.starting_skills[slot],
+                                language,
+                            );
+                            ui.small(label);
+                        });
                         ui.end_row();
                     }
                 });
@@ -531,27 +785,109 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .small()
                     .weak(),
             );
-
-            if class != before {
-                app.charclasses_ui.status = None;
-            }
-            if custom {
-                if let Some(entry) = app
-                    .charclasses
-                    .custom_classes
-                    .get_mut(selected - CHARCLASS_KEYS.len())
-                {
-                    entry.class = class.normalized();
-                }
-            } else if class == vanilla {
-                app.charclasses.classes.remove(&key);
-            } else {
-                app.charclasses
-                    .classes
-                    .insert(key.clone(), class.normalized());
-            }
         });
     });
+
+    if remove_custom {
+        return;
+    }
+
+    if let Some(slot) = pick_skill {
+        app.sas1.ensure_skilltree_textures(ui.ctx());
+        let current = class.starting_skills.get(slot).copied().unwrap_or(-1);
+        let tex = app.sas1.skilltree.interface_tex.clone();
+        let size = app.sas1.skilltree.interface_size;
+        let language = app.sas1.skilltree.language;
+        let ResalinatedApp {
+            charclasses_ui,
+            sas1,
+            ..
+        } = &mut *app;
+        charclasses_ui.skill_picker.open_sas1(
+            sas1.skilltree.catalog.as_ref(),
+            tex,
+            size,
+            language,
+            current,
+        );
+        charclasses_ui.skill_picker_slot = Some(slot);
+    }
+    if let Some(target) = pick_item {
+        let entries = app
+            .sas1
+            .loot
+            .as_ref()
+            .map(item_picker::entries_from_sas1)
+            .unwrap_or_default();
+        let current = sas1_item_value(&class, target);
+        let ResalinatedApp {
+            charclasses_ui, ..
+        } = &mut *app;
+        charclasses_ui.item_picker.open(entries, Some(&current), true);
+        charclasses_ui.item_picker_target = Some(target);
+    }
+    if app.charclasses_ui.skill_picker.open {
+        if let Some(outcome) = app.charclasses_ui.skill_picker.show(ui.ctx()) {
+            if let Some(slot) = app.charclasses_ui.skill_picker_slot.take() {
+                if slot >= class.starting_skills.len() {
+                    class.starting_skills.resize(slot + 1, -1);
+                }
+                class.starting_skills[slot] = match outcome {
+                    SkillPick::Node(index) => index as i32,
+                    SkillPick::Clear => -1,
+                };
+            }
+        }
+        if !app.charclasses_ui.skill_picker.open {
+            app.charclasses_ui.skill_picker_slot = None;
+        }
+    }
+    let item_outcome = {
+        let ResalinatedApp {
+            charclasses_ui,
+            sas1,
+            config,
+            ..
+        } = &mut *app;
+        charclasses_ui.item_picker.show(
+            ui.ctx(),
+            sas1.item_atlas.as_ref(),
+            Some(&sas1.image_editor),
+            config.item_icon_size,
+        )
+    };
+    if let Some(outcome) = item_outcome {
+        if let Some(target) = app.charclasses_ui.item_picker_target.take() {
+            match outcome {
+                item_picker::ItemPick::Name(name) => {
+                    apply_sas1_item_pick(&mut class, target, Some(&name));
+                }
+                item_picker::ItemPick::Clear => apply_sas1_item_pick(&mut class, target, None),
+            }
+        }
+    }
+    if !app.charclasses_ui.item_picker.open {
+        app.charclasses_ui.item_picker_target = None;
+    }
+
+    if class != before {
+        app.charclasses_ui.status = None;
+    }
+    if custom {
+        if let Some(entry) = app
+            .charclasses
+            .custom_classes
+            .get_mut(selected - CHARCLASS_KEYS.len())
+        {
+            entry.class = class.normalized();
+        }
+    } else if class == vanilla {
+        app.charclasses.classes.remove(&key);
+    } else {
+        app.charclasses
+            .classes
+            .insert(key.clone(), class.normalized());
+    }
 }
 
 fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -756,6 +1092,8 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
     let before = class.clone();
     let mut reset = false;
     let mut remove_custom = false;
+    let mut pick_skill: Option<usize> = None;
+    let mut pick_item: Option<ClassItemField> = None;
 
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -818,39 +1156,80 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    changed_label(ui, "Helm:", class.helm != vanilla.helm);
-                    ui.add(egui::TextEdit::singleline(&mut class.helm).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Armor:", class.armor != vanilla.armor);
-                    ui.add(egui::TextEdit::singleline(&mut class.armor).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Gloves:", class.gloves != vanilla.gloves);
-                    ui.add(egui::TextEdit::singleline(&mut class.gloves).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Boots:", class.boots != vanilla.boots);
-                    ui.add(egui::TextEdit::singleline(&mut class.boots).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Weapon:", class.weapon != vanilla.weapon);
-                    ui.add(egui::TextEdit::singleline(&mut class.weapon).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Ranged:", class.ranged != vanilla.ranged);
-                    ui.add(egui::TextEdit::singleline(&mut class.ranged).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Ammunition:", class.ammunition != vanilla.ammunition);
-                    ui.add(egui::TextEdit::singleline(&mut class.ammunition).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Ring 1:", class.ring1 != vanilla.ring1);
-                    ui.add(egui::TextEdit::singleline(&mut class.ring1).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Ring 2:", class.ring2 != vanilla.ring2);
-                    ui.add(egui::TextEdit::singleline(&mut class.ring2).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Amulet:", class.amulet != vanilla.amulet);
-                    ui.add(egui::TextEdit::singleline(&mut class.amulet).desired_width(280.0));
-                    ui.end_row();
-                    changed_label(ui, "Dagger:", class.dagger != vanilla.dagger);
-                    ui.add(egui::TextEdit::singleline(&mut class.dagger).desired_width(280.0));
-                    ui.end_row();
+                    let mut gear_row =
+                        |ui: &mut Ui, label: &str, field: &mut String, base: &str, target| {
+                            changed_label(ui, label, field != base);
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(field).desired_width(260.0));
+                                if ui
+                                    .small_button("Pick")
+                                    .on_hover_text("Pick an item from the catalog")
+                                    .clicked()
+                                {
+                                    pick_item = Some(target);
+                                }
+                            });
+                            ui.end_row();
+                        };
+                    gear_row(ui, "Helm:", &mut class.helm, &vanilla.helm, ClassItemField::Helm);
+                    gear_row(ui, "Armor:", &mut class.armor, &vanilla.armor, ClassItemField::Armor);
+                    gear_row(
+                        ui,
+                        "Gloves:",
+                        &mut class.gloves,
+                        &vanilla.gloves,
+                        ClassItemField::Gloves,
+                    );
+                    gear_row(ui, "Boots:", &mut class.boots, &vanilla.boots, ClassItemField::Boots);
+                    gear_row(
+                        ui,
+                        "Weapon:",
+                        &mut class.weapon,
+                        &vanilla.weapon,
+                        ClassItemField::Weapon,
+                    );
+                    gear_row(
+                        ui,
+                        "Ranged:",
+                        &mut class.ranged,
+                        &vanilla.ranged,
+                        ClassItemField::Ranged,
+                    );
+                    gear_row(
+                        ui,
+                        "Ammunition:",
+                        &mut class.ammunition,
+                        &vanilla.ammunition,
+                        ClassItemField::Ammunition,
+                    );
+                    gear_row(
+                        ui,
+                        "Ring 1:",
+                        &mut class.ring1,
+                        &vanilla.ring1,
+                        ClassItemField::Ring1,
+                    );
+                    gear_row(
+                        ui,
+                        "Ring 2:",
+                        &mut class.ring2,
+                        &vanilla.ring2,
+                        ClassItemField::Ring2,
+                    );
+                    gear_row(
+                        ui,
+                        "Amulet:",
+                        &mut class.amulet,
+                        &vanilla.amulet,
+                        ClassItemField::Amulet,
+                    );
+                    gear_row(
+                        ui,
+                        "Dagger:",
+                        &mut class.dagger,
+                        &vanilla.dagger,
+                        ClassItemField::Dagger,
+                    );
                 });
 
             ui.separator();
@@ -861,6 +1240,8 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
                 &mut class.consumables,
                 &vanilla.consumables,
                 "Item names, optionally with a count such as focus_potion/5.",
+                |slot| ClassItemField::Consumable(slot),
+                &mut pick_item,
             );
 
             ui.separator();
@@ -910,17 +1291,36 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
+                    let language = app
+                        .skilltree_sas2
+                        .language
+                        .min(crate::skilltree::SKILLTREE_LANGUAGE_NAMES.len() - 1);
                     for slot in 0..SAS2_STARTING_SKILL_SLOTS {
                         changed_label(
                             ui,
                             &format!("Skill {}:", slot + 1),
                             class.starting_skills[slot] != vanilla.starting_skills[slot],
                         );
-                        ui.add(
-                            egui::DragValue::new(&mut class.starting_skills[slot])
-                                .speed(1)
-                                .range(-1..=499),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut class.starting_skills[slot])
+                                    .speed(1)
+                                    .range(-1..=499),
+                            );
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick a skill node from the drawn skill tree")
+                                .clicked()
+                            {
+                                pick_skill = Some(slot);
+                            }
+                            let label = sas2_skill_label(
+                                app.skilltree_sas2.catalog.as_ref(),
+                                class.starting_skills[slot],
+                                language,
+                            );
+                            ui.small(label);
+                        });
                         ui.end_row();
                     }
                 });
@@ -941,24 +1341,165 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
             }
 
-            if class != before {
-                app.charclasses_ui.status = None;
-            }
-            if custom {
-                if let Some(entry) = app
-                    .charclasses_sas2
-                    .custom_classes
-                    .get_mut(selected - SAS2_CHARCLASS_KEYS.len())
-                {
-                    entry.class = class.normalized();
-                }
-            } else if class == vanilla {
-                app.charclasses_sas2.classes.remove(&key);
-            } else {
-                app.charclasses_sas2
-                    .classes
-                    .insert(key.clone(), class.normalized());
-            }
         });
     });
+
+    if remove_custom {
+        return;
+    }
+
+    if let Some(slot) = pick_skill {
+        if let Some(root) = app.skilltree_sas2.root.clone() {
+            app.skilltree_sas2.ensure_textures(ui.ctx(), &root);
+        }
+        let current = class.starting_skills.get(slot).copied().unwrap_or(-1);
+        let tex = app.skilltree_sas2.interface_tex.clone();
+        let size = app.skilltree_sas2.interface_size;
+        let language = app.skilltree_sas2.language;
+        let ResalinatedApp {
+            charclasses_ui,
+            skilltree_sas2,
+            ..
+        } = &mut *app;
+        charclasses_ui.skill_picker.open_sas2(
+            skilltree_sas2.catalog.as_ref(),
+            tex,
+            size,
+            language,
+            current,
+        );
+        charclasses_ui.skill_picker_slot = Some(slot);
+    }
+    if let Some(target) = pick_item {
+        let entries = app
+            .working_catalog
+            .as_ref()
+            .map(item_picker::entries_from_sas2)
+            .unwrap_or_default();
+        let current = sas2_item_value(&class, target);
+        let ResalinatedApp {
+            charclasses_ui, ..
+        } = &mut *app;
+        charclasses_ui.item_picker.open(entries, Some(&current), true);
+        charclasses_ui.item_picker_target = Some(target);
+    }
+    if app.charclasses_ui.skill_picker.open {
+        if let Some(outcome) = app.charclasses_ui.skill_picker.show(ui.ctx()) {
+            if let Some(slot) = app.charclasses_ui.skill_picker_slot.take() {
+                if slot >= class.starting_skills.len() {
+                    class.starting_skills.resize(slot + 1, -1);
+                }
+                class.starting_skills[slot] = match outcome {
+                    SkillPick::Node(index) => index as i32,
+                    SkillPick::Clear => -1,
+                };
+            }
+        }
+        if !app.charclasses_ui.skill_picker.open {
+            app.charclasses_ui.skill_picker_slot = None;
+        }
+    }
+    let item_outcome = {
+        let ResalinatedApp {
+            charclasses_ui,
+            item_atlas,
+            image_editor,
+            config,
+            ..
+        } = &mut *app;
+        charclasses_ui.item_picker.show(
+            ui.ctx(),
+            item_atlas.as_ref(),
+            Some(image_editor),
+            config.item_icon_size,
+        )
+    };
+    if let Some(outcome) = item_outcome {
+        if let Some(target) = app.charclasses_ui.item_picker_target.take() {
+            match outcome {
+                item_picker::ItemPick::Name(name) => {
+                    apply_sas2_item_pick(&mut class, target, Some(&name));
+                }
+                item_picker::ItemPick::Clear => apply_sas2_item_pick(&mut class, target, None),
+            }
+        }
+    }
+    if !app.charclasses_ui.item_picker.open {
+        app.charclasses_ui.item_picker_target = None;
+    }
+
+    if class != before {
+        app.charclasses_ui.status = None;
+    }
+    if custom {
+        if let Some(entry) = app
+            .charclasses_sas2
+            .custom_classes
+            .get_mut(selected - SAS2_CHARCLASS_KEYS.len())
+        {
+            entry.class = class.normalized();
+        }
+    } else if class == vanilla {
+        app.charclasses_sas2.classes.remove(&key);
+    } else {
+        app.charclasses_sas2
+            .classes
+            .insert(key.clone(), class.normalized());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sas1_item_pick_updates_gear_loadout_and_consumable_count() {
+        let mut class = CharacterClassDef {
+            loadout: vec![vec![String::new(); 3]; 2],
+            consumables: vec!["waterpot/5".into(), String::new(), String::new(), String::new(), String::new(), String::new()],
+            incantations: vec![String::new(); 6],
+            rings: vec![String::new(); 4],
+            ..Default::default()
+        };
+        apply_sas1_item_pick(&mut class, ClassItemField::Helm, Some("knight_helm"));
+        assert_eq!(class.helm, "knight_helm");
+        assert_eq!(sas1_item_value(&class, ClassItemField::Helm), "knight_helm");
+        apply_sas1_item_pick(&mut class, ClassItemField::Loadout(0, 1), Some("shield_buckler"));
+        assert_eq!(class.loadout[0][1], "shield_buckler");
+        assert_eq!(
+            sas1_item_value(&class, ClassItemField::Loadout(0, 1)),
+            "shield_buckler"
+        );
+        assert_eq!(
+            sas1_item_value(&class, ClassItemField::Consumable(0)),
+            "waterpot/5"
+        );
+        apply_sas1_item_pick(&mut class, ClassItemField::Consumable(0), Some("focus_potion"));
+        assert_eq!(class.consumables[0], "focus_potion/5");
+        apply_sas1_item_pick(&mut class, ClassItemField::Consumable(0), None);
+        assert_eq!(class.consumables[0], "");
+        apply_sas1_item_pick(&mut class, ClassItemField::Incantation(2), Some("fireball"));
+        assert_eq!(class.incantations[2], "fireball");
+        apply_sas1_item_pick(&mut class, ClassItemField::Ring(3), Some("ring_strength"));
+        assert_eq!(class.rings[3], "ring_strength");
+    }
+
+    #[test]
+    fn sas2_item_pick_updates_gear_and_consumable_count() {
+        let mut class = Sas2ClassDef {
+            consumables: vec!["potion/2".into(), String::new(), String::new(), String::new(), String::new()],
+            ..Default::default()
+        };
+        apply_sas2_item_pick(&mut class, ClassItemField::Weapon, Some("dagger_base"));
+        assert_eq!(class.weapon, "dagger_base");
+        assert_eq!(sas2_item_value(&class, ClassItemField::Weapon), "dagger_base");
+        apply_sas2_item_pick(&mut class, ClassItemField::Ring1, Some("ring_strength"));
+        assert_eq!(class.ring1, "ring_strength");
+        apply_sas2_item_pick(&mut class, ClassItemField::Dagger, Some("dagger_side"));
+        assert_eq!(class.dagger, "dagger_side");
+        apply_sas2_item_pick(&mut class, ClassItemField::Consumable(0), Some("focus_potion"));
+        assert_eq!(class.consumables[0], "focus_potion/2");
+        apply_sas2_item_pick(&mut class, ClassItemField::Consumable(0), None);
+        assert_eq!(class.consumables[0], "");
+    }
 }

@@ -464,6 +464,7 @@ pub struct SkillTreeSas2Editor {
     pub box_select: Option<(Pos2, Pos2)>,
     pub drag_mode: SkillTreeDrag,
     pub frame_all_requested: bool,
+    pub choice_picker: crate::tabs::picker::ChoicePicker,
 }
 
 impl Default for SkillTreeSas2Editor {
@@ -497,6 +498,7 @@ impl Default for SkillTreeSas2Editor {
             box_select: None,
             drag_mode: SkillTreeDrag::None,
             frame_all_requested: false,
+            choice_picker: Default::default(),
         }
     }
 }

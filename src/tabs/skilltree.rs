@@ -80,6 +80,41 @@ fn skill_icon_uv(img: i32, size: [usize; 2]) -> Option<Rect> {
     ))
 }
 
+pub(crate) fn skill_icon_tile_entries(size: [usize; 2]) -> Vec<crate::tabs::picker::IconTileEntry> {
+    let mut entries = Vec::new();
+    for img in 0..4096 {
+        match skill_icon_uv(img, size) {
+            Some(uv) => entries.push(crate::tabs::picker::IconTileEntry {
+                value: img,
+                label: format!("Icon {}", img),
+                uv,
+            }),
+            None => break,
+        }
+    }
+    entries
+}
+
+fn logosegs_cell_entries(
+    cells: &[Option<SpriteCell>],
+) -> Vec<crate::tabs::picker::ChoiceEntry> {
+    cells
+        .iter()
+        .enumerate()
+        .filter_map(|(index, cell)| {
+            cell.as_ref().map(|cell| {
+                let name = if cell.name.is_empty() {
+                    format!("cell {}", index)
+                } else {
+                    cell.name.clone()
+                };
+                crate::tabs::picker::ChoiceEntry::new(index as i32, name)
+                    .with_detail(format!("{}x{} at {},{}", cell.width, cell.height, cell.x, cell.y))
+            })
+        })
+        .collect()
+}
+
 fn cell_uv(cell: &SpriteCell, size: [usize; 2]) -> Option<Rect> {
     if cell.width <= 0 || cell.height <= 0 || size[0] == 0 || size[1] == 0 {
         return None;
@@ -333,7 +368,7 @@ impl Sas1State {
         self.skilltree.observe_history(signature, time);
     }
 
-    fn ensure_skilltree_textures(&mut self, ctx: &egui::Context) {
+    pub(crate) fn ensure_skilltree_textures(&mut self, ctx: &egui::Context) {
         let Some(root) = self.root.clone() else {
             return;
         };
@@ -865,6 +900,7 @@ impl Sas1State {
         let mut parent_changes: Vec<(usize, i32)> = Vec::new();
         let mut frame_to: Option<(f32, f32)> = None;
         let mut name_changed = false;
+        let mut open_node_icon_picker = false;
         if let Some(index) = selected_node {
             let SkillTreeEditor {
                 catalog,
@@ -981,12 +1017,21 @@ impl Sas1State {
                         }
                         ui.end_row();
                         ui.label("image id");
-                        if ui
-                            .add(egui::DragValue::new(&mut node.img).range(-1..=512))
-                            .changed()
-                        {
-                            *dirty = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::DragValue::new(&mut node.img).range(-1..=512))
+                                .changed()
+                            {
+                                *dirty = true;
+                            }
+                            if ui
+                                .small_button("Pick")
+                                .on_hover_text("Pick a skill icon from the interface sheet")
+                                .clicked()
+                            {
+                                open_node_icon_picker = true;
+                            }
+                        });
                         ui.end_row();
                     });
 
@@ -1033,6 +1078,39 @@ impl Sas1State {
                         Ok(()) => *dirty = true,
                         Err(error) => *status = error,
                     }
+                }
+            }
+        }
+
+        if open_node_icon_picker {
+            let entries = skill_icon_tile_entries(self.skilltree.interface_size);
+            let current = selected_node.and_then(|index| {
+                self.skilltree
+                    .catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.nodes.get(index))
+                    .map(|node| node.img)
+            });
+            self.icon_tile_picker.open(
+                "sas1_skilltree_node_img",
+                "Pick skill icon",
+                entries,
+                current,
+            );
+        }
+        if self.icon_tile_picker.open {
+            let texture = self.skilltree.interface_tex.clone();
+            if let Some(result) = self.icon_tile_picker.show(ui.ctx(), texture.as_ref(), 64.0) {
+                if result.tag == "sas1_skilltree_node_img"
+                    && let Some(index) = selected_node
+                    && let Some(node) = self
+                        .skilltree
+                        .catalog
+                        .as_mut()
+                        .and_then(|catalog| catalog.nodes.get_mut(index))
+                {
+                    node.img = result.value;
+                    self.skilltree.dirty = true;
                 }
             }
         }
@@ -1192,23 +1270,22 @@ impl Sas1State {
 
     fn show_skilltree_image_inspector(&mut self, ui: &mut Ui) {
         let cells = logosegs_cells(self.sheets.as_ref());
-        let SkillTreeEditor {
-            catalog,
-            selected_image,
-            dirty,
-            ..
-        } = &mut self.skilltree;
-        let Some(index) = *selected_image else {
+        let Some(index) = self.skilltree.selected_image else {
             ui.label("Background image mode: click a placed image.");
             return;
         };
-        let Some(catalog_mut) = catalog.as_mut() else {
+        let Some(mut image) = self
+            .skilltree
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.imgs.get(index))
+            .cloned()
+        else {
+            self.skilltree.selected_image = None;
             return;
         };
-        let Some(image) = catalog_mut.imgs.get_mut(index) else {
-            *selected_image = None;
-            return;
-        };
+        let mut changed = false;
+        let mut pick_cell = false;
         ui.heading(format!("Background image {}", index));
         let cell_name = usize::try_from(image.img)
             .ok()
@@ -1221,16 +1298,25 @@ impl Sas1State {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label("cell");
-                if ui.add(egui::DragValue::new(&mut image.img)).changed() {
-                    *dirty = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui.add(egui::DragValue::new(&mut image.img)).changed() {
+                        changed = true;
+                    }
+                    if ui
+                        .small_button("Pick")
+                        .on_hover_text("Pick a logosegs sheet cell")
+                        .clicked()
+                    {
+                        pick_cell = true;
+                    }
+                });
                 ui.end_row();
                 ui.label("x");
                 if ui
                     .add(egui::DragValue::new(&mut image.loc_x).speed(0.5))
                     .changed()
                 {
-                    *dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("y");
@@ -1238,7 +1324,7 @@ impl Sas1State {
                     .add(egui::DragValue::new(&mut image.loc_y).speed(0.5))
                     .changed()
                 {
-                    *dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("rotation");
@@ -1246,7 +1332,7 @@ impl Sas1State {
                     .add(egui::DragValue::new(&mut image.rotation).speed(0.01))
                     .changed()
                 {
-                    *dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("scale x");
@@ -1254,7 +1340,7 @@ impl Sas1State {
                     .add(egui::DragValue::new(&mut image.scale_x).speed(0.01))
                     .changed()
                 {
-                    *dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
                 ui.label("scale y");
@@ -1262,7 +1348,7 @@ impl Sas1State {
                     .add(egui::DragValue::new(&mut image.scale_y).speed(0.01))
                     .changed()
                 {
-                    *dirty = true;
+                    changed = true;
                 }
                 ui.end_row();
             });
@@ -1270,18 +1356,43 @@ impl Sas1State {
             if ui.button("Scale x1.1").clicked() {
                 image.scale_x *= 1.1;
                 image.scale_y *= 1.1;
-                *dirty = true;
+                changed = true;
             }
             if ui.button("Scale /1.1").clicked() {
                 image.scale_x /= 1.1;
                 image.scale_y /= 1.1;
-                *dirty = true;
+                changed = true;
             }
             if ui.button("Reset rotation").clicked() {
                 image.rotation = 0.0;
-                *dirty = true;
+                changed = true;
             }
         });
+        if pick_cell {
+            let entries = logosegs_cell_entries(&cells);
+            self.choice_picker.open(
+                "sas1_skilltree_image_cell",
+                "Pick background image cell",
+                entries,
+                Some(image.img),
+                None,
+            );
+        }
+        if self.choice_picker.open {
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == "sas1_skilltree_image_cell" {
+                    image.img = result.value;
+                    changed = true;
+                }
+            }
+        }
+        if changed
+            && let Some(catalog) = self.skilltree.catalog.as_mut()
+            && let Some(slot) = catalog.imgs.get_mut(index)
+        {
+            *slot = image;
+            self.skilltree.dirty = true;
+        }
     }
 
     fn show_skilltree_validation(&mut self, ui: &mut Ui) {

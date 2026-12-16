@@ -231,6 +231,16 @@ pub struct ResalinatedApp {
     pub confirm_overwrite_folder: Option<String>,
     /// Pending Classic/Enhanced switch waiting for confirmation: Some(true) to Classic, Some(false) to Enhanced.
     pub pending_sas1_classic: Option<bool>,
+    /// Tab clicked while the preset tab guard is active.
+    pub pending_preset_tab: Option<Tab>,
+    /// Suppress the preset tab warning for the rest of this app session.
+    pub preset_tab_warning_ignored: bool,
+    /// Focus the Preset Info Name field on the next frame.
+    pub focus_preset_name: bool,
+    /// Shared simple choice picker used by tabs that edit enum-like IDs.
+    pub choice_picker: crate::tabs::picker::ChoicePicker,
+    /// Monster and whether its Alt Icon field is targeted by the shared icon picker.
+    pub monster_icon_picker: Option<(usize, bool)>,
     /// When set, the Preset Info tab shows a green "Saved" feedback for 2 seconds.
     pub save_feedback_time: Option<std::time::Instant>,
     pub show_only_changed_items: bool,
@@ -433,6 +443,11 @@ impl ResalinatedApp {
             error_message: None,
             confirm_overwrite_folder: None,
             pending_sas1_classic: None,
+            pending_preset_tab: None,
+            preset_tab_warning_ignored: false,
+            focus_preset_name: false,
+            choice_picker: Default::default(),
+            monster_icon_picker: None,
             save_feedback_time: None,
             show_only_changed_items: false,
             apply_feedback_time: None,
@@ -547,6 +562,15 @@ impl ResalinatedApp {
     }
 }
 
+/// Choice made in the preset tab warning popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresetTabWarningChoice {
+    Okay,
+    GoToPresetInfo,
+    Ignore,
+    Cancel,
+}
+
 impl Default for ResalinatedApp {
     fn default() -> Self {
         let edition = Edition::Sas2;
@@ -567,6 +591,91 @@ impl ResalinatedApp {
             folder_override: false,
         };
         self.folder_override_enabled = false;
+    }
+
+    /// True while no preset is loaded/saved or Preset Info still has no name.
+    pub(crate) fn preset_tab_warning_needed(&self) -> bool {
+        self.edit_folder_name.trim().is_empty() || self.edit_meta.name.trim().is_empty()
+    }
+
+    /// Apply a tab bar click, intercepting editor tabs while the preset guard is active.
+    pub(crate) fn apply_tab_bar_request(&mut self, requested: Tab) {
+        if requested == self.active_tab {
+            return;
+        }
+        let is_editor_tab = !matches!(requested, Tab::Manager | Tab::PresetInfo);
+        if is_editor_tab && self.preset_tab_warning_needed() && !self.preset_tab_warning_ignored {
+            self.pending_preset_tab = Some(requested);
+        } else {
+            self.pending_preset_tab = None;
+            self.active_tab = requested;
+        }
+    }
+
+    /// Show the warning popup for a guarded tab click.
+    fn show_preset_tab_warning_popup(&mut self, ctx: &egui::Context) {
+        if self.pending_preset_tab.is_none() {
+            return;
+        }
+        let mut choice: Option<PresetTabWarningChoice> = None;
+        egui::Modal::new(egui::Id::new("sas_preset_tab_warning_modal"))
+            .backdrop_color(egui::Color32::from_black_alpha(80))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    choice = Some(PresetTabWarningChoice::Cancel);
+                }
+                ui.heading("Preset not loaded or saved");
+                ui.label("You haven't loaded or saved a preset, this might discard your changes");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Okay").clicked() {
+                        choice = Some(PresetTabWarningChoice::Okay);
+                    }
+                    if ui.button("Go to preset info").clicked() {
+                        choice = Some(PresetTabWarningChoice::GoToPresetInfo);
+                    }
+                    if ui
+                        .button("Ignore")
+                        .on_hover_text("Proceed and stop showing this warning for this session")
+                        .clicked()
+                    {
+                        choice = Some(PresetTabWarningChoice::Ignore);
+                    }
+                });
+            });
+        self.apply_preset_tab_warning_choice(choice);
+    }
+
+    /// Apply a choice from the preset tab warning popup.
+    fn apply_preset_tab_warning_choice(&mut self, choice: Option<PresetTabWarningChoice>) {
+        let Some(choice) = choice else {
+            return;
+        };
+        let requested = self.pending_preset_tab;
+        match choice {
+            PresetTabWarningChoice::Okay => {
+                if let Some(tab) = requested {
+                    self.active_tab = tab;
+                }
+                self.pending_preset_tab = None;
+            }
+            PresetTabWarningChoice::GoToPresetInfo => {
+                self.active_tab = Tab::PresetInfo;
+                self.pending_preset_tab = None;
+                self.focus_preset_name = true;
+            }
+            PresetTabWarningChoice::Ignore => {
+                self.preset_tab_warning_ignored = true;
+                if let Some(tab) = requested {
+                    self.active_tab = tab;
+                }
+                self.pending_preset_tab = None;
+            }
+            PresetTabWarningChoice::Cancel => {
+                self.pending_preset_tab = None;
+            }
+        }
     }
 
     /// Ask for confirmation before switching the Salt and Sanctuary data set.
@@ -4485,13 +4594,15 @@ impl eframe::App for ResalinatedApp {
                 }
 
                 ui.horizontal_wrapped(|ui| {
+                    let mut requested_tab = self.active_tab;
                     crate::tabs::tab_bar(
                         ui,
                         self.config.tabs_font_size,
-                        &mut self.active_tab,
+                        &mut requested_tab,
                         Game::Sas1,
                         self.config.use_dropdown_tabs,
                     );
+                    self.apply_tab_bar_request(requested_tab);
                     ui.separator();
                     if self.config.sas1_show_classic_toggle {
                         let classic = self.sas1.classic;
@@ -4541,13 +4652,15 @@ impl eframe::App for ResalinatedApp {
             } else {
             // Tab bar
             ui.horizontal_wrapped(|ui| {
+                let mut requested_tab = self.active_tab;
                 crate::tabs::tab_bar(
                     ui,
                     self.config.tabs_font_size,
-                    &mut self.active_tab,
+                    &mut requested_tab,
                     Game::Sas2,
                     self.config.use_dropdown_tabs,
                 );
+                self.apply_tab_bar_request(requested_tab);
 
                 ui.vertical(|ui| {
                     // progress bar while textures are loading
@@ -4589,6 +4702,7 @@ impl eframe::App for ResalinatedApp {
             }
             }
             self.show_sas1_mode_switch_popup(ui.ctx());
+            self.show_preset_tab_warning_popup(ui.ctx());
         });
 
         if frame_log {
@@ -5840,5 +5954,115 @@ mod tests {
 
         crate::assets::set_test_working_root_override(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preset_tab_guard_needs_folder_and_name() {
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        assert!(app.preset_tab_warning_needed());
+        app.edit_folder_name = "Folder".into();
+        assert!(app.preset_tab_warning_needed());
+        app.edit_meta.name = "Preset".into();
+        assert!(!app.preset_tab_warning_needed());
+        app.edit_folder_name.clear();
+        assert!(app.preset_tab_warning_needed());
+        app.edit_folder_name = "Folder".into();
+        app.edit_meta.name = "   ".into();
+        assert!(app.preset_tab_warning_needed());
+    }
+
+    #[test]
+    fn preset_tab_guard_intercepts_editor_tabs_until_decision() {
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.active_tab = Tab::Manager;
+        app.apply_tab_bar_request(Tab::PresetInfo);
+        assert_eq!(app.active_tab, Tab::PresetInfo);
+        app.apply_tab_bar_request(Tab::Items);
+        assert_eq!(app.active_tab, Tab::PresetInfo);
+        assert_eq!(app.pending_preset_tab, Some(Tab::Items));
+        app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::Cancel));
+        assert_eq!(app.active_tab, Tab::PresetInfo);
+        assert!(app.pending_preset_tab.is_none());
+
+        app.pending_preset_tab = Some(Tab::Items);
+        app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::Okay));
+        assert_eq!(app.active_tab, Tab::Items);
+        assert!(!app.preset_tab_warning_ignored);
+
+        app.active_tab = Tab::PresetInfo;
+        app.apply_tab_bar_request(Tab::Items);
+        assert_eq!(app.pending_preset_tab, Some(Tab::Items));
+        app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::GoToPresetInfo));
+        assert_eq!(app.active_tab, Tab::PresetInfo);
+        assert!(app.focus_preset_name);
+
+        app.apply_tab_bar_request(Tab::Items);
+        assert_eq!(app.pending_preset_tab, Some(Tab::Items));
+        app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::Ignore));
+        assert_eq!(app.active_tab, Tab::Items);
+        assert!(app.preset_tab_warning_ignored);
+        app.apply_tab_bar_request(Tab::Monsters);
+        assert_eq!(app.active_tab, Tab::Monsters);
+        assert!(app.pending_preset_tab.is_none());
+    }
+
+    #[test]
+    fn preset_tab_guard_allows_clicks_when_preset_is_loaded_and_named() {
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.active_tab = Tab::Manager;
+        app.edit_folder_name = "Loaded".into();
+        app.edit_meta.name = "My Preset".into();
+        app.apply_tab_bar_request(Tab::Items);
+        assert_eq!(app.active_tab, Tab::Items);
+        assert!(app.pending_preset_tab.is_none());
+    }
+
+    #[test]
+    fn preset_tab_warning_popup_draws_message_and_buttons() {
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas2);
+        app.pending_preset_tab = Some(Tab::Items);
+        let ctx = egui::Context::default();
+        fn collect_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push(text.galley.job.text.clone());
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect_text(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                time: Some(frame as f64 * 0.1),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.show_preset_tab_warning_popup(ui.ctx());
+            });
+            output.textures_delta.clear();
+            if frame == 2 {
+                for clipped in &output.shapes {
+                    collect_text(&clipped.shape, &mut texts);
+                }
+            }
+        }
+        let joined = texts.join("\n");
+        assert!(
+            joined.contains("You haven't loaded or saved a preset, this might discard your changes"),
+            "texts: {joined:?}"
+        );
+        assert!(joined.contains("Okay"), "texts: {joined:?}");
+        assert!(joined.contains("Go to preset info"), "texts: {joined:?}");
+        assert!(joined.contains("Ignore"), "texts: {joined:?}");
+        assert_eq!(app.pending_preset_tab, Some(Tab::Items));
     }
 }

@@ -54,14 +54,19 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
 - Skill Tree: node list, canvas pan/zoom/box select/drag, Ctrl-click parent linking, copy and
   soft delete, background `logosegs` image layers per mode, all 13 languages, per-node max level
   and per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate
-  names), validation and undo/redo. Preset Info stores
+  names), validation and undo/redo. Node image IDs pick from the interface icon sheet and
+  background cells pick from the sheet cells. Preset Info stores
   `skilltree/data/<variant>/skilltree.zsx` and `skilltree_ext.json`; Apply writes them under
   the SaS1Resalter override root.
 - Character Classes: edit the 8 starting classes and add new custom classes. SaS1 uses
   13-language titles, armor slots, two loadouts, 6 consumable slots, 6 incantation slots,
   4 ring slots, two starting skills and starting level. SaS2 uses 13-language titles, 11 gear
-  slots, 5 consumables, 9 starting stats and 3 class skill unlocks. Presets store
-  `rules/charclass.json`; Apply writes it under the active game's loader override root.
+  slots, 5 consumables, 9 starting stats and 3 class skill unlocks. Gear, loadout, consumable,
+  incantation, ring and starting skill fields have Pick buttons. Item pickers search the
+  working catalog with icons and insert the internal item name (preserving a `/count` suffix
+  on consumables). Skill pickers draw the active skill tree; selecting a node inserts its ID,
+  and Clear sets `-1`. Presets store `rules/charclass.json`; Apply writes it under the active
+  game's loader override root.
 - Monsters: the same section layout as Salt and Sacrifice: Identity, Localization, Stats, Defenses,
   Behavior, Hitbox and Render, Equipment and cosmetics, Animations, Sounds, Drops, Flags and Fields.
   Equipment, animation and sound values use pickers instead of raw ids. Every field has a reset
@@ -135,7 +140,19 @@ Salt and Sacrifice Skill Tree edits `SkillTree/data/skilltree.zsx` with node fie
 background image layers from `logos.xnb` and `logos.zsx`, custom nodes using existing node types
 0-31, validation and undo/redo. Preset Info stores it in the preset assets and Apply writes it to
 `BepInEx/config/amione.SaS2Resalter/SkillTree/data/skilltree.zsx`; the trailing 2536 bytes of the
-installed file are preserved across round trips.
+installed file are preserved across round trips. Background cells pick from the logos sheet.
+
+Numeric reference fields use Pick buttons next to the normal inputs. Pick popups share a
+searchable modal style based on the Add Items tile grid: SaS1 item type and upgrade material,
+cast flags and SaS2 spell class, SaS2 monster type/subtype/held icon and SaS1 monster type, and
+animation frame references and part tile indices. Animation `specTex` stays numeric: the game
+reads and writes it but does not use it as a reference. Existing direct inputs remain editable.
+
+Editor tabs other than Manager and Preset Info show a warning when no preset is loaded or saved,
+or when Preset Info has no name. The warning reads
+`You haven't loaded or saved a preset, this might discard your changes` and offers Okay, Go to
+preset info (which focuses the Name field) and Ignore (which proceeds and stops showing the
+warning for the rest of the session). Saving a new preset or loading one clears the guard.
 
 Loot, monsters, dialog, shops, textures, animations and custom assets flow through presets for both
 games. Salt and Sanctuary Apply writes only to `BepInEx/config/amione.SaS1Resalter`; no game file is

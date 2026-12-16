@@ -1,11 +1,71 @@
 use crate::app::ResalinatedApp;
 use crate::atlas::HitboxPreview;
+use crate::tabs::icon_picker;
+use crate::tabs::picker::ChoiceEntry;
 use crate::tabs::utils::{CHANGED_COLOR, field_row};
 use eframe::egui;
 use egui::Ui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef, MonsterFieldValue};
 use sas_parser::monster_names;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+const TAG_SAS1_MONSTER_TYPE: &str = "monster_sas1_type";
+const TAG_SAS2_MONSTER_TYPE: &str = "monster_sas2_type";
+const TAG_SAS2_MONSTER_SUBTYPE: &str = "monster_sas2_subtype";
+
+fn sas1_monster_type_entries() -> Vec<ChoiceEntry> {
+    [
+        "NPC",
+        "Monster",
+        "Chest",
+        "Switch",
+        "Tripwire",
+        "Trap",
+        "Destructible Trap",
+        "Critter",
+        "Mimic",
+        "Extractable",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| ChoiceEntry::new(index as i32, name))
+    .collect()
+}
+
+fn sas2_monster_type_entries() -> Vec<ChoiceEntry> {
+    (0..=7)
+        .map(|value| ChoiceEntry::new(value, monster_names::get_monster_type_name(value)))
+        .collect()
+}
+
+fn sas2_monster_subtype_entries(
+    working: Option<&MonsterCatalog>,
+    vanilla: Option<&MonsterCatalog>,
+) -> Vec<ChoiceEntry> {
+    let mut groups: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+    for catalog in [vanilla, working].into_iter().flatten() {
+        for monster in &catalog.monsters {
+            let names = groups.entry(monster.sub_type).or_default();
+            if names.len() < 4 && !names.contains(&monster.name) {
+                names.push(monster.name.clone());
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(value, names)| {
+            ChoiceEntry::new(value, format!("Subtype {}", value)).with_detail(names.join(", "))
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct MonsterDefPickerRequests {
+    type_picker: bool,
+    subtype_picker: bool,
+    icon_picker: bool,
+    alt_icon_picker: bool,
+}
 
 /// Return a monster name not already used in the catalog (appends _1, _2, ... on collision).
 fn next_unique_monster_name(catalog: &MonsterCatalog, base: &str) -> String {
@@ -170,6 +230,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         })
         .unwrap_or_default();
     let mut request_copy_picker = false;
+    let mut picker_requests = MonsterDefPickerRequests::default();
 
     // Assemble the selected monster's sprite (with origin) for the hitbox overlay, before the detail panel borrows the catalog mutably.
     let hitbox_preview: Option<HitboxPreview> = app.selected_monster_idx.and_then(|idx| {
@@ -314,6 +375,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         &mut app.copy_picker_focus,
                         &mut app.drop_item_picker_target,
                         &mut app.drop_item_picker_focus,
+                        &mut picker_requests,
                         &mut app.monster_text_picker,
                         &mut clone_requested,
                         &mut app.monster_language,
@@ -331,6 +393,116 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 ui.label("Select a monster to edit.");
             }
         });
+
+    if picker_requests.type_picker {
+        let current = app
+            .selected_monster_idx
+            .and_then(|idx| {
+                app.working_monster_catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.monsters.get(idx))
+            })
+            .map(|def| def.type_);
+        app.choice_picker.open(
+            TAG_SAS2_MONSTER_TYPE,
+            "Pick monster type",
+            sas2_monster_type_entries(),
+            current,
+            None,
+        );
+    }
+    if picker_requests.subtype_picker {
+        let current = app
+            .selected_monster_idx
+            .and_then(|idx| {
+                app.working_monster_catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.monsters.get(idx))
+            })
+            .map(|def| def.sub_type);
+        let entries = sas2_monster_subtype_entries(
+            app.working_monster_catalog.as_ref(),
+            app.vanilla_monster_catalog.as_ref(),
+        );
+        app.choice_picker.open(
+            TAG_SAS2_MONSTER_SUBTYPE,
+            "Pick monster subtype",
+            entries,
+            current,
+            None,
+        );
+    }
+    if app.choice_picker.open {
+        if let Some(result) = app.choice_picker.show(ui.ctx()) {
+            if let Some(idx) = app.selected_monster_idx
+                && let Some(def) = app
+                    .working_monster_catalog
+                    .as_mut()
+                    .and_then(|catalog| catalog.monsters.get_mut(idx))
+            {
+                match result.tag {
+                    TAG_SAS2_MONSTER_TYPE => def.type_ = result.value,
+                    TAG_SAS2_MONSTER_SUBTYPE => def.sub_type = result.value,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if (picker_requests.icon_picker || picker_requests.alt_icon_picker)
+        && let Some(idx) = app.selected_monster_idx
+    {
+        app.monster_icon_picker = Some((idx, picker_requests.alt_icon_picker));
+        app.icon_picker.open_game();
+    }
+    if let Some((idx, alt)) = app.monster_icon_picker {
+        if !app.icon_picker.open {
+            app.monster_icon_picker = None;
+        } else {
+            let current_img = app
+                .working_monster_catalog
+                .as_ref()
+                .and_then(|catalog| catalog.monsters.get(idx))
+                .map(|def| if alt { def.alt_img } else { def.img })
+                .unwrap_or(-1);
+            let game_groups = match (app.item_atlas.as_ref(), app.working_catalog.as_ref()) {
+                (Some(atlas), Some(catalog)) => icon_picker::game_icon_groups(
+                    atlas,
+                    catalog.loot_defs.iter().map(|def| {
+                        (
+                            def.img,
+                            def.title.first().cloned().unwrap_or_default(),
+                            sas_parser::loot_names::get_type_name(def.type_).to_string(),
+                        )
+                    }),
+                ),
+                _ => Vec::new(),
+            };
+            if let Some(img) = icon_picker::show(
+                ui.ctx(),
+                &mut app.icon_picker,
+                app.item_atlas.as_ref(),
+                Some(&app.image_editor),
+                &game_groups,
+                current_img,
+            ) {
+                if let Some(def) = app
+                    .working_monster_catalog
+                    .as_mut()
+                    .and_then(|catalog| catalog.monsters.get_mut(idx))
+                {
+                    if alt {
+                        def.alt_img = img;
+                    } else {
+                        def.img = img;
+                    }
+                }
+                app.monster_icon_picker = None;
+            }
+            if !app.icon_picker.open {
+                app.monster_icon_picker = None;
+            }
+        }
+    }
 
     if request_copy_picker {
         app.copy_picker_open = true;
@@ -1579,6 +1751,7 @@ fn show_monsterdef_editor(
     copy_picker_focus: &mut bool,
     drop_item_picker_target: &mut Option<i32>,
     drop_item_picker_focus: &mut bool,
+    picker_requests: &mut MonsterDefPickerRequests,
     pick_text: &mut Option<(i32, crate::app::MonsterTextPickerKind)>,
     clone_requested: &mut bool,
     language: &mut usize,
@@ -1682,8 +1855,17 @@ fn show_monsterdef_editor(
                         "Type:",
                         vanilla.map(|v| def.type_ != v.type_).unwrap_or(true),
                         |ui| {
-                            ui.add(egui::DragValue::new(&mut def.type_));
-                            ui.label(monster_names::get_monster_type_name(def.type_));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut def.type_));
+                                if ui
+                                    .small_button("Pick")
+                                    .on_hover_text("Pick a monster type")
+                                    .clicked()
+                                {
+                                    picker_requests.type_picker = true;
+                                }
+                                ui.label(monster_names::get_monster_type_name(def.type_));
+                            });
                             if let Some(v) = vanilla
                                 && def.type_ != v.type_
                                 && ui.button("Reset").clicked()
@@ -1697,7 +1879,16 @@ fn show_monsterdef_editor(
                         "Subtype:",
                         vanilla.map(|v| def.sub_type != v.sub_type).unwrap_or(true),
                         |ui| {
-                            ui.add(egui::DragValue::new(&mut def.sub_type));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut def.sub_type));
+                                if ui
+                                    .small_button("Pick")
+                                    .on_hover_text("Pick a subtype used by a monster")
+                                    .clicked()
+                                {
+                                    picker_requests.subtype_picker = true;
+                                }
+                            });
                             if let Some(v) = vanilla
                                 && def.sub_type != v.sub_type
                                 && ui.button("Reset").clicked()
@@ -1711,7 +1902,18 @@ fn show_monsterdef_editor(
                         "Img:",
                         vanilla.map(|v| def.img != v.img).unwrap_or(true),
                         |ui| {
-                            ui.add(egui::DragValue::new(&mut def.img));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut def.img));
+                                if ui
+                                    .small_button("Pick icon")
+                                    .on_hover_text(
+                                        "Pick the icon drawn while this monster is held for a heart/grab",
+                                    )
+                                    .clicked()
+                                {
+                                    picker_requests.icon_picker = true;
+                                }
+                            });
                             ui.label("(?)").on_hover_text(
                                 "Icon drawn while this monster is held for a heart/grab. Uses the item atlas.",
                             );
@@ -2483,7 +2685,16 @@ fn show_monsterdef_editor(
                     "Alt Img:",
                     vanilla.map(|v| def.alt_img != v.alt_img).unwrap_or(true),
                     |ui| {
-                        ui.add(egui::DragValue::new(&mut def.alt_img));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut def.alt_img));
+                            if ui
+                                .small_button("Pick icon")
+                                .on_hover_text("Pick the alternate item atlas icon")
+                                .clicked()
+                            {
+                                picker_requests.alt_icon_picker = true;
+                            }
+                        });
                         if let Some(v) = vanilla
                             && def.alt_img != v.alt_img
                             && ui.button("Reset").clicked()
@@ -2605,6 +2816,7 @@ pub mod sas1 {
     use crate::tabs::monster_grid::{
         TileEntry, TileGroup, TileSelection, monster_tile_styled, tile_grid,
     };
+    use super::{TAG_SAS1_MONSTER_TYPE, sas1_monster_type_entries};
     use eframe::egui;
     use egui::{Ui, vec2};
     use sas_parser::sas1::catalog::MonsterDef;
@@ -2849,7 +3061,12 @@ pub mod sas1 {
         named_int_row(ui, label, value, &EYE_NAMES, vanilla);
     }
 
-    fn monster_type_row(ui: &mut Ui, value: &mut i32, vanilla: Option<i32>) {
+    fn monster_type_row(
+        ui: &mut Ui,
+        value: &mut i32,
+        vanilla: Option<i32>,
+        picker: &mut crate::tabs::picker::ChoicePicker,
+    ) {
         let changed = vanilla.is_some_and(|vanilla| vanilla != *value);
         if changed {
             ui.colored_label(crate::tabs::utils::CHANGED_COLOR, "Type");
@@ -2858,6 +3075,19 @@ pub mod sas1 {
         }
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(value));
+            if ui
+                .small_button("Pick")
+                .on_hover_text("Pick a monster type")
+                .clicked()
+            {
+                picker.open(
+                    TAG_SAS1_MONSTER_TYPE,
+                    "Pick monster type",
+                    sas1_monster_type_entries(),
+                    Some(*value),
+                    None,
+                );
+            }
             ui.label(match *value {
                 0 => "NPC",
                 1 => "Monster",
@@ -3772,7 +4002,12 @@ pub mod sas1 {
                             string_row(ui, "Name", &mut def.name, vanilla.as_ref().map(|v| &v.name));
                             string_row(ui, "Texture", &mut def.texture, vanilla.as_ref().map(|v| &v.texture));
                             string_row(ui, "Definition", &mut def.def, vanilla.as_ref().map(|v| &v.def));
-                            monster_type_row(ui, &mut def.monster_type, vanilla.as_ref().map(|v| v.monster_type));
+                            monster_type_row(
+                                ui,
+                                &mut def.monster_type,
+                                vanilla.as_ref().map(|v| v.monster_type),
+                                &mut self.choice_picker,
+                            );
                         });
                 });
 
@@ -4069,6 +4304,12 @@ pub mod sas1 {
                 }
             });
         });
+
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_SAS1_MONSTER_TYPE {
+                    def.monster_type = result.value;
+                }
+            }
 
             if delete {
                 self.delete_selected_monster();
