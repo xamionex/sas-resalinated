@@ -37,7 +37,229 @@ use crate::app::ResalinatedApp;
 use crate::config::ResalinatedConfig;
 #[cfg(not(debug_assertions))]
 use hide_console::hide_console;
-use sas_parser::Edition;
+use sas_parser::{Edition, detect_game_folder};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Parsed command line options for the editor startup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartupOptions {
+    pub import: Option<PathBuf>,
+    pub game_folder: Option<PathBuf>,
+    pub hide_lootdef_logging: bool,
+    pub hide_monster_logging: bool,
+    pub help: bool,
+}
+
+fn set_import_path(options: &mut StartupOptions, value: &str) -> Result<(), String> {
+    if options.import.is_some() {
+        return Err("Import path was specified more than once.".into());
+    }
+    if value.is_empty() {
+        return Err("Import path cannot be empty.".into());
+    }
+    options.import = Some(PathBuf::from(value));
+    Ok(())
+}
+
+fn set_game_folder(options: &mut StartupOptions, value: &str) -> Result<(), String> {
+    if options.game_folder.is_some() {
+        return Err("Game folder was specified more than once.".into());
+    }
+    if value.is_empty() {
+        return Err("Game folder cannot be empty.".into());
+    }
+    options.game_folder = Some(PathBuf::from(value));
+    Ok(())
+}
+
+/// Parse arguments excluding argv[0].
+pub fn parse_startup_args(args: &[String]) -> Result<StartupOptions, String> {
+    let mut options = StartupOptions::default();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if let Some(value) = arg.strip_prefix("--import=") {
+            set_import_path(&mut options, value)?;
+        } else if let Some(value) = arg.strip_prefix("--game-folder=") {
+            set_game_folder(&mut options, value)?;
+        } else if arg == "--import" {
+            i += 1;
+            let value = args
+                .get(i)
+                .ok_or_else(|| "--import requires a path.".to_string())?;
+            set_import_path(&mut options, value)?;
+        } else if arg == "--game-folder" {
+            i += 1;
+            let value = args
+                .get(i)
+                .ok_or_else(|| "--game-folder requires a folder path.".to_string())?;
+            set_game_folder(&mut options, value)?;
+        } else if arg == "--hide-lootdef-logging" {
+            options.hide_lootdef_logging = true;
+        } else if arg == "--hide-monster-logging" {
+            options.hide_monster_logging = true;
+        } else if arg == "--help" || arg == "-h" {
+            options.help = true;
+        } else {
+            return Err(format!("Unknown argument: {arg}"));
+        }
+        i += 1;
+    }
+    Ok(options)
+}
+
+fn print_help(prog: &str) {
+    eprintln!("Usage: {prog} [options]");
+    eprintln!();
+    eprintln!("Options:");
+    eprintln!(
+        "  --import <path>       Import a preset zip or a Desalinated folder or zip at startup."
+    );
+    eprintln!(
+        "  --game-folder <path>  Use this game folder for this run without saving the config."
+    );
+    eprintln!("  --hide-lootdef-logging  Silence loot definition parsing logs.");
+    eprintln!("  --hide-monster-logging  Silence monster catalog parsing logs.");
+    eprintln!("  -h, --help            Show this help.");
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZipImportKind {
+    Preset,
+    Desalinated,
+}
+
+fn classify_import_zip(path: &Path) -> Result<ZipImportKind, String> {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let mut has_preset = false;
+    let mut has_desalinated = false;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|error| error.to_string())?;
+        let name = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        if name == "preset.json" || name.ends_with("/preset.json") {
+            has_preset = true;
+        }
+        if name.contains("gamedata/") || name.starts_with("gamedata/") {
+            has_desalinated = true;
+        }
+    }
+    if has_desalinated && !has_preset {
+        Ok(ZipImportKind::Desalinated)
+    } else if has_preset {
+        Ok(ZipImportKind::Preset)
+    } else {
+        Err(format!(
+            "{} is neither a preset zip nor a Desalinated zip.",
+            path.display()
+        ))
+    }
+}
+
+fn extract_import_zip(path: &Path) -> Result<PathBuf, String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sas-resalinated-import-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let result = (|| -> Result<(), String> {
+        let file = File::open(path).map_err(|error| error.to_string())?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|error| error.to_string())?;
+            let name = entry
+                .name()
+                .map_err(|error| error.to_string())?
+                .replace('\\', "/");
+            if name.is_empty() {
+                continue;
+            }
+            if Path::new(&name).is_absolute()
+                || name
+                    .split('/')
+                    .any(|part| part == ".." || part.contains('\0'))
+            {
+                return Err(format!("Zip entry '{}' has an unsafe path.", name));
+            }
+            let out_path = dir.join(&name);
+            if entry.is_dir() {
+                fs::create_dir_all(&out_path).map_err(|error| error.to_string())?;
+            } else {
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                let mut out_file = File::create(&out_path).map_err(|error| error.to_string())?;
+                std::io::copy(&mut entry, &mut out_file).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(error);
+    }
+    Ok(dir)
+}
+
+fn unpacked_desalinated_source(root: &Path) -> PathBuf {
+    if crate::desalinated_import::locate_data_root(root).is_some() {
+        return root.to_path_buf();
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && crate::desalinated_import::locate_data_root(&path).is_some() {
+                return path;
+            }
+        }
+    }
+    root.to_path_buf()
+}
+
+/// Apply a `--import` path: a preset zip, a Desalinated folder or a Desalinated zip.
+pub fn import_startup_path(app: &mut ResalinatedApp, path: &Path) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if metadata.is_dir() {
+        let folder = crate::desalinated_import::import_folder_into_preset(app, path)?;
+        return Ok(format!("Imported Desalinated folder into preset {folder}"));
+    }
+    if !metadata.is_file() {
+        return Err(format!("{} is not a file or folder.", path.display()));
+    }
+    let is_zip = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Err(format!(
+            "{} is not a zip file or Desalinated folder.",
+            path.display()
+        ));
+    }
+    match classify_import_zip(path)? {
+        ZipImportKind::Preset => {
+            app.preset_manager.import_preset(path)?;
+            Ok(format!("Imported preset zip {}.", path.display()))
+        }
+        ZipImportKind::Desalinated => {
+            let temp = extract_import_zip(path)?;
+            let source = unpacked_desalinated_source(&temp);
+            let result = crate::desalinated_import::import_folder_into_preset(app, &source);
+            let _ = fs::remove_dir_all(&temp);
+            result.map(|folder| format!("Imported Desalinated zip into preset {folder}"))
+        }
+    }
+}
 
 /// Detects if the hardware is a Steam Deck (LCD or OLED) and forces winit to ignore X11 physical dimensions to prevent massive DPI scaling.
 fn apply_steam_deck_dpi_workaround() {
@@ -69,14 +291,45 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
     apply_steam_deck_dpi_workaround();
 
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--hide-lootdef-logging") {
+    let startup = match parse_startup_args(args.get(1..).unwrap_or(&[])) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("Argument error: {error}");
+            print_help(
+                args.first()
+                    .map(String::as_str)
+                    .unwrap_or("sas-resalinated"),
+            );
+            return Ok(());
+        }
+    };
+    if startup.help {
+        print_help(
+            args.first()
+                .map(String::as_str)
+                .unwrap_or("sas-resalinated"),
+        );
+        return Ok(());
+    }
+    if startup.hide_lootdef_logging {
         sas_parser::set_loot_logging_enabled(false);
     }
-    if args.iter().any(|a| a == "--hide-monster-logging") {
+    if startup.hide_monster_logging {
         sas_parser::set_monster_logging_enabled(false);
     }
 
-    let config = ResalinatedConfig::load(edition);
+    let mut config = ResalinatedConfig::load(edition);
+    let mut startup_error = None;
+    if let Some(folder) = startup.game_folder.clone() {
+        if detect_game_folder(&folder).is_some() {
+            config.game_path = Some(folder);
+        } else {
+            startup_error = Some(format!(
+                "Not a Salt and Sanctuary or Salt and Sacrifice game folder: {}",
+                folder.display()
+            ));
+        }
+    }
     let mut builder = egui::ViewportBuilder::default().with_title(format!(
         "{} Resalinated (v{})",
         edition.short_label(),
@@ -123,9 +376,101 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
         Edition::Sas1 => "SaS1 Resalinated",
         Edition::Sas2 => "SaS2 Resalinated",
     };
+    let import_path = startup.import;
     eframe::run_native(
         app_name,
         options,
-        Box::new(move |_cc| Ok(Box::new(ResalinatedApp::with_config(config, edition)))),
+        Box::new(move |_cc| {
+            let mut app = ResalinatedApp::with_config(config, edition);
+            if let Some(error) = startup_error {
+                app.error_message = Some(error);
+            }
+            if let Some(path) = import_path {
+                match import_startup_path(&mut app, &path) {
+                    Ok(message) => {
+                        app.active_tab = crate::tabs::Tab::Manager;
+                        app.error_message = None;
+                        eprintln!("{message}");
+                    }
+                    Err(error) => {
+                        eprintln!("Import failed: {error}");
+                        app.error_message = Some(error);
+                    }
+                }
+            }
+            Ok(Box::new(app))
+        }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_import_and_game_folder_flags() {
+        let options = parse_startup_args(&args(&[
+            "--import",
+            "/tmp/pack.zip",
+            "--game-folder",
+            "/tmp/game",
+        ]))
+        .unwrap();
+        assert_eq!(options.import, Some(PathBuf::from("/tmp/pack.zip")));
+        assert_eq!(options.game_folder, Some(PathBuf::from("/tmp/game")));
+
+        let joined = parse_startup_args(&args(&[
+            "--import=/tmp/folder",
+            "--game-folder=/tmp/other",
+            "--hide-lootdef-logging",
+        ]))
+        .unwrap();
+        assert_eq!(joined.import, Some(PathBuf::from("/tmp/folder")));
+        assert_eq!(joined.game_folder, Some(PathBuf::from("/tmp/other")));
+        assert!(joined.hide_lootdef_logging);
+        assert!(parse_startup_args(&args(&["--import"])).is_err());
+        assert!(parse_startup_args(&args(&["--import", "a", "--import", "b"])).is_err());
+        assert!(parse_startup_args(&args(&["--unknown"])).is_err());
+        assert!(parse_startup_args(&args(&["--help"])).unwrap().help);
+    }
+
+    #[test]
+    fn classifies_preset_and_desalinated_zips() {
+        let dir = std::env::temp_dir().join(format!("sas-import-cli-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let write_zip = |name: &str, entries: &[(&str, &str)]| -> PathBuf {
+            let path = dir.join(name);
+            let file = File::create(&path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            for (entry_name, contents) in entries {
+                writer.start_file(*entry_name, options).unwrap();
+                use std::io::Write;
+                writer.write_all(contents.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            path
+        };
+        let preset = write_zip(
+            "preset.zip",
+            &[("MyPreset/preset.json", "{}"), ("MyPreset/loot.zlx", "x")],
+        );
+        assert_eq!(classify_import_zip(&preset).unwrap(), ZipImportKind::Preset);
+        let desalinated = write_zip(
+            "desalinated.zip",
+            &[("desalinated/mods/Vanilla/gamedata/3.0/loot/a.sjson", "[]")],
+        );
+        assert_eq!(
+            classify_import_zip(&desalinated).unwrap(),
+            ZipImportKind::Desalinated
+        );
+        let other = write_zip("other.zip", &[("notes/readme.txt", "hi")]);
+        assert!(classify_import_zip(&other).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

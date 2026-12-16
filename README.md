@@ -107,6 +107,11 @@ shop edit delta (`shop_edits.zdx`), disabled items, upgrade rules, and the worki
 restore point. The enabled order is stored in `enabled.json` in the same folder. Salt and Sacrifice
 keeps using the loader's enabled list in `BepInEx/config/amione.SaS2Resalter.cfg`.
 
+Manager can import a preset zip or a Desalinated mod folder or zip (3.0 Vanilla layout and 2.1
+mods such as Sodium Enriched, including legacy 2.1 `charclass/charclass.sjson`) into a new
+available preset and show a mapped/unmapped summary report. `--import <path>` does the same at
+startup.
+
 ## Tab parity
 
 Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Skill Tree,
@@ -169,6 +174,14 @@ when building a standalone checkout.
 
 Choose the game folder in Settings. Apply writes loader overrides; the game reads them at startup
 or when it returns to the main menu. Restart the game or return to the main menu after Apply.
+
+CLI options:
+
+- `--import <path>` imports a preset zip or a Desalinated folder or zip at startup and shows the
+  result in the Manager tab.
+- `--game-folder <path>` uses that game folder for this run without saving it to the config.
+- `--hide-lootdef-logging` and `--hide-monster-logging` silence catalog parse logs.
+- `--help` prints usage.
 
 ## Notes
 
