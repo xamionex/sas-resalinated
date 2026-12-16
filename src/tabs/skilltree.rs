@@ -635,9 +635,10 @@ impl Sas1State {
                 .and_then(|catalog| catalog.get("logosegs")),
         );
         let cells = logosegs_cells(self.sheets.as_ref());
-        ui.heading("Background images");
+        let variant = if self.classic { "Classic" } else { "Enhanced" };
+        ui.heading(format!("Background images ({})", variant));
         ui.small(
-            "Double-click a logosegs cell or use Add image. Images draw under nodes at 35% alpha.",
+            "Background layers are saved per mode. Double-click a logosegs cell or use Add image. Images draw under nodes at 35% alpha.",
         );
 
         let images: Vec<(usize, String)> = self

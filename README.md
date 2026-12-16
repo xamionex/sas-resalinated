@@ -52,10 +52,11 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   timeline, preview with part bounds, keyframe scripts and per-part resets. Preset Info saves
   changed `.zsx` files with the preset assets, and Manager Apply writes them to the loader.
 - Skill Tree: node list, canvas pan/zoom/box select/drag, Ctrl-click parent linking, copy and
-  soft delete, background `logosegs` image layers, all 13 languages, per-node max level and
-  per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate names),
-  validation and undo/redo. Preset Info stores `skilltree/data/<variant>/skilltree.zsx` and
-  `skilltree_ext.json`; Apply writes them under the SaS1Resalter override root.
+  soft delete, background `logosegs` image layers per mode, all 13 languages, per-node max level
+  and per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate
+  names), validation and undo/redo. Preset Info stores
+  `skilltree/data/<variant>/skilltree.zsx` and `skilltree_ext.json`; Apply writes them under
+  the SaS1Resalter override root.
 - Character Classes: edit the 8 starting classes and add new custom classes. SaS1 uses
   13-language titles, armor slots, two loadouts, 6 consumable slots, 6 incantation slots,
   4 ring slots, two starting skills and starting level. SaS2 uses 13-language titles, 11 gear
@@ -81,6 +82,14 @@ pre-patch balance, kept only for old characters.
 The editor opens Enhanced by default. Settings -> Configure UI has a "Show the Classic/Enhanced
 switch" option (off by default) that adds the switch to the Salt and Sanctuary tab bar. If an old
 install has no Enhanced files, the editor falls back to Classic automatically.
+
+Switching modes asks for confirmation. On OK, the editor reloads the selected data set, keeps
+Preset Info (including unsaved fields) and reapplies a loaded preset on the new data set.
+Unsaved data edits are discarded.
+
+Background image layers are stored separately per mode in the trailing `imgs` block of each
+`skilltree.zsx`. SaS1Resalter keeps both image arrays and applies the active mode's array when
+the game switches mode, so Enhanced and Classic backgrounds are independent.
 
 ## Presets
 

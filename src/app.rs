@@ -229,6 +229,8 @@ pub struct ResalinatedApp {
     pub manager_selected_enabled: Option<usize>,
     pub error_message: Option<String>,
     pub confirm_overwrite_folder: Option<String>,
+    /// Pending Classic/Enhanced switch waiting for confirmation: Some(true) to Classic, Some(false) to Enhanced.
+    pub pending_sas1_classic: Option<bool>,
     /// When set, the Preset Info tab shows a green "Saved" feedback for 2 seconds.
     pub save_feedback_time: Option<std::time::Instant>,
     pub show_only_changed_items: bool,
@@ -430,6 +432,7 @@ impl ResalinatedApp {
             manager_selected_enabled: None,
             error_message: None,
             confirm_overwrite_folder: None,
+            pending_sas1_classic: None,
             save_feedback_time: None,
             show_only_changed_items: false,
             apply_feedback_time: None,
@@ -564,6 +567,93 @@ impl ResalinatedApp {
             folder_override: false,
         };
         self.folder_override_enabled = false;
+    }
+
+    /// Ask for confirmation before switching the Salt and Sanctuary data set.
+    fn request_sas1_classic_switch(&mut self, classic: bool) {
+        if classic != self.sas1.classic {
+            self.pending_sas1_classic = Some(classic);
+        }
+    }
+
+    /// Apply a confirmed Enhanced/Classic switch.
+    /// Preset Info fields and the active tab are preserved; the selected data set is reloaded and a loaded preset is reapplied on top.
+    fn switch_sas1_classic(&mut self, classic: bool) {
+        if classic == self.sas1.classic {
+            return;
+        }
+        let Some(root) = self.sas1.root.clone() else {
+            return;
+        };
+        let folder = self.edit_folder_name.clone();
+        let meta = self.edit_meta.clone();
+        let folder_override_enabled = self.folder_override_enabled;
+        let active_tab = self.active_tab;
+        if let Err(error) = self.sas1.load(&root, classic) {
+            self.error_message = Some(format!(
+                "Failed to load {} data set: {error}",
+                if classic { "Classic" } else { "Enhanced" }
+            ));
+            return;
+        }
+        self.refresh_sas1_vanilla_preset();
+        if !folder.is_empty() {
+            self.load_sas1_preset(&folder);
+            self.active_tab = active_tab;
+        }
+        self.edit_folder_name = folder;
+        self.edit_meta = meta;
+        self.folder_override_enabled = folder_override_enabled;
+    }
+
+    /// Show the confirmation popup for a pending Enhanced/Classic switch.
+    fn show_sas1_mode_switch_popup(&mut self, ctx: &egui::Context) {
+        let Some(classic) = self.pending_sas1_classic else {
+            return;
+        };
+        let target = if classic { "Classic" } else { "Enhanced" };
+        let mut action: Option<bool> = None;
+        egui::Modal::new(egui::Id::new("sas1_mode_switch_modal")).show(ctx, |ui| {
+            ui.set_min_width(380.0);
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                action = Some(false);
+            }
+            ui.heading(format!("Switch to {}?", target));
+            ui.label(
+                "Switching reloads the selected Salt and Sanctuary data set and discards unsaved data edits.",
+            );
+            if self.edit_folder_name.is_empty() {
+                ui.label("Preset Info fields are kept.");
+            } else {
+                ui.label(format!(
+                    "Preset Info is kept and preset '{}' is reloaded on the new data set.",
+                    self.edit_folder_name
+                ));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    action = Some(false);
+                }
+                if ui.button("OK").clicked() {
+                    action = Some(true);
+                }
+            });
+        });
+        match action {
+            Some(true) => self.confirm_sas1_mode_switch(),
+            Some(false) => {
+                self.pending_sas1_classic = None;
+            }
+            None => {}
+        }
+    }
+
+    /// Apply the confirmed Classic/Enhanced switch after OK.
+    fn confirm_sas1_mode_switch(&mut self) {
+        if let Some(classic) = self.pending_sas1_classic.take() {
+            self.switch_sas1_classic(classic);
+        }
     }
 
     /// Load (or reload) all three catalogs from `game_path`.
@@ -3875,13 +3965,8 @@ impl ResalinatedApp {
                     {
                         self.config.sas1_show_classic_toggle = show_classic;
                         self.config_save_timer = 0.1;
-                        if !show_classic
-                            && self.sas1.classic
-                            && let Some(root) = self.sas1.root.clone()
-                        {
-                            let _ = self.sas1.load(&root, false);
-                            self.reset_preset_editor();
-                            self.refresh_sas1_vanilla_preset();
+                        if !show_classic && self.sas1.classic && self.sas1.root.is_some() {
+                            self.switch_sas1_classic(false);
                         }
                     }
                     if ui
@@ -4409,29 +4494,22 @@ impl eframe::App for ResalinatedApp {
                     );
                     ui.separator();
                     if self.config.sas1_show_classic_toggle {
-                        let mut classic = self.sas1.classic;
-                        let enhanced_hint = "Enhanced is the current Salt and Sanctuary mode added in patch 1.0.1.0. It has the rebalanced stats, new items and all later balance updates. Switching reloads the selected data set and discards unsaved edits.";
-                        let classic_hint = "Classic is the legacy pre-patch balance, kept only for old characters. The game still ships Classic data, so it can be edited, but it no longer receives balance updates. Switching reloads the selected data set and discards unsaved edits.";
+                        let classic = self.sas1.classic;
+                        let enhanced_hint = "Enhanced is the current Salt and Sanctuary mode added in patch 1.0.1.0. It has the rebalanced stats, new items and all later balance updates. Switching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
+                        let classic_hint = "Classic is the legacy pre-patch balance, kept only for old characters. The game still ships Classic data, so it can be edited, but it no longer receives balance updates. Switching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
                         if ui
                             .selectable_label(!classic, "Enhanced")
                             .on_hover_text(enhanced_hint)
                             .clicked()
                         {
-                            classic = false;
+                            self.request_sas1_classic_switch(false);
                         }
                         if ui
                             .selectable_label(classic, "Classic")
                             .on_hover_text(classic_hint)
                             .clicked()
                         {
-                            classic = true;
-                        }
-                        if classic != self.sas1.classic
-                            && let Some(root) = self.sas1.root.clone()
-                        {
-                            let _ = self.sas1.load(&root, classic);
-                            self.reset_preset_editor();
-                            self.refresh_sas1_vanilla_preset();
+                            self.request_sas1_classic_switch(true);
                         }
                         ui.separator();
                     }
@@ -4510,6 +4588,7 @@ impl eframe::App for ResalinatedApp {
                 | Tab::CharacterSheet => {}
             }
             }
+            self.show_sas1_mode_switch_popup(ui.ctx());
         });
 
         if frame_log {
@@ -5545,4 +5624,213 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn sas1_mode_switch_popup_draws_cancel_and_ok() {
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas1);
+        app.pending_sas1_classic = Some(true);
+        app.edit_folder_name = "ModeTest".into();
+        let ctx = egui::Context::default();
+        fn collect_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push(text.galley.job.text.clone());
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect_text(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                time: Some(frame as f64 * 0.1),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.show_sas1_mode_switch_popup(ui.ctx());
+            });
+            output.textures_delta.clear();
+            if frame == 2 {
+                for clipped in &output.shapes {
+                    collect_text(&clipped.shape, &mut texts);
+                }
+            }
+        }
+        let joined = texts.join("\n");
+        assert!(joined.contains("Switch to Classic?"), "texts: {joined:?}");
+        assert!(joined.contains("Cancel"), "texts: {joined:?}");
+        assert!(joined.contains("OK"), "texts: {joined:?}");
+        assert_eq!(app.pending_sas1_classic, Some(true));
+    }
+
+    #[test]
+    fn sas1_classic_switch_keeps_preset_info_and_reloads_loaded_preset() {
+        let dir = std::env::temp_dir().join(format!("sas1-mode-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let presets = dir.join("presets");
+        let game = dir.join("game");
+        for variant in ["enhanced", "classic"] {
+            std::fs::create_dir_all(game.join("loot/data").join(variant)).unwrap();
+            std::fs::create_dir_all(game.join("monsters/data").join(variant)).unwrap();
+            std::fs::create_dir_all(game.join("skilltree/data").join(variant)).unwrap();
+        }
+        std::fs::create_dir_all(game.join("texturesheet/data")).unwrap();
+        crate::assets::set_test_working_root_override(Some(
+            dir.join("config/sas-resalinated"),
+        ));
+
+        let vanilla_loot = Sas1LootCatalog {
+            categories: vec![LootCategory::default(); LOOT_CATEGORIES],
+        };
+        let vanilla_monsters = Sas1MonsterCatalog::default();
+        let sheets = sas_parser::sas1::TextureSheetCatalog::default();
+        std::fs::write(
+            game.join("texturesheet/data/master.zcm"),
+            sheets.to_bytes().unwrap(),
+        )
+        .unwrap();
+        let make_tree = |name: &str, img: i32| sas_parser::sas1::skilltree::SkillTreeCatalog {
+            nodes: vec![sas_parser::sas1::skilltree::SkillNode {
+                name: name.into(),
+                ..Default::default()
+            }],
+            imgs: vec![sas_parser::sas1::skilltree::SkillImg {
+                img,
+                ..Default::default()
+            }],
+        };
+        for (variant, img) in [("enhanced", 10), ("classic", 11)] {
+            std::fs::write(
+                game.join("loot/data")
+                    .join(variant)
+                    .join("loot.zlx"),
+                vanilla_loot.to_bytes().unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                game.join("monsters/data")
+                    .join(variant)
+                    .join("monsters.zox"),
+                vanilla_monsters.to_bytes().unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                game.join("skilltree/data")
+                    .join(variant)
+                    .join("skilltree.zsx"),
+                make_tree(&format!("game_{variant}"), img)
+                    .to_bytes()
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+
+        let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas1);
+        app.active_game = Some(Game::Sas1);
+        app.preset_manager = PresetManager::new_at(Game::Sas1, presets.clone());
+        let meta = PresetMeta {
+            name: "Mode Test".into(),
+            version: "1.0.0".into(),
+            author: "A".into(),
+            description: "loaded".into(),
+            editor_version: None,
+            folder_override: true,
+        };
+        app.preset_manager
+            .save_preset_meta("ModeTest", &meta)
+            .unwrap();
+        let mut preset_loot = vanilla_loot.clone();
+        preset_loot.categories[0].items.push(Sas1LootDef {
+            name: "preset_only".into(),
+            category: 0,
+            ..Default::default()
+        });
+        app.preset_manager
+            .save_preset_loot("ModeTest", &preset_loot.to_bytes().unwrap())
+            .unwrap();
+        app.preset_manager
+            .save_preset_file(
+                "ModeTest",
+                "monsters.zox",
+                &vanilla_monsters.to_bytes().unwrap(),
+            )
+            .unwrap();
+        for (variant, name, img) in [
+            ("enhanced", "preset_enhanced", 20),
+            ("classic", "preset_classic", 21),
+        ] {
+            let path = presets
+                .join("ModeTest/assets/skilltree/data")
+                .join(variant)
+                .join("skilltree.zsx");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, make_tree(name, img).to_bytes().unwrap()).unwrap();
+        }
+        app.preset_manager.refresh();
+
+        app.sas1.root = Some(game.clone());
+        app.sas1.load(&game, false).unwrap();
+        app.refresh_sas1_vanilla_preset();
+        app.load_preset("ModeTest");
+        assert_eq!(app.edit_folder_name, "ModeTest");
+        assert_eq!(
+            app.sas1.skilltree
+                .catalog
+                .as_ref()
+                .unwrap()
+                .nodes[0]
+                .name,
+            "preset_enhanced"
+        );
+        assert_eq!(
+            app.sas1.skilltree.catalog.as_ref().unwrap().imgs[0].img,
+            20
+        );
+
+        app.edit_meta.name = "Unsaved Name".into();
+        app.edit_meta.description = "Unsaved description".into();
+        app.folder_override_enabled = false;
+        app.active_tab = Tab::SkillTree;
+
+        app.request_sas1_classic_switch(false);
+        assert!(app.pending_sas1_classic.is_none());
+        app.request_sas1_classic_switch(true);
+        assert_eq!(app.pending_sas1_classic, Some(true));
+        app.pending_sas1_classic = None;
+        assert!(!app.sas1.classic);
+
+        app.request_sas1_classic_switch(true);
+        app.confirm_sas1_mode_switch();
+        assert!(app.pending_sas1_classic.is_none());
+        assert!(app.sas1.classic);
+        assert_eq!(app.edit_folder_name, "ModeTest");
+        assert_eq!(app.edit_meta.name, "Unsaved Name");
+        assert_eq!(app.edit_meta.description, "Unsaved description");
+        assert!(!app.folder_override_enabled);
+        assert_eq!(app.active_tab, Tab::SkillTree);
+        assert!(app.sas1.loot.as_ref().unwrap().find("preset_only").is_some());
+        assert_eq!(
+            app.sas1.skilltree
+                .catalog
+                .as_ref()
+                .unwrap()
+                .nodes[0]
+                .name,
+            "preset_classic"
+        );
+        assert_eq!(
+            app.sas1.skilltree.catalog.as_ref().unwrap().imgs[0].img,
+            21
+        );
+
+        crate::assets::set_test_working_root_override(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

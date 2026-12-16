@@ -1195,4 +1195,57 @@ mod tests {
         let working = skilltree_working_path(false);
         assert!(working.ends_with("skilltree/data/enhanced/skilltree.zsx"));
     }
+
+    #[test]
+    fn enhanced_and_classic_background_layers_stay_separate() {
+        let dir = std::env::temp_dir().join(format!(
+            "skilltree-backgrounds-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let mut enhanced = sample_catalog();
+        enhanced.imgs = vec![SkillImg {
+            img: 10,
+            ..Default::default()
+        }];
+        let mut classic = sample_catalog();
+        classic.imgs = vec![SkillImg {
+            img: 11,
+            ..Default::default()
+        }];
+        write_skilltree_file(&enhanced, &skilltree_game_path(&game, false)).unwrap();
+        write_skilltree_file(&classic, &skilltree_game_path(&game, true)).unwrap();
+        let working = dir.join("sas-resalinated");
+        crate::assets::set_test_working_root_override(Some(working));
+
+        let mut state = Sas1State {
+            root: Some(game.clone()),
+            classic: false,
+            ..Default::default()
+        };
+        state.reload_skilltree(None);
+        assert_eq!(state.skilltree.catalog.as_ref().unwrap().imgs[0].img, 10);
+        state.skilltree.catalog.as_mut().unwrap().imgs[0].img = 20;
+        state.skilltree.dirty = true;
+        state.flush_skilltree_to_working().unwrap();
+        let enhanced_working = skilltree_working_path(false);
+        let classic_working = skilltree_working_path(true);
+        assert_eq!(SkillTreeCatalog::load(&enhanced_working).unwrap().imgs[0].img, 20);
+        assert!(!classic_working.exists());
+
+        state.classic = true;
+        state.reload_skilltree(None);
+        assert_eq!(state.skilltree.catalog.as_ref().unwrap().imgs[0].img, 11);
+        state.skilltree.catalog.as_mut().unwrap().imgs[0].img = 21;
+        state.skilltree.dirty = true;
+        state.flush_skilltree_to_working().unwrap();
+        assert_eq!(SkillTreeCatalog::load(&enhanced_working).unwrap().imgs[0].img, 20);
+        assert_eq!(SkillTreeCatalog::load(&classic_working).unwrap().imgs[0].img, 21);
+        assert_eq!(SkillTreeCatalog::load(&skilltree_game_path(&game, false)).unwrap().imgs[0].img, 10);
+        assert_eq!(SkillTreeCatalog::load(&skilltree_game_path(&game, true)).unwrap().imgs[0].img, 11);
+
+        crate::assets::set_test_working_root_override(None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

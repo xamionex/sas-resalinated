@@ -206,6 +206,11 @@ name. The editor writes `name@index` automatically for nodes whose name is not u
   Charsheet formula effects remain for the rules layer. CREED 1-4 item increases are limited by
   the save's 4-entry creed unlock table; see Findings section 40.
 
+The binary override `skilltree/data/<variant>/skilltree.zsx` keeps its own background image
+layers in the trailing `imgs` block for both variants. SaS1Resalter captures both arrays during
+`SkillTree.ReadTree` and swaps `SkillTree.imgs` on mode changes, so Enhanced and Classic
+background edits stay independent in game.
+
 ## rules/charclass.json (schema version 1)
 
 Salt and Sanctuary starting class overrides keyed by the stable class key:

@@ -28,10 +28,33 @@ pub fn working_root_for(game: sas_parser::Game) -> PathBuf {
         sas_parser::Game::Sas2 => "working_assets",
         sas_parser::Game::Sas1 => "sas1-working_assets",
     };
+    #[cfg(test)]
+    if let Some(root) = test_working_root_override() {
+        return root.join(name);
+    }
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("sas-resalinated")
         .join(name)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_WORKING_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Point unit tests at a temporary working-assets parent directory.
+#[cfg(test)]
+pub(crate) fn set_test_working_root_override(root: Option<PathBuf>) {
+    TEST_WORKING_ROOT.with(|cell| {
+        *cell.borrow_mut() = root;
+    });
+}
+
+#[cfg(test)]
+fn test_working_root_override() -> Option<PathBuf> {
+    TEST_WORKING_ROOT.with(|cell| cell.borrow().clone())
 }
 
 /// The live config folder the loader reads from in the game install.
