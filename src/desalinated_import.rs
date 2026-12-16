@@ -72,7 +72,7 @@ pub struct ImportedPreset {
     pub summary: ImportSummary,
 }
 
-fn locate_data_root(source: &Path) -> Option<PathBuf> {
+pub(crate) fn locate_data_root(source: &Path) -> Option<PathBuf> {
     let candidates = [
         source.to_path_buf(),
         source.join("gamedata/3.0"),
@@ -515,88 +515,165 @@ fn map_classes(
     skill_ids: &BTreeMap<String, i32>,
 ) {
     let mut summary = std::mem::take(&mut imported.summary);
-    let Some(Value::Array(rows)) = read_sjson(root, "characters/charclass.sjson", &mut summary)
-    else {
+    let mut legacy_21 = false;
+    let rows = if let Some(Value::Array(rows)) =
+        read_sjson(root, "characters/charclass.sjson", &mut summary)
+    {
+        Some(rows)
+    } else if let Some(Value::Array(rows)) =
+        read_sjson(root, "charclass/charclass.sjson", &mut summary)
+    {
+        legacy_21 = true;
+        Some(rows)
+    } else {
+        None
+    };
+    let Some(rows) = rows else {
         imported.summary = summary;
         return;
     };
     let mut file = CharacterClassesFile::default();
     for (index, row) in rows.iter().enumerate() {
         let Some(object) = row.as_object() else { continue };
-        let title = pad_strings(string_array(object.get("title")), 13);
-        let armor = object.get("armorSlots").and_then(Value::as_object);
-        let mut loadout = Vec::new();
-        if let Some(Value::Array(rows)) = object.get("weaponLoadout") {
-            for row in rows {
-                let Some(obj) = row.as_object() else { continue };
-                loadout.push(vec![
-                    str_of(obj.get("mainhand"), "").to_string(),
-                    str_of(obj.get("offhand"), "").to_string(),
-                    str_of(obj.get("charm"), "").to_string(),
-                ]);
-            }
-        }
-        let rings = object
-            .get("ringSlots")
-            .and_then(Value::as_object)
-            .and_then(|rings| rings.get("rings"))
-            .map(|value| string_array(Some(value)))
-            .unwrap_or_default();
-        let consumables = object
-            .get("consumables")
-            .and_then(Value::as_object)
-            .and_then(|value| value.get("items"))
-            .map(|value| string_array(Some(value)))
-            .unwrap_or_default();
-        let incantations = object
-            .get("incantations")
-            .and_then(Value::as_object)
-            .and_then(|value| value.get("items"))
-            .map(|value| string_array(Some(value)))
-            .unwrap_or_default();
-        let skill_names = string_array(object.get("startingSkills"));
-        if skill_names.len() > 2 {
-            summary.warning(format!(
-                "Class {}: kept 2 starting skills and dropped {} extra slots.",
-                title.first().map(String::as_str).unwrap_or("class"),
-                skill_names.len() - 2
-            ));
-        }
-        let mut starting_skills = Vec::new();
-        for name in skill_names.iter().take(2) {
-            if name.eq_ignore_ascii_case("none") || name.is_empty() {
-                starting_skills.push(-1);
-            } else if let Some(id) = skill_ids.get(name) {
-                starting_skills.push(*id);
-            } else {
+        let class = if legacy_21 {
+            let title_text = str_of(object.get("eid_name"), "").trim();
+            let title = pad_strings(
+                vec![if title_text.is_empty() {
+                    format!("Class {}", index + 1)
+                } else {
+                    title_text.to_string()
+                }],
+                13,
+            );
+            let loadout = object
+                .get("loadout")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| {
+                            let values = string_array(Some(row));
+                            vec![
+                                values.first().cloned().unwrap_or_default(),
+                                values.get(1).cloned().unwrap_or_default(),
+                                values.get(2).cloned().unwrap_or_default(),
+                            ]
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let raw_skills = object
+                .get("startingSkill")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if raw_skills.len() > 2 {
                 summary.warning(format!(
-                    "Class skill '{name}' was not found in the imported skill tree."
+                    "Class {}: kept 2 starting skills and dropped {} extra slots.",
+                    title.first().map(String::as_str).unwrap_or("class"),
+                    raw_skills.len() - 2
                 ));
-                starting_skills.push(-1);
             }
-        }
-        let class = CharacterClassDef {
-            titles: title,
-            helm: armor
-                .map(|a| str_of(a.get("helm"), "").to_string())
-                .unwrap_or_default(),
-            armor: armor
-                .map(|a| str_of(a.get("armor"), "").to_string())
-                .unwrap_or_default(),
-            gloves: armor
-                .map(|a| str_of(a.get("gloves"), "").to_string())
-                .unwrap_or_default(),
-            boots: armor
-                .map(|a| str_of(a.get("boots"), "").to_string())
-                .unwrap_or_default(),
-            loadout,
-            consumables,
-            incantations,
-            rings,
-            starting_skills,
-            starting_level: i32_of(object.get("startingLevel"), 1),
-        }
-        .normalized();
+            let starting_skills = raw_skills
+                .iter()
+                .take(2)
+                .map(|value| {
+                    value
+                        .as_i64()
+                        .map(|id| id as i32)
+                        .or_else(|| value.as_f64().map(|id| id as i32))
+                        .unwrap_or(-1)
+                })
+                .collect();
+            CharacterClassDef {
+                titles: title,
+                helm: str_of(object.get("helm"), "").to_string(),
+                armor: str_of(object.get("armor"), "").to_string(),
+                gloves: str_of(object.get("gloves"), "").to_string(),
+                boots: str_of(object.get("boots"), "").to_string(),
+                loadout,
+                consumables: string_array(object.get("consumable")),
+                incantations: string_array(object.get("incantation")),
+                rings: string_array(object.get("ring")),
+                starting_skills,
+                starting_level: i32_of(object.get("startingLevel"), 1),
+            }
+            .normalized()
+        } else {
+            let title = pad_strings(string_array(object.get("title")), 13);
+            let armor = object.get("armorSlots").and_then(Value::as_object);
+            let mut loadout = Vec::new();
+            if let Some(Value::Array(rows)) = object.get("weaponLoadout") {
+                for row in rows {
+                    let Some(obj) = row.as_object() else { continue };
+                    loadout.push(vec![
+                        str_of(obj.get("mainhand"), "").to_string(),
+                        str_of(obj.get("offhand"), "").to_string(),
+                        str_of(obj.get("charm"), "").to_string(),
+                    ]);
+                }
+            }
+            let rings = object
+                .get("ringSlots")
+                .and_then(Value::as_object)
+                .and_then(|rings| rings.get("rings"))
+                .map(|value| string_array(Some(value)))
+                .unwrap_or_default();
+            let consumables = object
+                .get("consumables")
+                .and_then(Value::as_object)
+                .and_then(|value| value.get("items"))
+                .map(|value| string_array(Some(value)))
+                .unwrap_or_default();
+            let incantations = object
+                .get("incantations")
+                .and_then(Value::as_object)
+                .and_then(|value| value.get("items"))
+                .map(|value| string_array(Some(value)))
+                .unwrap_or_default();
+            let skill_names = string_array(object.get("startingSkills"));
+            if skill_names.len() > 2 {
+                summary.warning(format!(
+                    "Class {}: kept 2 starting skills and dropped {} extra slots.",
+                    title.first().map(String::as_str).unwrap_or("class"),
+                    skill_names.len() - 2
+                ));
+            }
+            let mut starting_skills = Vec::new();
+            for name in skill_names.iter().take(2) {
+                if name.eq_ignore_ascii_case("none") || name.is_empty() {
+                    starting_skills.push(-1);
+                } else if let Some(id) = skill_ids.get(name) {
+                    starting_skills.push(*id);
+                } else {
+                    summary.warning(format!(
+                        "Class skill '{name}' was not found in the imported skill tree."
+                    ));
+                    starting_skills.push(-1);
+                }
+            }
+            CharacterClassDef {
+                titles: title,
+                helm: armor
+                    .map(|a| str_of(a.get("helm"), "").to_string())
+                    .unwrap_or_default(),
+                armor: armor
+                    .map(|a| str_of(a.get("armor"), "").to_string())
+                    .unwrap_or_default(),
+                gloves: armor
+                    .map(|a| str_of(a.get("gloves"), "").to_string())
+                    .unwrap_or_default(),
+                boots: armor
+                    .map(|a| str_of(a.get("boots"), "").to_string())
+                    .unwrap_or_default(),
+                loadout,
+                consumables,
+                incantations,
+                rings,
+                starting_skills,
+                starting_level: i32_of(object.get("startingLevel"), 1),
+            }
+            .normalized()
+        };
         if index < CHARCLASS_KEYS.len() {
             file.classes.insert(CHARCLASS_KEYS[index].to_string(), class);
         } else {
@@ -1067,6 +1144,47 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("Creed 1")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imports_legacy_21_charclass_folder() {
+        let dir = std::env::temp_dir().join(format!(
+            "desalinated-import-21-charclass-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("gamedata/2.1");
+        fs::create_dir_all(root.join("loot")).unwrap();
+        fs::create_dir_all(root.join("charclass")).unwrap();
+        fs::write(
+            root.join("charclass/charclass.sjson"),
+            r#"[{ eid_name = "Knight", helm = "knight_helm", armor = "knight_armor", gloves = "knight_gloves", boots = "knight_boots", loadout = [["sword", "shield_banner", "charm_a"], ["sword", "", ""]], consumable = ["waterpot/5", "", "", "", "", ""], incantation = ["", "", "", "", "", ""], ring = ["ring_spirit", "", "", ""], startingSkill = [0, 50, 99], startingLevel = 4 }]"#,
+        )
+        .unwrap();
+
+        let imported = import_desalinated(&dir).unwrap();
+        let file_bytes = imported
+            .files
+            .get(crate::charclass::CHARCLASS_FILE)
+            .expect("legacy 2.1 charclass.sjson should import");
+        let file = CharacterClassesFile::parse(file_bytes).unwrap();
+        let knight = &file.classes["knight"];
+        assert_eq!(knight.titles[0], "Knight");
+        assert_eq!(knight.helm, "knight_helm");
+        assert_eq!(knight.armor, "knight_armor");
+        assert_eq!(knight.gloves, "knight_gloves");
+        assert_eq!(knight.boots, "knight_boots");
+        assert_eq!(knight.loadout[0], ["sword", "shield_banner", "charm_a"]);
+        assert_eq!(knight.consumables[0], "waterpot/5");
+        assert_eq!(knight.rings[0], "ring_spirit");
+        assert_eq!(knight.starting_skills, [0, 50]);
+        assert_eq!(knight.starting_level, 4);
+        assert!(imported
+            .summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("dropped 1 extra slots")));
         let _ = fs::remove_dir_all(&dir);
     }
 }
