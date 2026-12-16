@@ -4927,6 +4927,14 @@ mod tests {
         );
 
         let override_root = crate::sas1_resalinated::loader_root(&game);
+        assert_eq!(
+            app.sas1.status,
+            format!(
+                "Saved loader overrides at {}. SaS1Resalter is not installed, so the game will not read them.",
+                override_root.display()
+            )
+        );
+        assert!(!app.sas1.status.contains("dialog.zdx"));
         let written =
             Sas1LootCatalog::load(&override_root.join("loot/data/enhanced/loot.zlx")).unwrap();
         assert!(written.find("test_item").is_some());

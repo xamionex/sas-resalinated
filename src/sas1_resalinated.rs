@@ -1010,13 +1010,14 @@ impl Sas1State {
         self.loader_installed
     }
 
-    fn finish_override(&mut self, root: &Path, path: PathBuf) {
+    fn finish_override(&mut self, root: &Path) {
+        let root_path = loader_root(root);
         if loader_installed(root) {
-            self.status = format!("Saved loader override {}", path.display());
+            self.status = format!("Saved loader overrides at {}", root_path.display());
         } else {
             self.status = format!(
-                "Saved loader override {}. SaS1Resalter is not installed, so the game will not read it.",
-                path.display()
+                "Saved loader overrides at {}. SaS1Resalter is not installed, so the game will not read them.",
+                root_path.display()
             );
         }
     }
@@ -1032,8 +1033,8 @@ impl Sas1State {
             .join(self.loot_variant)
             .join("loot.zlx");
         let bytes = loot.to_bytes().map_err(|e| e.to_string())?;
-        let path = write_override(&root, &relative, &bytes)?;
-        self.finish_override(&root, path);
+        write_override(&root, &relative, &bytes)?;
+        self.finish_override(&root);
         Ok(())
     }
 
@@ -1048,8 +1049,8 @@ impl Sas1State {
             .join(self.monster_variant)
             .join("monsters.zox");
         let bytes = monsters.to_bytes().map_err(|e| e.to_string())?;
-        let path = write_override(&root, &relative, &bytes)?;
-        self.finish_override(&root, path);
+        write_override(&root, &relative, &bytes)?;
+        self.finish_override(&root);
         Ok(())
     }
 
@@ -1148,8 +1149,8 @@ impl Sas1State {
             return Err("No dialog catalog".into());
         };
         let bytes = dialog.to_bytes().map_err(|e| e.to_string())?;
-        let path = self.write_dialog_bytes(&root, &bytes)?;
-        self.finish_override(&root, path);
+        self.write_dialog_bytes(&root, &bytes)?;
+        self.finish_override(&root);
         Ok(())
     }
 
@@ -1168,9 +1169,9 @@ impl Sas1State {
             return Err("No game folder".into());
         };
         let bytes = dialog.to_bytes().map_err(|e| e.to_string())?;
-        let path = self.write_dialog_bytes(&root, &bytes)?;
+        self.write_dialog_bytes(&root, &bytes)?;
         self.dialog = Some(dialog.clone());
-        self.finish_override(&root, path);
+        self.finish_override(&root);
         Ok(())
     }
 
@@ -1199,14 +1200,7 @@ impl Sas1State {
                 .join("monsters.zox"),
             &monster_bytes,
         )?;
-        if loader_installed(&root) {
-            self.status = format!("Applied presets to {}", loader_root(&root).display());
-        } else {
-            self.status = format!(
-                "Applied presets to {}, but SaS1Resalter is not installed, so the game will not read them.",
-                loader_root(&root).display()
-            );
-        }
+        self.finish_override(&root);
         Ok(())
     }
 
@@ -1632,6 +1626,13 @@ mod tests {
         });
 
         state.write_catalogs(&loot, &monsters).unwrap();
+        assert_eq!(
+            state.status,
+            format!(
+                "Saved loader overrides at {}. SaS1Resalter is not installed, so the game will not read them.",
+                loader_root(&dir).display()
+            )
+        );
 
         let override_loot = loader_root(&dir).join("loot/data/enhanced/loot.zlx");
         let override_monsters = loader_root(&dir).join("monsters/data/enhanced/monsters.zox");
