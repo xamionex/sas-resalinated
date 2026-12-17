@@ -1,7 +1,7 @@
-use sas_parser::Edition;
+use sas_parser::{Edition, Game};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,8 +36,13 @@ pub fn default_spell_editor_history_limit() -> usize {
 
 #[derive(Serialize, Deserialize)]
 pub struct ResalinatedConfig {
+    /// Salt and Sanctuary game folder selected with Set Game Folder.
     #[serde(default)]
-    pub game_path: Option<PathBuf>,
+    pub sas1_game_path: Option<PathBuf>,
+
+    /// Salt and Sacrifice game folder selected with Set Game Folder.
+    #[serde(default)]
+    pub sas2_game_path: Option<PathBuf>,
 
     /// Right panel width in the Items tab (editing area).
     #[serde(default)]
@@ -162,7 +167,8 @@ pub fn default_true() -> bool {
 impl Default for ResalinatedConfig {
     fn default() -> Self {
         Self {
-            game_path: None,
+            sas1_game_path: None,
+            sas2_game_path: None,
             items_details_panel_width: 0.0,
             manager_left_panel_width: 0.0,
             monsters_details_panel_width: 0.0,
@@ -215,52 +221,285 @@ pub fn default_drag_sensitivity() -> f32 {
 }
 
 impl ResalinatedConfig {
-    pub fn config_path(edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Sas1 => "sas1-resalinated",
-            Edition::Sas2 => "sas2-resalinated",
-        };
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(name)
-            .join("config.json")
-    }
-
-    fn legacy_config_path() -> PathBuf {
+    /// Shared config root for both editions: ~/.config/sas-resalinated.
+    pub fn root_dir() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("sas-resalinated")
-            .join("config.json")
+    }
+
+    /// Shared config file for both editions: ~/.config/sas-resalinated/config.json.
+    pub fn config_path() -> PathBuf {
+        Self::root_dir().join("config.json")
+    }
+
+    pub fn game_folder(game: Game) -> &'static str {
+        match game {
+            Game::Sas1 => "sas1",
+            Game::Sas2 => "sas2",
+        }
+    }
+
+    /// Per-game preset directory: ~/.config/sas-resalinated/{sas1,sas2}/presets.
+    pub fn presets_dir(game: Game) -> PathBuf {
+        Self::root_dir().join(Self::game_folder(game)).join("presets")
+    }
+
+    /// Per-game working assets directory: ~/.config/sas-resalinated/{sas1,sas2}/working_assets.
+    pub fn working_assets_dir(game: Game) -> PathBuf {
+        Self::root_dir()
+            .join(Self::game_folder(game))
+            .join("working_assets")
+    }
+
+    pub fn game_path(&self, game: Game) -> Option<&PathBuf> {
+        match game {
+            Game::Sas1 => self.sas1_game_path.as_ref(),
+            Game::Sas2 => self.sas2_game_path.as_ref(),
+        }
+    }
+
+    pub fn set_game_path(&mut self, game: Game, path: PathBuf) {
+        match game {
+            Game::Sas1 => self.sas1_game_path = Some(path),
+            Game::Sas2 => self.sas2_game_path = Some(path),
+        }
     }
 
     pub fn load(edition: Edition) -> Self {
-        let config_path = Self::config_path(edition);
-        if let Ok(data) = fs::read_to_string(&config_path) {
-            if let Ok(cfg) = serde_json::from_str::<Self>(&data) {
-                return cfg;
-            }
-        }
-        let legacy = Self::legacy_config_path();
-        if legacy.exists() {
-            if let Ok(data) = fs::read_to_string(&legacy) {
-                if let Ok(cfg) = serde_json::from_str::<Self>(&data) {
-                    cfg.save(edition);
-                    return cfg;
-                }
-            }
-        }
-        let cfg = Self::default();
+        let root = Self::root_dir();
+        let cfg = Self::load_from_root(&root);
         cfg.save(edition);
+        Self::cleanup_legacy_configs(&root);
         cfg
     }
 
-    pub fn save(&self, edition: Edition) {
-        let config_path = Self::config_path(edition);
+    pub(crate) fn load_from_root(root: &Path) -> Self {
+        let config_root = root.parent().unwrap_or_else(|| Path::new("."));
+        Self::migrate_legacy_directories(root, config_root);
+
+        let config_path = root.join("config.json");
+        let existing = read_json_object(&config_path);
+        let has_new_keys = existing
+            .as_ref()
+            .map(|obj| obj.contains_key("sas1_game_path") || obj.contains_key("sas2_game_path"))
+            .unwrap_or(false);
+        let mut cfg = if has_new_keys {
+            existing
+                .clone()
+                .and_then(|obj| {
+                    serde_json::from_value::<Self>(serde_json::Value::Object(obj)).ok()
+                })
+                .unwrap_or_default()
+        } else {
+            Self::merge_legacy_configs(root, config_root, existing.as_ref())
+        };
+        Self::fill_missing_game_paths(&mut cfg, config_root);
+        cfg
+    }
+
+    fn fill_missing_game_paths(&mut self, config_root: &Path) {
+        if self.sas1_game_path.is_none() {
+            if let Some(obj) =
+                read_json_object(&config_root.join("sas1-resalinated").join("config.json"))
+            {
+                if let Some(path) = obj.get("sas1_game_path").or_else(|| obj.get("game_path")) {
+                    self.sas1_game_path = path.as_str().map(PathBuf::from);
+                }
+            }
+        }
+        if self.sas2_game_path.is_none() {
+            if let Some(obj) =
+                read_json_object(&config_root.join("sas2-resalinated").join("config.json"))
+            {
+                if let Some(path) = obj.get("sas2_game_path").or_else(|| obj.get("game_path")) {
+                    self.sas2_game_path = path.as_str().map(PathBuf::from);
+                }
+            }
+        }
+    }
+
+    fn merge_legacy_configs(
+        root: &Path,
+        config_root: &Path,
+        root_object: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Self {
+        // Oldest to newest so newer layouts override older migrations.
+        let mut sources = Vec::new();
+        if root_object.is_some() {
+            sources.push((root.join("config.json"), None));
+        }
+        sources.extend(legacy_config_sources(config_root));
+        let mut merged = serde_json::Map::new();
+        for (path, game) in sources {
+            let Some(mut obj) = read_json_object(&path) else {
+                continue;
+            };
+            if let Some(value) = obj.remove("game_path") {
+                let target_game = game.or_else(|| classify_game_path(&value));
+                if let Some(target_game) = target_game {
+                    let key = match target_game {
+                        Game::Sas1 => "sas1_game_path",
+                        Game::Sas2 => "sas2_game_path",
+                    };
+                    if let Some(path_value) = value.as_str() {
+                        obj.insert(
+                            key.to_string(),
+                            serde_json::Value::String(path_value.to_string()),
+                        );
+                    }
+                }
+            }
+            for (key, value) in obj {
+                merged.insert(key, value);
+            }
+        }
+        serde_json::from_value::<Self>(serde_json::Value::Object(merged)).unwrap_or_default()
+    }
+
+    fn migrate_legacy_directories(root: &Path, config_root: &Path) {
+        let sas1_presets = root.join("sas1").join("presets");
+        let sas2_presets = root.join("sas2").join("presets");
+        let sas1_assets = root.join("sas1").join("working_assets");
+        let sas2_assets = root.join("sas2").join("working_assets");
+        for dir in [&sas1_presets, &sas2_presets, &sas1_assets, &sas2_assets] {
+            let _ = fs::create_dir_all(dir);
+        }
+        merge_legacy_dirs(
+            &[
+                root.join("sas1-presets"),
+                config_root
+                    .join("sas1-resalinated")
+                    .join("sas1-presets"),
+            ],
+            &sas1_presets,
+        );
+        merge_legacy_dirs(
+            &[
+                root.join("presets"),
+                config_root.join("sas2-resalinated").join("presets"),
+            ],
+            &sas2_presets,
+        );
+        merge_legacy_dirs(
+            &[
+                root.join("sas1-working_assets"),
+                config_root
+                    .join("sas1-resalinated")
+                    .join("working_assets"),
+            ],
+            &sas1_assets,
+        );
+        merge_legacy_dirs(
+            &[
+                root.join("working_assets"),
+                config_root
+                    .join("sas2-resalinated")
+                    .join("working_assets"),
+            ],
+            &sas2_assets,
+        );
+    }
+
+    fn cleanup_legacy_configs(root: &Path) {
+        let config_root = root.parent().unwrap_or_else(|| Path::new("."));
+        for dir_name in ["sas1-resalinated", "sas2-resalinated"] {
+            let dir = config_root.join(dir_name);
+            let _ = fs::remove_file(dir.join("config.json"));
+            let _ = fs::remove_dir(&dir);
+        }
+    }
+
+    pub fn save(&self, _edition: Edition) {
+        let config_path = Self::config_path();
         if let Some(parent) = config_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = fs::write(config_path, json);
+        }
+    }
+}
+
+fn read_json_object(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let data = fs::read_to_string(path).ok()?;
+    serde_json::from_str::<serde_json::Value>(&data)
+        .ok()?
+        .as_object()
+        .cloned()
+}
+
+fn legacy_config_sources(config_root: &Path) -> Vec<(PathBuf, Option<Game>)> {
+    vec![
+        (
+            config_root.join("sas1-resalinated").join("config.json"),
+            Some(Game::Sas1),
+        ),
+        (
+            config_root.join("sas2-resalinated").join("config.json"),
+            Some(Game::Sas2),
+        ),
+    ]
+}
+
+fn classify_game_path(value: &serde_json::Value) -> Option<Game> {
+    let path = PathBuf::from(value.as_str()?);
+    if let Some(game) = sas_parser::detect_game_folder(&path) {
+        return Some(game);
+    }
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    if lower.contains("salt and sanctuary")
+        || lower.contains("saltandsanctuary")
+        || lower.contains("sas1")
+    {
+        Some(Game::Sas1)
+    } else {
+        Some(Game::Sas2)
+    }
+}
+
+fn merge_legacy_dirs(sources: &[PathBuf], target: &Path) {
+    // Sources are ordered oldest to newest; later copies overwrite earlier ones.
+    let mut copy_ok = true;
+    for source in sources {
+        if !source.is_dir() {
+            continue;
+        }
+        let mut current = Vec::new();
+        collect_legacy_files(source, source, &mut current);
+        current.sort();
+        for (src, rel) in &current {
+            let dest = target.join(rel);
+            if let Some(parent) = dest.parent() {
+                if fs::create_dir_all(parent).is_err() {
+                    copy_ok = false;
+                    continue;
+                }
+            }
+            if fs::copy(src, &dest).is_err() {
+                copy_ok = false;
+            }
+        }
+    }
+    if copy_ok {
+        for source in sources {
+            if source.exists() {
+                let _ = fs::remove_dir_all(source);
+            }
+        }
+    }
+}
+
+fn collect_legacy_files(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_legacy_files(root, &path, out);
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            out.push((path.clone(), rel.to_path_buf()));
         }
     }
 }
@@ -281,5 +520,73 @@ mod tests {
         assert!(json.contains("\"use_dropdown_tabs\":false"));
         let parsed: ResalinatedConfig = serde_json::from_str(&json).unwrap();
         assert!(!parsed.use_dropdown_tabs);
+    }
+
+    #[test]
+    fn migrates_legacy_dirs_and_configs_oldest_to_newest() {
+        let dir = std::env::temp_dir().join(format!(
+            "sas-resalinated-config-migration-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("sas-resalinated");
+        fs::create_dir_all(root.join("presets/Vanilla (Base)")).unwrap();
+        fs::write(root.join("presets/Vanilla (Base)/preset.json"), "old").unwrap();
+        fs::create_dir_all(root.join("sas1-presets/Vanilla (Base)")).unwrap();
+        fs::write(root.join("sas1-presets/Vanilla (Base)/preset.json"), "{}").unwrap();
+        fs::create_dir_all(root.join("sas1-working_assets/skilltree")).unwrap();
+        fs::write(root.join("sas1-working_assets/skilltree/x"), "x").unwrap();
+
+        let config_root = &dir;
+        let old_sas1 = config_root.join("sas1-resalinated");
+        let old_sas2 = config_root.join("sas2-resalinated");
+        fs::create_dir_all(old_sas1.join("presets")).unwrap();
+        fs::create_dir_all(old_sas2.join("presets/Test")).unwrap();
+        fs::write(old_sas2.join("presets/Test/preset.json"), "{}").unwrap();
+        fs::create_dir_all(old_sas2.join("presets/Vanilla (Base)")).unwrap();
+        fs::write(old_sas2.join("presets/Vanilla (Base)/preset.json"), "new").unwrap();
+        fs::create_dir_all(old_sas2.join("working_assets")).unwrap();
+        fs::write(old_sas2.join("working_assets/x"), "x").unwrap();
+        fs::write(
+            root.join("config.json"),
+            r#"{"game_path":"/mnt/Salt and Sanctuary","window_size":[800.0,600.0]}"#,
+        )
+        .unwrap();
+        fs::write(
+            old_sas1.join("config.json"),
+            r#"{"game_path":"/tmp/sas1-game","window_pos":[1.0,2.0]}"#,
+        )
+        .unwrap();
+        fs::write(
+            old_sas2.join("config.json"),
+            r#"{"game_path":"/tmp/sas2-game","window_size":[1920.0,1058.0]}"#,
+        )
+        .unwrap();
+        let cfg = ResalinatedConfig::load_from_root(&root);
+        assert_eq!(cfg.sas1_game_path, Some(PathBuf::from("/tmp/sas1-game")));
+        assert_eq!(cfg.sas2_game_path, Some(PathBuf::from("/tmp/sas2-game")));
+        assert_eq!(cfg.window_size, Some([1920.0, 1058.0]));
+        assert_eq!(cfg.window_pos, Some([1.0, 2.0]));
+        assert!(root.join("sas1/presets/Vanilla (Base)/preset.json").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("sas2/presets/Vanilla (Base)/preset.json")).unwrap(),
+            "new"
+        );
+        assert!(root.join("sas2/presets/Test/preset.json").exists());
+        assert!(root.join("sas1/working_assets/skilltree/x").exists());
+        assert!(root.join("sas2/working_assets/x").exists());
+        assert!(!root.join("presets").exists());
+        assert!(!root.join("sas1-presets").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classifies_windows_and_posix_legacy_game_paths() {
+        let windows_sas1 = serde_json::json!(r"C:\Program Files (x86)\Steam\steamapps\common\Salt and Sanctuary");
+        assert_eq!(classify_game_path(&windows_sas1), Some(Game::Sas1));
+        let windows_sas2 = serde_json::json!(r"D:\Games\steamapps\common\Project Mage");
+        assert_eq!(classify_game_path(&windows_sas2), Some(Game::Sas2));
+        let posix_sas1 = serde_json::json!("/mnt/Skyabridged/steamapps/common/Salt and Sanctuary");
+        assert_eq!(classify_game_path(&posix_sas1), Some(Game::Sas1));
     }
 }

@@ -147,10 +147,7 @@ impl Default for PresetManager {
 impl PresetManager {
     /// Create a new manager for Salt and Sacrifice. Call `set_game` or `set_game_path` afterwards.
     pub fn new() -> Self {
-        let presets_dir = dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("sas-resalinated")
-            .join("presets");
+        let presets_dir = crate::config::ResalinatedConfig::presets_dir(Game::Sas2);
         fs::create_dir_all(&presets_dir).ok();
 
         let enabled_file = Some(presets_dir.join("enabled.json"));
@@ -192,16 +189,7 @@ impl PresetManager {
     /// Used at startup, before a game folder is chosen, so a preset save always targets the right store.
     pub fn set_game_paths(&mut self, game: Game) {
         self.game = game;
-        self.presets_dir = match game {
-            Game::Sas2 => dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("sas-resalinated")
-                .join("presets"),
-            Game::Sas1 => dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("sas-resalinated")
-                .join("sas1-presets"),
-        };
+        self.presets_dir = crate::config::ResalinatedConfig::presets_dir(game);
         self.cfg_path = None;
         self.enabled_file = Some(self.presets_dir.join("enabled.json"));
         self.enabled_ready = false;

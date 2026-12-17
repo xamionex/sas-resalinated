@@ -321,8 +321,8 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
     let mut config = ResalinatedConfig::load(edition);
     let mut startup_error = None;
     if let Some(folder) = startup.game_folder.clone() {
-        if detect_game_folder(&folder).is_some() {
-            config.game_path = Some(folder);
+        if let Some(game) = detect_game_folder(&folder) {
+            config.set_game_path(game, folder);
         } else {
             startup_error = Some(format!(
                 "Not a Salt and Sanctuary or Salt and Sacrifice game folder: {}",

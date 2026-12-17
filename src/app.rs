@@ -377,16 +377,17 @@ pub struct ResalinatedApp {
 impl ResalinatedApp {
     /// Construct the app with a pre-loaded config (used by main.rs so window position/state can be applied before the window opens).
     pub fn with_config(config: ResalinatedConfig, edition: Edition) -> Self {
-        let game_path = config.game_path.clone();
+        let default_game = edition.default_game();
+        let game_path = config.game_path(default_game).cloned();
         let theme_customized = config.theme.is_some();
         let theme = config.theme.clone().unwrap_or_default();
         // The preset store must match the edition even before a game folder is chosen, so a
         // preset saved from the Preset Info tab can never land in the other game's store.
         let mut preset_manager = PresetManager::new();
-        preset_manager.set_game_paths(edition.default_game());
+        preset_manager.set_game_paths(default_game);
         let mut app = Self {
             edition,
-            active_game: Some(edition.default_game()),
+            active_game: Some(default_game),
             sas1: crate::sas1_resalinated::Sas1State::default(),
             config,
             vanilla_data: None,
@@ -542,7 +543,7 @@ impl ResalinatedApp {
 
         // Load catalogs immediately if we already have a game path stored
         // Textures load in app.ui()
-        if let Some(game_path) = &app.config.game_path.clone() {
+        if let Some(game_path) = &app.game_path.clone() {
             app.load_catalogs(game_path);
         }
 
@@ -767,6 +768,7 @@ impl ResalinatedApp {
 
     /// Load (or reload) all three catalogs from `game_path`.
     fn load_catalogs(&mut self, game_path: &Path) {
+        self.game_path = Some(game_path.to_path_buf());
         self.spell_defs = Default::default();
         self.spell_scripts = Default::default();
         self.spell_assets = Default::default();
@@ -983,14 +985,15 @@ impl ResalinatedApp {
 
     /// Update the stored game path, persist it, and reload everything.
     pub fn set_game_path(&mut self, path: PathBuf) {
-        if detect_game_folder(&path).is_none() {
+        let Some(game) = detect_game_folder(&path) else {
             self.error_message = Some(
                 "This folder is not a Salt and Sanctuary or Salt and Sacrifice game folder.".into(),
             );
             return;
-        }
-        self.config.game_path = Some(path.clone());
+        };
+        self.config.set_game_path(game, path.clone());
         self.config.save(self.edition);
+        self.game_path = Some(path.clone());
 
         self.reset_preset_editor();
         self.load_catalogs(&path);
@@ -4042,20 +4045,20 @@ impl ResalinatedApp {
             .show(ctx, |ui| {
                 ui.vertical(|ui| {
                     ui.heading("Game Folder");
-                    match &self.config.game_path {
+                    let settings_game =
+                        self.active_game.unwrap_or(self.edition.default_game());
+                    match self.config.game_path(settings_game) {
                         Some(path) => {
-                            let game = detect_game_folder(path)
-                                .or(self.active_game)
-                                .unwrap_or(self.edition.default_game());
-                            ui.label(format!("{}: {}", game.label(), path.display()));
+                            ui.label(format!(
+                                "{}: {}",
+                                settings_game.label(),
+                                path.display()
+                            ));
                         }
                         None => {
                             ui.colored_label(
                                 egui::Color32::YELLOW,
-                                format!(
-                                    "{}: not set",
-                                    self.edition.default_game().label()
-                                ),
+                                format!("{}: not set", settings_game.label()),
                             );
                         }
                     };
@@ -4490,7 +4493,7 @@ impl eframe::App for ResalinatedApp {
         self.update_window_state(ctx);
 
         if self.active_game != Some(Game::Sas1) && self.item_atlas.is_none() {
-            if let Some(game_path) = self.config.game_path.clone() {
+            if let Some(game_path) = self.config.sas2_game_path.clone() {
                 match ItemAtlas::load(&game_path, ui.ctx()) {
                     Ok(atlas) => self.item_atlas = Some(atlas),
                     Err(e) => eprintln!("Failed to load item atlas: {}", e),
@@ -4499,7 +4502,7 @@ impl eframe::App for ResalinatedApp {
         }
 
         if self.active_game != Some(Game::Sas1) && self.projectile_icons.is_none() {
-            if let Some(game_path) = self.config.game_path.clone() {
+            if let Some(game_path) = self.config.sas2_game_path.clone() {
                 self.projectile_icons =
                     Some(crate::projectile_icons::ProjectileIcons::new(&game_path));
             }
@@ -4537,7 +4540,7 @@ impl eframe::App for ResalinatedApp {
 
             // Game folder status line for the game that is currently open.
             let current_game = self.active_game.unwrap_or(self.edition.default_game());
-            if let Some(game_path) = &self.config.game_path {
+            if let Some(game_path) = self.config.game_path(current_game) {
                 ui.label(format!(
                     "{} game folder: {}",
                     current_game.label(),

@@ -24,18 +24,13 @@ pub fn working_root() -> PathBuf {
 
 /// Working-assets folder for one game. The two games keep separate icon/master/char-def edits.
 pub fn working_root_for(game: sas_parser::Game) -> PathBuf {
-    let name = match game {
-        sas_parser::Game::Sas2 => "working_assets",
-        sas_parser::Game::Sas1 => "sas1-working_assets",
-    };
     #[cfg(test)]
     if let Some(root) = test_working_root_override() {
-        return root.join(name);
+        return root
+            .join(crate::config::ResalinatedConfig::game_folder(game))
+            .join("working_assets");
     }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("sas-resalinated")
-        .join(name)
+    crate::config::ResalinatedConfig::working_assets_dir(game)
 }
 
 #[cfg(test)]
