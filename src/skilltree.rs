@@ -9,6 +9,7 @@ pub use sas_parser::sas1::skilltree_ext::{
     effective_max_level, extension_for_node, extension_key, has_duplicate_name,
     merge_skilltree_ext, parse_extension_key,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub const SKILLTREE_LANGUAGE_COUNT: usize = 13;
 /// The game saves tree unlocks in a fixed 500 entry array.
 pub const MAX_SKILL_NODES: usize = 500;
+pub const SKILLTREE_LOCALIZATION_SCHEMA: u32 = 1;
 
 pub const SKILLTREE_LANGUAGE_NAMES: [&str; SKILLTREE_LANGUAGE_COUNT] = [
     "English",
@@ -510,6 +512,132 @@ pub fn delete_skill_image(catalog: &mut SkillTreeCatalog, index: usize) -> bool 
     true
 }
 
+/// One node's localized text in the exchange file, with all 13 language slots.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillNodeLocalization {
+    pub index: usize,
+    pub name: String,
+    #[serde(default)]
+    pub titles: Vec<String>,
+    #[serde(default)]
+    pub descriptions: Vec<String>,
+    #[serde(default)]
+    pub base_descriptions: Vec<String>,
+}
+
+/// Exchange file for skill tree localization, matching every language slot per node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillTreeLocalization {
+    pub schema: u32,
+    pub nodes: Vec<SkillNodeLocalization>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalizationImportSummary {
+    pub updated: usize,
+    pub unchanged: usize,
+    pub skipped: Vec<String>,
+}
+
+fn normalized_languages(values: &[String]) -> Option<Vec<String>> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut out = values.to_vec();
+    out.resize(SKILLTREE_LANGUAGE_COUNT, String::new());
+    Some(out)
+}
+
+/// Serialize every node's title, description and base description for all language slots.
+pub fn export_localization_json(catalog: &SkillTreeCatalog) -> String {
+    let nodes = catalog
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| SkillNodeLocalization {
+            index,
+            name: node.name.clone(),
+            titles: normalized_languages(&node.titles).unwrap_or_default(),
+            descriptions: normalized_languages(&node.descriptions).unwrap_or_default(),
+            base_descriptions: normalized_languages(&node.base_descriptions).unwrap_or_default(),
+        })
+        .collect();
+    let file = SkillTreeLocalization {
+        schema: SKILLTREE_LOCALIZATION_SCHEMA,
+        nodes,
+    };
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// Apply a localization exchange file. Nodes match by unique name, or by index and name when
+/// duplicate names exist. Missing or empty text vectors leave the existing text alone.
+pub fn import_localization_json(
+    catalog: &mut SkillTreeCatalog,
+    text: &str,
+) -> Result<LocalizationImportSummary, String> {
+    let file: SkillTreeLocalization = serde_json::from_str(text)
+        .map_err(|error| format!("Invalid localization JSON: {error}"))?;
+    if file.schema != SKILLTREE_LOCALIZATION_SCHEMA {
+        return Err(format!(
+            "Unsupported localization schema {} (expected {}).",
+            file.schema, SKILLTREE_LOCALIZATION_SCHEMA
+        ));
+    }
+    let mut name_counts: HashMap<String, usize> = HashMap::new();
+    for node in &catalog.nodes {
+        *name_counts.entry(node.name.clone()).or_default() += 1;
+    }
+    let mut summary = LocalizationImportSummary::default();
+    for entry in &file.nodes {
+        let target = if name_counts.get(&entry.name) == Some(&1) {
+            catalog
+                .nodes
+                .iter()
+                .position(|node| node.name == entry.name)
+        } else if catalog
+            .nodes
+            .get(entry.index)
+            .is_some_and(|node| node.name == entry.name)
+        {
+            Some(entry.index)
+        } else {
+            None
+        };
+        let Some(index) = target else {
+            summary
+                .skipped
+                .push(format!("{} ({})", entry.name, entry.index));
+            continue;
+        };
+        let node = &mut catalog.nodes[index];
+        let mut changed = false;
+        if let Some(titles) = normalized_languages(&entry.titles)
+            && node.titles != titles
+        {
+            node.titles = titles;
+            changed = true;
+        }
+        if let Some(descriptions) = normalized_languages(&entry.descriptions)
+            && node.descriptions != descriptions
+        {
+            node.descriptions = descriptions;
+            changed = true;
+        }
+        if let Some(base_descriptions) = normalized_languages(&entry.base_descriptions)
+            && node.base_descriptions != base_descriptions
+        {
+            node.base_descriptions = base_descriptions;
+            changed = true;
+        }
+        if changed {
+            summary.updated += 1;
+        } else {
+            summary.unchanged += 1;
+        }
+    }
+    Ok(summary)
+}
+
 /// Rename an extension key when a node is renamed.
 pub fn move_ext_key(ext: &mut SkillTreeExtFile, old_name: &str, new_name: &str) {
     if old_name == new_name {
@@ -606,6 +734,10 @@ pub struct SkillTreeEditor {
     pub box_select: Option<(Pos2, Pos2)>,
     pub drag_mode: SkillTreeDrag,
     pub frame_all_requested: bool,
+    pub localization_open: bool,
+    pub localization_table_open: bool,
+    pub localization_text: String,
+    pub localization_path: String,
 }
 
 impl Default for SkillTreeEditor {
@@ -638,6 +770,10 @@ impl Default for SkillTreeEditor {
             box_select: None,
             drag_mode: SkillTreeDrag::None,
             frame_all_requested: false,
+            localization_open: false,
+            localization_table_open: false,
+            localization_text: String::new(),
+            localization_path: String::new(),
         }
     }
 }
@@ -1120,6 +1256,75 @@ mod tests {
             },
         );
         assert_ne!(base, skilltree_hash(&catalog, &edited_ext));
+    }
+
+    #[test]
+    fn localization_export_and_import_round_trip() {
+        let mut catalog = sample_catalog();
+        catalog.nodes[0].titles[1] = "Combattant".to_string();
+        catalog.nodes[0].descriptions[6] = "剣を扱う".to_string();
+        catalog.nodes[1].base_descriptions[0] = "Base text".to_string();
+        let text = export_localization_json(&catalog);
+        let parsed: SkillTreeLocalization = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed.schema, SKILLTREE_LOCALIZATION_SCHEMA);
+        assert_eq!(parsed.nodes.len(), 2);
+        assert_eq!(parsed.nodes[0].index, 0);
+        assert_eq!(parsed.nodes[0].titles.len(), SKILLTREE_LANGUAGE_COUNT);
+        assert_eq!(parsed.nodes[0].titles[1], "Combattant");
+
+        let mut edited = sample_catalog();
+        edited.nodes[0].titles = vec!["Old".to_string()];
+        edited.nodes[1].descriptions = vec!["Old".to_string()];
+        let summary = import_localization_json(&mut edited, &text).unwrap();
+        assert_eq!(summary.updated, 2);
+        assert_eq!(summary.unchanged, 0);
+        assert!(summary.skipped.is_empty());
+        assert_eq!(edited.nodes[0].titles, catalog.nodes[0].titles);
+        assert_eq!(edited.nodes[0].descriptions[6], "剣を扱う");
+        assert_eq!(edited.nodes[1].base_descriptions[0], "Base text");
+        assert_eq!(edited.nodes.len(), 2);
+
+        let summary = import_localization_json(&mut edited, &text).unwrap();
+        assert_eq!(summary.updated, 0);
+        assert_eq!(summary.unchanged, 2);
+    }
+
+    #[test]
+    fn localization_import_matches_duplicates_by_index_and_skips_unknowns() {
+        let mut catalog = sample_catalog();
+        catalog.nodes[1].name = "sword_1".to_string();
+        let file = SkillTreeLocalization {
+            schema: SKILLTREE_LOCALIZATION_SCHEMA,
+            nodes: vec![
+                SkillNodeLocalization {
+                    index: 1,
+                    name: "sword_1".to_string(),
+                    titles: vec!["Second".to_string()],
+                    descriptions: Vec::new(),
+                    base_descriptions: Vec::new(),
+                },
+                SkillNodeLocalization {
+                    index: 0,
+                    name: "missing".to_string(),
+                    titles: vec!["Ghost".to_string()],
+                    descriptions: Vec::new(),
+                    base_descriptions: Vec::new(),
+                },
+            ],
+        };
+        let text = serde_json::to_string(&file).unwrap();
+        let original_description = catalog.nodes[1].descriptions.clone();
+        let summary = import_localization_json(&mut catalog, &text).unwrap();
+        assert_eq!(summary.updated, 1);
+        assert_eq!(summary.skipped, vec!["missing (0)".to_string()]);
+        assert_eq!(catalog.nodes[1].titles.len(), SKILLTREE_LANGUAGE_COUNT);
+        assert_eq!(catalog.nodes[1].titles[0], "Second");
+        assert_eq!(catalog.nodes[1].descriptions, original_description);
+        assert_eq!(catalog.nodes[0].titles[0], "Class 1 Swordfighter");
+
+        let bad_schema = r#"{"schema":99,"nodes":[]}"#;
+        assert!(import_localization_json(&mut catalog, bad_schema).is_err());
+        assert!(import_localization_json(&mut catalog, "not json").is_err());
     }
 
     #[test]

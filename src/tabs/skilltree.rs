@@ -5,9 +5,9 @@ use crate::sas1_resalinated::Sas1State;
 use crate::skilltree::{
     IssueLevel, MAX_SKILL_NODES, SKILLTREE_LANGUAGE_NAMES, SkillAffixExt, SkillTreeDrag,
     SkillTreeEditor, add_skill_image, add_skill_node, delete_skill_image, disable_skill_node,
-    duplicate_skill_node, effective_max_level, enable_skill_node, extension_key,
-    move_ext_key, move_skill_image, set_skill_node_parent, toggle_skill_node_parent,
-    validate_skilltree,
+    duplicate_skill_node, effective_max_level, enable_skill_node, export_localization_json,
+    extension_key, import_localization_json, move_ext_key, move_skill_image,
+    set_skill_node_parent, toggle_skill_node_parent, validate_skilltree,
 };
 use eframe::egui;
 use egui::epaint::{Mesh, Vertex};
@@ -20,6 +20,7 @@ use sas_parser::sas1::skilltree::{
 };
 use sas_parser::sas1::texture_sheet::{SpriteCell, TextureSheet};
 use sas_parser::xnb_loader::load_texture_from_path;
+use std::fs;
 
 fn color32(rgb: [f32; 3]) -> Color32 {
     Color32::from_rgb(
@@ -356,6 +357,9 @@ impl Sas1State {
                 self.show_skilltree_canvas(ui);
             });
 
+        self.show_skilltree_localization_window(ctx);
+        self.show_skilltree_localization_table_window(ctx);
+
         if self.skilltree.pending_undo {
             self.skilltree.pending_undo = false;
             self.skilltree.undo_history();
@@ -444,6 +448,18 @@ impl Sas1State {
                 self.skilltree.image_mode = !self.skilltree.image_mode;
             }
             ui.checkbox(&mut self.skilltree.show_incomplete, "Show incomplete");
+            if ui
+                .selectable_label(self.skilltree.localization_open, "Localization JSON...")
+                .on_hover_text("Import or export the 13-language text table for every node")
+                .clicked()
+            {
+                self.skilltree.localization_open = !self.skilltree.localization_open;
+                if self.skilltree.localization_open && self.skilltree.localization_text.is_empty() {
+                    if let Some(catalog) = self.skilltree.catalog.as_ref() {
+                        self.skilltree.localization_text = export_localization_json(catalog);
+                    }
+                }
+            }
             ui.separator();
             if ui
                 .button("Reload from disk")
@@ -475,6 +491,245 @@ impl Sas1State {
             };
             ui.colored_label(color, &self.skilltree.status);
         }
+    }
+
+    fn show_skilltree_localization_window(&mut self, ctx: &egui::Context) {
+        if !self.skilltree.localization_open {
+            return;
+        }
+        let mut open = self.skilltree.localization_open;
+        egui::Window::new("Skill tree localization JSON")
+            .open(&mut open)
+            .default_width(560.0)
+            .default_height(460.0)
+            .show(ctx, |ui| {
+                ui.small(
+                    "Every node has index, name, titles, descriptions and base_descriptions for all 13 languages. Import matches by unique node name, or by index and name for duplicate names. Empty text vectors keep the existing text.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Export current tree")
+                        .on_hover_text("Fill the text box with the current tree's localized text")
+                        .clicked()
+                    {
+                        match self.skilltree.catalog.as_ref() {
+                            Some(catalog) => {
+                                self.skilltree.localization_text =
+                                    export_localization_json(catalog);
+                                self.skilltree.status =
+                                    "Exported skill tree localization to the text box.".to_string();
+                            }
+                            None => {
+                                self.skilltree.status = "No skill tree loaded.".to_string();
+                            }
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.skilltree.localization_text.is_empty(),
+                            egui::Button::new("Copy"),
+                        )
+                        .on_hover_text("Copy the JSON to the clipboard")
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(self.skilltree.localization_text.clone());
+                        self.skilltree.status = "Copied localization JSON.".to_string();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.skilltree.localization_text.trim().is_empty(),
+                            egui::Button::new("Apply to tree"),
+                        )
+                        .on_hover_text("Update node text from the JSON in the text box")
+                        .clicked()
+                    {
+                        let text = self.skilltree.localization_text.clone();
+                        let result = self
+                            .skilltree
+                            .catalog
+                            .as_mut()
+                            .ok_or_else(|| "No skill tree loaded.".to_string())
+                            .and_then(|catalog| import_localization_json(catalog, &text));
+                        match result {
+                            Ok(summary) => {
+                                if summary.updated > 0 {
+                                    self.skilltree.dirty = true;
+                                }
+                                let mut message = format!(
+                                    "Applied localization: {} updated, {} unchanged",
+                                    summary.updated, summary.unchanged
+                                );
+                                if !summary.skipped.is_empty() {
+                                    message.push_str(&format!(
+                                        ", {} skipped ({})",
+                                        summary.skipped.len(),
+                                        summary.skipped.join(", ")
+                                    ));
+                                }
+                                message.push('.');
+                                self.skilltree.status = message;
+                            }
+                            Err(error) => self.skilltree.status = error,
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("File:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.skilltree.localization_path)
+                            .desired_width(260.0)
+                            .hint_text("path to a localization .json file"),
+                    );
+                    if ui
+                        .add_enabled(
+                            !self.skilltree.localization_path.trim().is_empty(),
+                            egui::Button::new("Save file"),
+                        )
+                        .on_hover_text("Write the text box contents to the file path")
+                        .clicked()
+                    {
+                        let path = self.skilltree.localization_path.trim().to_string();
+                        if self.skilltree.localization_text.trim().is_empty()
+                            && let Some(catalog) = self.skilltree.catalog.as_ref()
+                        {
+                            self.skilltree.localization_text =
+                                export_localization_json(catalog);
+                        }
+                        match fs::write(&path, &self.skilltree.localization_text) {
+                            Ok(()) => {
+                                self.skilltree.status =
+                                    format!("Saved localization JSON to {path}.");
+                            }
+                            Err(error) => {
+                                self.skilltree.status =
+                                    format!("Failed to save localization JSON: {error}");
+                            }
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.skilltree.localization_path.trim().is_empty(),
+                            egui::Button::new("Load file"),
+                        )
+                        .on_hover_text("Read a JSON file into the text box")
+                        .clicked()
+                    {
+                        let path = self.skilltree.localization_path.trim().to_string();
+                        match fs::read_to_string(&path) {
+                            Ok(text) => {
+                                self.skilltree.localization_text = text;
+                                self.skilltree.status = format!(
+                                    "Loaded localization JSON from {path}; press Apply to tree."
+                                );
+                            }
+                            Err(error) => {
+                                self.skilltree.status =
+                                    format!("Failed to load localization JSON: {error}");
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("sas1_skilltree_loc_json_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.skilltree.localization_text)
+                                .code_editor()
+                                .desired_rows(16)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+            });
+        self.skilltree.localization_open = open;
+    }
+
+    fn show_skilltree_localization_table_window(&mut self, ctx: &egui::Context) {
+        if !self.skilltree.localization_table_open {
+            return;
+        }
+        let mut open = self.skilltree.localization_table_open;
+        let selected = self.skilltree.selected_node;
+        egui::Window::new("Skill tree localization table")
+            .open(&mut open)
+            .default_width(980.0)
+            .default_height(520.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                let Some(index) = selected else {
+                    ui.label("Select a node on the canvas or in the list.");
+                    return;
+                };
+                let Some(node) = self
+                    .skilltree
+                    .catalog
+                    .as_mut()
+                    .and_then(|catalog| catalog.nodes.get_mut(index))
+                else {
+                    ui.label("The selected node no longer exists.");
+                    return;
+                };
+                ui.label(format!(
+                    "Node {}: {} ({})",
+                    index,
+                    node.name,
+                    node.type_name()
+                ));
+                ensure_language_vectors(node);
+                let mut dirty = false;
+                egui::ScrollArea::both()
+                    .id_salt("sas1_skilltree_loc_table_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("sas1_skilltree_loc_table")
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.strong("language");
+                                ui.strong("title");
+                                ui.strong("description");
+                                ui.strong("base description");
+                                ui.end_row();
+                                for (lang, name) in SKILLTREE_LANGUAGE_NAMES.iter().enumerate() {
+                                    ui.label(*name);
+                                    if ui
+                                        .add_sized(
+                                            [170.0, 20.0],
+                                            egui::TextEdit::singleline(&mut node.titles[lang]),
+                                        )
+                                        .changed()
+                                    {
+                                        dirty = true;
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [300.0, 48.0],
+                                            egui::TextEdit::multiline(&mut node.descriptions[lang]),
+                                        )
+                                        .changed()
+                                    {
+                                        dirty = true;
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [220.0, 48.0],
+                                            egui::TextEdit::multiline(
+                                                &mut node.base_descriptions[lang],
+                                            ),
+                                        )
+                                        .changed()
+                                    {
+                                        dirty = true;
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                if dirty {
+                    self.skilltree.dirty = true;
+                }
+            });
+        self.skilltree.localization_table_open = open;
     }
 
     fn show_skilltree_left(&mut self, ui: &mut Ui) {
@@ -901,6 +1156,7 @@ impl Sas1State {
         let mut frame_to: Option<(f32, f32)> = None;
         let mut name_changed = false;
         let mut open_node_icon_picker = false;
+        let mut open_loc_table = false;
         if let Some(index) = selected_node {
             let SkillTreeEditor {
                 catalog,
@@ -966,6 +1222,15 @@ impl Sas1State {
                     .changed()
                 {
                     *dirty = true;
+                }
+                if ui
+                    .button("Edit localization table (13 languages)...")
+                    .on_hover_text(
+                        "Edit title, description and base description for every language in one table",
+                    )
+                    .clicked()
+                {
+                    open_loc_table = true;
                 }
 
                 egui::Grid::new("sas1_skilltree_node_fields")
@@ -1080,6 +1345,9 @@ impl Sas1State {
                     }
                 }
             }
+        }
+        if open_loc_table {
+            self.skilltree.localization_table_open = true;
         }
 
         if open_node_icon_picker {

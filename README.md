@@ -52,10 +52,13 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   timeline, preview with part bounds, keyframe scripts and per-part resets. Preset Info saves
   changed `.zsx` files with the preset assets, and Manager Apply writes them to the loader.
 - Skill Tree: node list, canvas pan/zoom/box select/drag, Ctrl-click parent linking, copy and
-  soft delete, background `logosegs` image layers per mode, all 13 languages, per-node max level
-  and per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for duplicate
-  names), validation and undo/redo. Node image IDs pick from the interface icon sheet and
-  background cells pick from the sheet cells. Preset Info stores
+  soft delete, background `logosegs` image layers per mode, all 13 languages in the inspector or
+  the 13-language table window, localization JSON export/import with file save/load, per-node
+  max level and per-rank affix extensions (`skilltree_ext.json` with `name@index` keys for
+  duplicate names), validation and undo/redo. Node image IDs pick from the interface icon sheet
+  and background cells pick from the sheet cells. Localization JSON stores each node's index,
+  name, titles, descriptions and base_descriptions for all 13 languages and matches imports by
+  unique node name or by index and name for duplicates. Preset Info stores
   `skilltree/data/<variant>/skilltree.zsx` and `skilltree_ext.json`; Apply writes them under
   the SaS1Resalter override root.
 - Character Classes: edit the 8 starting classes and add new custom classes. SaS1 uses
