@@ -49,8 +49,11 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   in an external editor. Preset Info saves the cell metadata and PNGs with the preset assets, and
   Manager Apply writes them to the loader. Export any sheet to PNG.
 - Animations: the same three-panel editor as Salt and Sacrifice: character list, animation list,
-  timeline, preview with part bounds, keyframe scripts and per-part resets. Preset Info saves
-  changed `.zsx` files with the preset assets, and Manager Apply writes them to the loader.
+  timeline, preview with part bounds, keyframe scripts and per-part resets. The part picker
+  shows the character's sprite sheet with zoom and fit, clickable cell outlines and hover
+  labels, the cell and trigger lists, and an actor frame picker for indices 2000+ that lists
+  another character def's frames with the animations that use them. Preset Info saves changed
+  `.zsx` files with the preset assets, and Manager Apply writes them to the loader.
 - Skill Tree: node list, canvas pan/zoom/box select/drag, Ctrl-click parent linking, copy and
   soft delete, background `logosegs` image layers per mode, all 13 languages in the inspector or
   the 13-language table window, localization JSON export/import with file save/load, per-node

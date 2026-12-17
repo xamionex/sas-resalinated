@@ -635,6 +635,45 @@ pub fn duplicate_keyframe(anim: &mut Animation, index: usize) -> Option<usize> {
     Some(inserted)
 }
 
+/// Labels for actor part indices (2000 + frame index) in the part picker.
+pub fn actor_frame_entries<'a>(
+    animations: impl IntoIterator<Item = &'a Animation>,
+    frames: impl IntoIterator<Item = (usize, usize)>,
+) -> Vec<(i32, String)> {
+    let animations: Vec<&Animation> = animations.into_iter().collect();
+    frames
+        .into_iter()
+        .map(|(index, parts)| {
+            let mut used_by: Vec<&str> = Vec::new();
+            for animation in &animations {
+                if animation
+                    .key_frames
+                    .iter()
+                    .any(|key| key.frame_ref == index as i32)
+                    && !used_by.contains(&animation.name.as_str())
+                {
+                    used_by.push(animation.name.as_str());
+                }
+            }
+            let mut label = format!(
+                "actor {}  frame {}  {} part{}",
+                2000 + index as i32,
+                index,
+                parts,
+                if parts == 1 { "" } else { "s" }
+            );
+            if !used_by.is_empty() {
+                let shown: Vec<&str> = used_by.iter().take(3).copied().collect();
+                label.push_str(&format!("  used by {}", shown.join(", ")));
+                if used_by.len() > 3 {
+                    label.push_str(&format!(" +{}", used_by.len() - 3));
+                }
+            }
+            (2000 + index as i32, label)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1135,4 +1174,67 @@ mod tests {
         assert_eq!(move_anim.key_frames[2].frame_ref, 7);
         assert!(!replace_keyframe_frame(&mut move_anim, 9, 7));
     }
+    #[test]
+    fn actor_frame_entries_label_indices_and_usage() {
+        let animations = vec![
+            Animation {
+                name: "idle".to_string(),
+                key_frames: vec![
+                    KeyFrame {
+                        frame_ref: 0,
+                        duration: 4,
+                        lerp: false,
+                        scripts: Vec::new(),
+                    },
+                    KeyFrame {
+                        frame_ref: 0,
+                        duration: 4,
+                        lerp: false,
+                        scripts: Vec::new(),
+                    },
+                ],
+            },
+            Animation {
+                name: "attack".to_string(),
+                key_frames: vec![KeyFrame {
+                    frame_ref: 1,
+                    duration: 2,
+                    lerp: false,
+                    scripts: Vec::new(),
+                }],
+            },
+            Animation {
+                name: "cast".to_string(),
+                key_frames: vec![KeyFrame {
+                    frame_ref: 1,
+                    duration: 2,
+                    lerp: false,
+                    scripts: Vec::new(),
+                }],
+            },
+            Animation {
+                name: "run".to_string(),
+                key_frames: vec![KeyFrame {
+                    frame_ref: 2,
+                    duration: 2,
+                    lerp: false,
+                    scripts: Vec::new(),
+                }],
+            },
+        ];
+        let entries = actor_frame_entries(
+            animations.iter(),
+            vec![(0usize, 3usize), (1, 1), (2, 2), (5, 0)],
+        );
+        assert_eq!(
+            entries.iter().map(|(value, _)| *value).collect::<Vec<_>>(),
+            vec![2000, 2001, 2002, 2005]
+        );
+        assert!(entries[0].1.contains("actor 2000  frame 0  3 parts  used by idle"));
+        assert_eq!(entries[0].1.matches("idle").count(), 1);
+        assert!(entries[1].1.contains("1 part  used by attack, cast"));
+        assert!(entries[2].1.ends_with("used by run"));
+        assert!(!entries[3].1.contains("used by"));
+    }
+
 }

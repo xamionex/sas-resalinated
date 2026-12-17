@@ -49,6 +49,10 @@ pub struct AnimEditor {
     pub gizmo_mode: AnimGizmoMode,
     pub part_picker_open: bool,
     pub part_picker_search: String,
+    pub part_picker_zoom: f32,
+    pub part_picker_fit: bool,
+    pub part_picker_actor: String,
+    actor_frames_cache: Option<(String, Vec<(i32, String)>)>,
     pub history: AnimHistory<CharDef>,
     pub pending_undo: bool,
     pub pending_redo: bool,
@@ -56,6 +60,7 @@ pub struct AnimEditor {
     /// Cell metadata for the character's sheet, keyed by texture name (lossy is fine for preview).
     tex_meta: Option<XTextureMeta>,
     sheet: Option<RgbaImage>,
+    sheet_handle: Option<TextureHandle>,
     preview_handle: Option<TextureHandle>,
     preview_for: Option<usize>,
     preview_size: (u32, u32),
@@ -160,6 +165,10 @@ impl AnimEditor {
                 self.selected_part = None;
                 self.preview_for = None;
                 self.preview_handle = None;
+                self.part_picker_fit = true;
+                self.part_picker_zoom = 0.0;
+                self.part_picker_actor = stem.to_string();
+                self.actor_frames_cache = None;
                 self.playing = false;
                 self.play_ticks = 0.0;
                 self.status = Some(format!("Loaded {}", stem));
@@ -169,6 +178,7 @@ impl AnimEditor {
     }
 
     fn load_preview_assets(&mut self, game_path: &Path, tex_name: &str) {
+        self.sheet_handle = None;
         // Sheet pixels: prefer the PNG override (so texture edits show), else the vanilla xnb.
         let png = Self::config_root(game_path)
             .join("textures")
@@ -265,6 +275,51 @@ impl AnimEditor {
                 x >= part.min_x && x <= part.max_x && y >= part.min_y && y <= part.max_y
             })
             .map(|part| part.part_index)
+    }
+
+    /// Upload the character sheet once for the part picker's sprite sheet preview.
+    pub fn sheet_texture(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
+        if let Some(handle) = &self.sheet_handle {
+            return Some(handle.clone());
+        }
+        let image = self.sheet.as_ref()?;
+        let color = egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+        let handle = ctx.load_texture("anim_sheet", color, egui::TextureOptions::LINEAR);
+        self.sheet_handle = Some(handle.clone());
+        Some(handle)
+    }
+
+    /// Actor frame entries (2000 + frame index) for another character def, loaded from the
+    /// override or game file and cached for the current picker selection.
+    pub fn actor_frame_entries(&mut self, game_path: &Path, stem: &str) -> Vec<(i32, String)> {
+        if let Some((cached, entries)) = &self.actor_frames_cache
+            && cached == stem
+        {
+            return entries.clone();
+        }
+        let override_path = Self::override_zsx(game_path, stem);
+        let path = if override_path.exists() {
+            override_path
+        } else {
+            Self::game_zsx(game_path, stem)
+        };
+        let entries = CharDef::load_from_path(&path)
+            .map(|char_def| {
+                crate::anim_tools::actor_frame_entries(
+                    char_def.animations.iter(),
+                    char_def
+                        .frames
+                        .iter()
+                        .enumerate()
+                        .map(|(index, frame)| (index, frame.parts.len())),
+                )
+            })
+            .unwrap_or_default();
+        self.actor_frames_cache = Some((stem.to_string(), entries.clone()));
+        entries
     }
 
     pub fn texture_cell_rects(&self) -> Vec<(usize, (i32, i32, i32, i32))> {

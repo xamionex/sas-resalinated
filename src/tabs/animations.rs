@@ -459,11 +459,220 @@ fn show_left(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &Path) {
     });
 }
 
+#[derive(Clone, Debug)]
+struct PartPickerCell {
+    index: i32,
+    label: String,
+    rect: (i32, i32, i32, i32),
+}
+
+fn part_picker_cell_at(cells: &[PartPickerCell], sheet_pos: egui::Vec2) -> Option<i32> {
+    cells.iter().rev().find_map(|cell| {
+        let (x, y, w, h) = cell.rect;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let x1 = (x + w) as f32;
+        let y1 = (y + h) as f32;
+        (sheet_pos.x >= x as f32
+            && sheet_pos.y >= y as f32
+            && sheet_pos.x < x1
+            && sheet_pos.y < y1)
+            .then_some(cell.index)
+    })
+}
+
+/// Zoomable sprite sheet with clickable cell outlines. Returns the picked cell index.
+fn show_sheet_preview(
+    ui: &mut Ui,
+    texture: Option<&egui::TextureHandle>,
+    cells: &[PartPickerCell],
+    current: Option<i32>,
+    zoom: &mut f32,
+    fit: &mut bool,
+) -> Option<i32> {
+    let Some(texture) = texture else {
+        ui.small("Sheet image is not available. Use the cell list below.");
+        return None;
+    };
+    let sheet_size = texture.size_vec2();
+    if sheet_size.x <= 0.0 || sheet_size.y <= 0.0 {
+        return None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Sprite sheet");
+        if ui.small_button("Fit").clicked() {
+            *fit = true;
+        }
+        if ui.small_button("Zoom -").clicked() {
+            *fit = false;
+            *zoom = (*zoom / 1.25).clamp(0.05, 4.0);
+        }
+        if ui.small_button("Zoom +").clicked() {
+            *fit = false;
+            *zoom = (*zoom * 1.25).clamp(0.05, 4.0);
+        }
+        ui.small(format!(
+            "{:.2}x  {:.0}x{:.0}px",
+            *zoom, sheet_size.x, sheet_size.y
+        ));
+    });
+    let avail_width = (ui.available_width() - 12.0).clamp(160.0, 560.0);
+    let fit_scale = (avail_width / sheet_size.x)
+        .min(240.0 / sheet_size.y)
+        .clamp(0.02, 4.0);
+    if *fit || *zoom <= 0.0 {
+        *zoom = fit_scale;
+    }
+    let scale = *zoom;
+    let scaled = sheet_size * scale;
+    let mut clicked = None;
+    ui.small(
+        "Click a cell on the sheet to pick it. Green marks the selected part's cell, yellow the hovered cell.",
+    );
+    egui::ScrollArea::both()
+        .id_salt("anim_picker_sheet_preview")
+        .max_height(250.0)
+        .show(ui, |ui| {
+            let (rect, response) = ui.allocate_exact_size(scaled, egui::Sense::click());
+            let painter = ui.painter_at(rect);
+            painter.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            let hovered = if response.hovered() {
+                ui.input(|input| input.pointer.hover_pos())
+                    .and_then(|pointer| {
+                        part_picker_cell_at(cells, (pointer - rect.min) / scale)
+                    })
+            } else {
+                None
+            };
+            let clip = ui.clip_rect();
+            for cell in cells {
+                let (x, y, w, h) = cell.rect;
+                if w <= 0 || h <= 0 {
+                    continue;
+                }
+                let cell_rect = Rect::from_min_size(
+                    rect.min + egui::vec2(x as f32 * scale, y as f32 * scale),
+                    egui::vec2(w as f32 * scale, h as f32 * scale),
+                );
+                if !clip.intersects(cell_rect) {
+                    continue;
+                }
+                let stroke = if current == Some(cell.index) {
+                    Stroke::new(2.0, Color32::from_rgb(100, 230, 120))
+                } else if hovered == Some(cell.index) {
+                    Stroke::new(1.5, Color32::from_rgb(255, 220, 80))
+                } else {
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80))
+                };
+                painter.rect_stroke(cell_rect, 0.0, stroke, egui::StrokeKind::Inside);
+            }
+            if let Some(index) = hovered
+                && let Some(cell) = cells.iter().find(|cell| cell.index == index)
+            {
+                let text_pos = rect.left_top() + egui::vec2(4.0, 4.0);
+                let galley = painter.layout_no_wrap(
+                    cell.label.clone(),
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(text_pos, galley.size() + egui::vec2(6.0, 2.0)),
+                    2.0,
+                    Color32::from_black_alpha(180),
+                );
+                painter.galley(
+                    text_pos + egui::vec2(3.0, 1.0),
+                    galley,
+                    Color32::WHITE,
+                );
+                if response.clicked() {
+                    clicked = Some(index);
+                }
+            }
+        });
+    clicked
+}
+
+fn show_actor_frame_section(
+    ui: &mut Ui,
+    search_needle: &str,
+    current_tile: Option<i32>,
+    actor_stem: &str,
+    actor_stem_edit: &mut String,
+    char_files: &[String],
+    actor_frames: &[(i32, String)],
+) -> Option<i32> {
+    let mut chosen = None;
+    egui::CollapsingHeader::new("Actor frames (index 2000+)")
+        .id_salt("anim_part_actor_header")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Actor character:");
+                egui::ComboBox::from_id_salt("anim_part_actor_char")
+                    .selected_text(if actor_stem.is_empty() { "-" } else { actor_stem })
+                    .show_ui(ui, |ui| {
+                        for name in char_files {
+                            ui.selectable_value(actor_stem_edit, name.clone(), name);
+                        }
+                    });
+            });
+            if actor_stem.is_empty() {
+                ui.small("No character defs available.");
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("anim_part_actor_frames")
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        if actor_frames.is_empty() {
+                            ui.small("Could not load frames for this character.");
+                        }
+                        for (value, label) in actor_frames {
+                            if !search_needle.is_empty()
+                                && !label.to_lowercase().contains(search_needle)
+                            {
+                                continue;
+                            }
+                            if ui
+                                .add(egui::Button::selectable(
+                                    current_tile == Some(*value),
+                                    label.clone(),
+                                ))
+                                .clicked()
+                            {
+                                chosen = Some(*value);
+                            }
+                        }
+                    });
+            }
+        });
+    chosen
+}
+
 fn show_part_picker(app: &mut ResalinatedApp, ctx: &egui::Context) {
     if !app.anim_editor.part_picker_open {
         return;
     }
-    let cells = app.anim_editor.texture_cell_rects();
+    let game_path = app.game_path.clone();
+    let cells: Vec<PartPickerCell> = app
+        .anim_editor
+        .texture_cell_rects()
+        .into_iter()
+        .map(|(index, rect)| PartPickerCell {
+            index: index as i32,
+            label: format!(
+                "cell {}  {}x{} at {},{}",
+                index, rect.2, rect.3, rect.0, rect.1
+            ),
+            rect,
+        })
+        .collect();
     let frame_index = app.anim_editor.current_frame_index();
     let frame_index = match frame_index {
         Some(index) => index,
@@ -472,36 +681,72 @@ fn show_part_picker(app: &mut ResalinatedApp, ctx: &egui::Context) {
             return;
         }
     };
+    let sheet_texture = app.anim_editor.sheet_texture(ctx);
+    let char_files = app.anim_editor.files.clone();
+    let loaded_stem = app.anim_editor.loaded_stem.clone().unwrap_or_default();
+    if app.anim_editor.part_picker_actor.is_empty() {
+        app.anim_editor.part_picker_actor = loaded_stem;
+    }
+    let actor_stem = app.anim_editor.part_picker_actor.clone();
+    let actor_frames = game_path
+        .as_deref()
+        .map(|game_path| app.anim_editor.actor_frame_entries(game_path, &actor_stem))
+        .unwrap_or_default();
+    let current_tile = app
+        .anim_editor
+        .char_def
+        .as_ref()
+        .and_then(|cd| cd.frames.get(frame_index))
+        .and_then(|frame| {
+            app.anim_editor
+                .selected_part
+                .and_then(|part_index| frame.parts.get(part_index))
+        })
+        .map(|part| part.idx);
     let mut open = true;
     let mut chosen = None;
     egui::Window::new("Pick animation part")
         .open(&mut open)
-        .default_width(430.0)
-        .default_height(460.0)
+        .default_width(580.0)
+        .default_height(680.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Search:");
                 ui.text_edit_singleline(&mut app.anim_editor.part_picker_search);
             });
-            ui.small("Cells come from this character's texture sheet.");
+            ui.small(
+                "Cells come from this character's texture sheet. Actor frames reference another character def at index 2000 + frame.",
+            );
+            if let Some(clicked) = show_sheet_preview(
+                ui,
+                sheet_texture.as_ref(),
+                &cells,
+                current_tile,
+                &mut app.anim_editor.part_picker_zoom,
+                &mut app.anim_editor.part_picker_fit,
+            ) {
+                chosen = Some(clicked);
+            }
+            ui.separator();
+            let needle = app.anim_editor.part_picker_search.trim().to_lowercase();
             egui::ScrollArea::vertical()
                 .id_salt("anim_part_picker_cells")
-                .max_height(390.0)
+                .max_height(210.0)
                 .show(ui, |ui| {
-                    let needle = app.anim_editor.part_picker_search.trim().to_lowercase();
-                    for (index, rect) in &cells {
-                        let label = format!(
-                            "cell {}  {}x{} at {},{}",
-                            index, rect.2, rect.3, rect.0, rect.1
-                        );
-                        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
+                    for cell in &cells {
+                        if !needle.is_empty()
+                            && !cell.label.to_lowercase().contains(&needle)
+                        {
                             continue;
                         }
                         if ui
-                            .add(egui::Button::selectable(false, label))
+                            .add(egui::Button::selectable(
+                                current_tile == Some(cell.index),
+                                cell.label.clone(),
+                            ))
                             .clicked()
                         {
-                            chosen = Some(*index as i32);
+                            chosen = Some(cell.index);
                         }
                     }
                     for (index, name) in crate::anim_triggers::TRIGGER_NAMES.iter().enumerate() {
@@ -511,13 +756,28 @@ fn show_part_picker(app: &mut ResalinatedApp, ctx: &egui::Context) {
                             continue;
                         }
                         if ui
-                            .add(egui::Button::selectable(false, label))
+                            .add(egui::Button::selectable(
+                                current_tile == Some(trigger),
+                                label,
+                            ))
                             .clicked()
                         {
                             chosen = Some(trigger);
                         }
                     }
                 });
+            ui.separator();
+            if let Some(picked) = show_actor_frame_section(
+                ui,
+                &needle,
+                current_tile,
+                &actor_stem,
+                &mut app.anim_editor.part_picker_actor,
+                &char_files,
+                &actor_frames,
+            ) {
+                chosen = Some(picked);
+            }
         });
     if let Some(tile) = chosen {
         let selected = app.anim_editor.selected_part;
@@ -1034,6 +1294,7 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
     if open_part_picker || bottom_pick_clicked {
         app.anim_editor.part_picker_open = true;
         app.anim_editor.part_picker_search.clear();
+        app.anim_editor.part_picker_fit = true;
     }
 
     if dirty {
@@ -1638,55 +1899,117 @@ pub mod sas1 {
                 self.anim_part_picker_open = false;
                 return;
             };
-            let mut cells: Vec<(i32, String)> = Vec::new();
-            if let Some(char_def) = self.char_def.as_ref()
-                && let Some(sheets) = self.sheets.as_ref()
-                && let Some(sheet) = sheets.get(&char_def.tex_name)
-            {
-                for (index, cell) in sheet.cells.iter().enumerate() {
-                    if let Some(cell) = cell {
-                        cells.push((
-                            index as i32,
-                            if cell.name.is_empty() {
-                                format!("cell {}", index)
+            let tex_name = self
+                .char_def
+                .as_ref()
+                .map(|char_def| char_def.tex_name.clone())
+                .unwrap_or_default();
+            let sheet_handle = if tex_name.is_empty() {
+                None
+            } else {
+                self.sheet_texture(ctx, &tex_name)
+            };
+            let cells: Vec<super::PartPickerCell> = self
+                .sheets
+                .as_ref()
+                .and_then(|sheets| sheets.get(&tex_name))
+                .map(|sheet| {
+                    sheet
+                        .cells
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, cell)| {
+                            let cell = cell.as_ref()?;
+                            let label = if cell.name.is_empty() {
+                                format!(
+                                    "cell {}  {}x{} at {},{}",
+                                    index, cell.width, cell.height, cell.x, cell.y
+                                )
                             } else {
-                                format!("cell {}  {}", index, cell.name)
-                            },
-                        ));
-                    }
-                }
+                                format!(
+                                    "cell {}  {}  {}x{} at {},{}",
+                                    index, cell.name, cell.width, cell.height, cell.x, cell.y
+                                )
+                            };
+                            Some(super::PartPickerCell {
+                                index: index as i32,
+                                label,
+                                rect: (cell.x, cell.y, cell.width, cell.height),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let char_files = self.char_defs.clone();
+            let loaded_name = self
+                .char_def
+                .as_ref()
+                .map(|char_def| char_def.name.clone())
+                .unwrap_or_default();
+            if self.anim_part_picker_actor.is_empty() {
+                self.anim_part_picker_actor = loaded_name;
             }
+            let actor_stem = self.anim_part_picker_actor.clone();
+            let actor_frames = self.anim_actor_frame_entries(&actor_stem);
+            let current_tile = self
+                .char_def
+                .as_ref()
+                .and_then(|char_def| char_def.frames.get(frame_index))
+                .and_then(|frame| frame.as_ref())
+                .and_then(|frame| {
+                    self.anim_selected_part
+                        .and_then(|part_index| frame.parts.get(part_index))
+                })
+                .map(|part| part.idx);
             let mut open = true;
             let mut chosen = None;
             egui::Window::new("Pick animation part")
                 .open(&mut open)
-                .default_width(430.0)
-                .default_height(460.0)
+                .default_width(580.0)
+                .default_height(680.0)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Search:");
                         ui.text_edit_singleline(&mut self.anim_part_picker_search);
                     });
-                    ui.small(format!("Sheet: {}", self.char_def.as_ref().map(|c| c.tex_name.as_str()).unwrap_or("")));
+                    ui.small(format!(
+                        "Sheet: {}. Actor frames reference another character def at index 2000 + frame.",
+                        tex_name
+                    ));
+                    if let Some(clicked) = super::show_sheet_preview(
+                        ui,
+                        sheet_handle.as_ref(),
+                        &cells,
+                        current_tile,
+                        &mut self.anim_part_picker_zoom,
+                        &mut self.anim_part_picker_fit,
+                    ) {
+                        chosen = Some(clicked);
+                    }
+                    ui.separator();
+                    let needle = self.anim_part_picker_search.trim().to_lowercase();
                     egui::ScrollArea::vertical()
                         .id_salt("sas1_anim_part_picker_cells")
-                        .max_height(390.0)
+                        .max_height(210.0)
                         .show(ui, |ui| {
-                            let needle = self.anim_part_picker_search.trim().to_lowercase();
-                            for (index, label) in &cells {
+                            for cell in &cells {
                                 if !needle.is_empty()
-                                    && !label.to_lowercase().contains(&needle)
+                                    && !cell.label.to_lowercase().contains(&needle)
                                 {
                                     continue;
                                 }
                                 if ui
-                                    .add(egui::Button::selectable(false, label))
+                                    .add(egui::Button::selectable(
+                                        current_tile == Some(cell.index),
+                                        cell.label.clone(),
+                                    ))
                                     .clicked()
                                 {
-                                    chosen = Some(*index);
+                                    chosen = Some(cell.index);
                                 }
                             }
-                            for (index, name) in crate::anim_triggers::TRIGGER_NAMES.iter().enumerate()
+                            for (index, name) in
+                                crate::anim_triggers::TRIGGER_NAMES.iter().enumerate()
                             {
                                 let trigger = 1000 + index as i32;
                                 let label = format!("trigger {}  {}", name, trigger);
@@ -1696,13 +2019,28 @@ pub mod sas1 {
                                     continue;
                                 }
                                 if ui
-                                    .add(egui::Button::selectable(false, label))
+                                    .add(egui::Button::selectable(
+                                        current_tile == Some(trigger),
+                                        label,
+                                    ))
                                     .clicked()
                                 {
                                     chosen = Some(trigger);
                                 }
                             }
                         });
+                    ui.separator();
+                    if let Some(picked) = super::show_actor_frame_section(
+                        ui,
+                        &needle,
+                        current_tile,
+                        &actor_stem,
+                        &mut self.anim_part_picker_actor,
+                        &char_files,
+                        &actor_frames,
+                    ) {
+                        chosen = Some(picked);
+                    }
                 });
             if let Some(tile) = chosen {
                 let selected = self.anim_selected_part;
@@ -1727,6 +2065,41 @@ pub mod sas1 {
             if !open {
                 self.anim_part_picker_open = false;
             }
+        }
+
+        fn anim_actor_frame_entries(&mut self, stem: &str) -> Vec<(i32, String)> {
+            if let Some((cached, entries)) = &self.anim_part_picker_actor_cache
+                && cached == stem
+            {
+                return entries.clone();
+            }
+            let entries = self
+                .root
+                .as_deref()
+                .map(|root| {
+                    let path = crate::sas1_resalinated::char_def_load_path(
+                        root,
+                        stem,
+                        self.classic,
+                    );
+                    Sas1CharDef::load(&path)
+                        .map(|char_def| {
+                            anim_tools::actor_frame_entries(
+                                char_def.animations.iter().flatten(),
+                                char_def.frames.iter().enumerate().filter_map(
+                                    |(index, frame)| {
+                                        frame
+                                            .as_ref()
+                                            .map(|frame| (index, frame.parts.len()))
+                                    },
+                                ),
+                            )
+                        })
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+            self.anim_part_picker_actor_cache = Some((stem.to_string(), entries.clone()));
+            entries
         }
 
         fn show_animations_left(&mut self, ui: &mut Ui) {
@@ -2596,6 +2969,7 @@ pub mod sas1 {
             if open_part_picker || bottom_pick_clicked {
                 self.anim_part_picker_open = true;
                 self.anim_part_picker_search.clear();
+                self.anim_part_picker_fit = true;
             }
 
             if dirty || invalidate {
@@ -2991,6 +3365,37 @@ mod tests {
     use super::*;
     use sas_parser::char_def::{CharDef, Frame};
     use sas_parser::sas1::char_def::Sas1CharDef;
+
+    #[test]
+    fn picker_cell_hit_prefers_topmost_and_ignores_empty_cells() {
+        let cells = vec![
+            PartPickerCell {
+                index: 1,
+                label: String::new(),
+                rect: (0, 0, 10, 10),
+            },
+            PartPickerCell {
+                index: 2,
+                label: String::new(),
+                rect: (5, 5, 10, 10),
+            },
+            PartPickerCell {
+                index: 3,
+                label: String::new(),
+                rect: (20, 20, 0, 0),
+            },
+        ];
+        assert_eq!(part_picker_cell_at(&cells, egui::vec2(1.0, 1.0)), Some(1));
+        assert_eq!(part_picker_cell_at(&cells, egui::vec2(6.0, 6.0)), Some(2));
+        assert_eq!(
+            part_picker_cell_at(&cells, egui::vec2(20.0, 20.0)),
+            None
+        );
+        assert_eq!(
+            part_picker_cell_at(&cells, egui::vec2(15.0, 15.0)),
+            None
+        );
+    }
 
     #[test]
     fn frame_choice_entries_show_part_counts_and_skip_absent_sas1_frames() {

@@ -218,6 +218,10 @@ pub struct Sas1State {
     pub anim_gizmo_mode: crate::anim_editor::AnimGizmoMode,
     pub anim_part_picker_open: bool,
     pub anim_part_picker_search: String,
+    pub anim_part_picker_zoom: f32,
+    pub anim_part_picker_fit: bool,
+    pub anim_part_picker_actor: String,
+    pub anim_part_picker_actor_cache: Option<(String, Vec<(i32, String)>)>,
     pub anim_history: AnimHistory<Sas1CharDef>,
     pub anim_pending_undo: bool,
     pub anim_pending_redo: bool,
@@ -330,6 +334,10 @@ impl Default for Sas1State {
             anim_gizmo_mode: crate::anim_editor::AnimGizmoMode::Move,
             anim_part_picker_open: false,
             anim_part_picker_search: String::new(),
+            anim_part_picker_zoom: 0.0,
+            anim_part_picker_fit: true,
+            anim_part_picker_actor: String::new(),
+            anim_part_picker_actor_cache: None,
             anim_history: AnimHistory::default(),
             anim_pending_undo: false,
             anim_pending_redo: false,
@@ -1136,6 +1144,10 @@ impl Sas1State {
         self.anim_selected_part = None;
         self.anim_part_picker_open = false;
         self.anim_part_picker_search.clear();
+        self.anim_part_picker_fit = true;
+        self.anim_part_picker_zoom = 0.0;
+        self.anim_part_picker_actor.clear();
+        self.anim_part_picker_actor_cache = None;
         self.anim_playing = false;
         self.anim_dirty = false;
         self.anim_preview_frame = None;
