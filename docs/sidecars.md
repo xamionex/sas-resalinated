@@ -54,11 +54,14 @@ PoisonDagger, CreedPoisonDagger, Dagger, FlyingAxe, FireStar and Potato, plus am
 Arrow, ArrowFire, ArrowPoison, ArrowSteel, Bolt, BoltFire, BoltPoison, DarkArrows,
 FlintShot, FlintShotLit and FlintShotPoison. Ammo action effects consume the ammo slot and
 spawn the vanilla arrow particle with the ammo flags. Thrown items run through the thrown
-item hook. BLOCK_LIGHT_ART and BLOCK_STRONG_ART weapon affix properties trigger weapon arts on
-block plus light/strong, and ON_CHARGE_RELEASE_THROW_PROJECTILE triggers on bow charge release.
-Unknown names or missing files fall back to the vanilla behavior and log once. Icon_N
-overlays remain on the vanilla path, and thrown/ammo built-ins approximate Desalinated
-projectile timing and elemental extras from the item flags.
+item hook and spawn the vanilla lobbed firepot, grenado, waterpot and dagger particles at the
+release frame. BLOCK_LIGHT_ART and BLOCK_STRONG_ART weapon affix properties trigger weapon arts on
+block plus light/strong and play the light/strong attack animation, and
+ON_CHARGE_RELEASE_THROW_PROJECTILE triggers on bow charge release. Icon_1 through Icon_28 run
+the sanctuary claim overlay effect so custom items can use icon action effects. Ammo built-ins
+pass their elemental flag through the ammo flag helper, bow charge scales arrow speed, and
+WEAPON_MISSILE_EFFECT_OVERRIDE and GUNBLADE_RANGED_OVERRIDE replace the ranged shot projectile.
+Unknown names or missing files fall back to the vanilla behavior and log once.
 
 ## spell_scripts.json (schema version 2)
 
@@ -473,11 +476,15 @@ physical and magic attack damage, stagger attack and knockback, on-hit attack an
 HP/MP/SP/salt/poison/projectile/elemental balance triggers, block/parry/get-hit/kill
 triggers, parry duration, thorns, potion and buff effects on item use, charge damage and
 stamina cost, global stamina cost, spell focus cost, item find, gold, salt and fall damage
-reduction. Projectile triggers resolve their property through built-in action effects.
-Potion/enchant buff ids use the vanilla 8-13 slots as an assumption. Remaining unbounded
-affix names such as attack speed, reach, crits, charge animation/release, stagger recovery
-and ON_FALL_NO_DEATH still need dedicated hooks. Item fields other than actionEffect still
-need dedicated game hooks.
+reduction. Attack speed, cast speed, roll and charge animation speed, reach, charge reach,
+attack slide, melee/ranged/spell crits, stagger recovery and defense, ON_FALL_NO_DEATH, wound
+and fatigue bars and cost reductions, body-part damage multipliers, elemental balance, barrage
+hits, piercing projectiles, item drop chance, gore, extra light, thorns, projectile reflection,
+weapon missile and gunblade overrides, ally potion effects, mana-hit, fountain and the ICON_*
+HUD status overlays are also wired. Projectile triggers resolve their property through built-in
+action effects. Active potion and enchant buffs are tracked with their affix duration and
+merged into affix totals while active. Item fields other than actionEffect still need
+dedicated game hooks.
 
 ## rules/charactersheet.json (schema version 1)
 
@@ -524,12 +531,12 @@ dodge/jump/blockjump/dart brand cost fields, charge Melee_StaggerRatio, Melee_St
 and Melee_ShieldBreakerPoiseBonus, Bow_BowsUseChargeup and Bow_DamageRatio,
 stagger.Stagger_KnockbackRatio and sanctuary RedPotions, BluePotions, CreedItemOne through
 CreedItemFour and NPCSanctuaryMultiplier. charAffixes feed the affix runtime and the three
-multiplicative flags select the affix stacking mode. Pending hooks:
-skillTree.ClassSkillsGiveStats, BlockDamageAbsorbedByStamina, BlockStaminaDamageOverflowRatio,
-ShieldAddsDefense, BlockIsDirectional, ArmorBenefitsBlock, BlockStaminaRegenPause,
-Bow_ArrowDistanceRatio, Bow_BowAimDurationRatio, Melee_StaminaRatio, Stagger_DurationRatio,
-Stagger_BigHitPoiseRatio, Stagger_BigHitWeightRatio, stagger monster decay and duration
-rules and fall_DeathAltPain.
+multiplicative flags select the affix stacking mode. Also wired: skillTree.ClassSkillsGiveStats,
+BlockDamageAbsorbedByStamina, BlockStaminaDamageOverflowRatio, ShieldAddsDefense,
+BlockIsDirectional, ArmorBenefitsBlock, BlockStaminaRegenPause, Bow_ArrowDistanceRatio,
+Bow_BowAimDurationRatio, Melee_StaminaRatio, Stagger_DurationRatio, Stagger_BigHitPoiseRatio,
+Stagger_BigHitWeightRatio, stagger monster decay and duration rules and fall_DeathAltPain
+(used with ON_FALL_NO_DEATH).
 
 ## rules/globals.json (schema version 1)
 
@@ -557,10 +564,13 @@ poise, UseEnemyEvade and MaxEvadeChance, damageRules UsePlayerWeaponVariance (±
 assumption), UseEnemyDamageVariance and EnemyAtkVariance_Val, defiledFlaskRules
 DefiledBonusDamageRatio and DefiledResistFactor, fireDamageRules FireBurstDamRatio_Val and
 FireDotRatio_Val, lightningDamageRules LitBurstDamRatio_Val, LitDotRatio_Val and
-LitDrainStaminaRatio_Val, poisonDamageRules.PoisonDotRatio_Val and staggerMonsterRules
-Stagger_EnemyPoiseBreakResetRatio and Stagger_EnemyKnockbackRatio. Pending hooks:
-BuffsIgnoreBlock, poison buildup/burst/duration, fire duration and bonus wounds, lightning
-duration, arcane damage rules and stagger monster reset decay time and duration ratio.
+LitDrainStaminaRatio_Val, poisonDamageRules.PoisonDotRatio_Val,
+PoisonBaseBuildup_Val, PoisonBurstDamRatio_Val and PoisonDuration_Val, fireDamageRules
+FireDotDuration_Val and FireBonusWoundsRatio_Val, lightningDamageRules LitDotDuration_Val,
+arcaneDamageRules ArcaneBurstDamRatio, ArcaneDotRatio, ArcaneDotDuration and
+ArcaneAddFatigueRatio, damageRules.BuffsIgnoreBlock and staggerMonsterRules
+Stagger_EnemyPoiseBreakResetRatio, Stagger_EnemyKnockbackRatio, Stagger_EnemyPoiseResetDecayTime
+and Stagger_EnemyDurationRatio.
 
 ## rules/hitstable.json (schema version 1)
 
