@@ -40,10 +40,8 @@ pub mod texture_editor;
 pub mod theme;
 pub mod weapon_classes;
 
-use crate::app::ResalinatedApp;
+use crate::app::{ResalinatedApp, edition_for, window_title};
 use crate::config::ResalinatedConfig;
-#[cfg(not(debug_assertions))]
-use hide_console::hide_console;
 use sas_parser::{Edition, detect_game_folder};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -289,8 +287,11 @@ fn apply_steam_deck_dpi_workaround() {
 
 /// Run a Resalinated edition. The edition decides the default supported game and config folder.
 pub fn run(edition: Edition) -> eframe::Result<()> {
-    #[cfg(not(debug_assertions))]
-    hide_console();
+    sas_ui::attach_parent_console();
+    sas_ui::install_crash_log(
+        log_dir(),
+        format!("{} Resalinated {}", edition.short_label(), env!("CARGO_PKG_VERSION")),
+    );
 
     unsafe {
         std::env::set_var("SAS_EDITION", edition.short_label());
@@ -327,9 +328,11 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
 
     let mut config = ResalinatedConfig::load(edition);
     let mut startup_error = None;
+    let mut folder_game = None;
     if let Some(folder) = startup.game_folder.clone() {
         if let Some(game) = detect_game_folder(&folder) {
             config.set_game_path(game, folder);
+            folder_game = Some(game);
         } else {
             startup_error = Some(format!(
                 "Not a Salt and Sanctuary or Salt and Sacrifice game folder: {}",
@@ -337,11 +340,12 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
             ));
         }
     }
-    let mut builder = egui::ViewportBuilder::default().with_title(format!(
-        "{} Resalinated (v{})",
-        edition.short_label(),
-        env!("CARGO_PKG_VERSION")
-    ));
+    // A game folder on the command line names the game, so it skips the picker and the remembered game.
+    let pick_game = config.pick_game_on_startup && folder_game.is_none();
+    let remembered = if pick_game { None } else { config.startup_game() };
+    let start_edition = folder_game.or(remembered).map(edition_for).unwrap_or(edition);
+
+    let mut builder = egui::ViewportBuilder::default().with_title(window_title(start_edition));
     if config.save_window_position {
         if let Some([x, y]) = config.window_pos {
             builder = builder.with_position(egui::pos2(x, y));
@@ -384,30 +388,46 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
         Edition::Sas2 => "SaS2 Resalinated",
     };
     let import_path = startup.import;
-    eframe::run_native(
+    let result = eframe::run_native(
         app_name,
         options,
         Box::new(move |_cc| {
-            let mut app = ResalinatedApp::with_config(config, edition);
+            let mut app = ResalinatedApp::with_config(config, start_edition);
             if let Some(error) = startup_error {
                 app.error_message = Some(error);
             }
-            if let Some(path) = import_path {
-                match import_startup_path(&mut app, &path) {
-                    Ok(message) => {
-                        app.active_tab = crate::tabs::Tab::Manager;
-                        app.error_message = None;
-                        eprintln!("{message}");
-                    }
-                    Err(error) => {
-                        eprintln!("Import failed: {error}");
-                        app.error_message = Some(error);
-                    }
-                }
+            if pick_game {
+                app.startup_picker = Some(false);
+                app.pending_import = import_path;
+            } else if let Some(path) = import_path {
+                run_startup_import(&mut app, &path);
             }
             Ok(Box::new(app))
         }),
-    )
+    );
+    // Release builds on Windows have no console, so keep a record of why the window never opened.
+    if let Err(error) = &result {
+        let _ = sas_ui::write_crash_log(&log_dir(), &format!("{app_name}\n{error}\n"));
+    }
+    result
+}
+
+fn log_dir() -> PathBuf {
+    ResalinatedConfig::root_dir().join("logs")
+}
+
+fn run_startup_import(app: &mut ResalinatedApp, path: &std::path::Path) {
+    match import_startup_path(app, path) {
+        Ok(message) => {
+            app.active_tab = crate::tabs::Tab::Manager;
+            app.error_message = None;
+            eprintln!("{message}");
+        }
+        Err(error) => {
+            eprintln!("Import failed: {error}");
+            app.error_message = Some(error);
+        }
+    }
 }
 
 #[cfg(test)]

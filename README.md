@@ -307,7 +307,11 @@ when building a standalone checkout.
     ./target/release/sas1-resalinated
     ./target/release/sas2-resalinated
 
-Choose the game folder in Settings. Apply writes loader overrides; the game reads them at startup
+Choose the game folders in the Game Paths menu, which shows the current path under each button.
+The same menu switches between the two games and has "Pick game on startup", which asks which
+game to edit when the app starts. Ticking "Remember" there always starts that game and turns the
+question off. `--game-folder` skips it and opens that folder's game.
+Apply writes loader overrides; the game reads them at startup
 or when it returns to the main menu. Restart the game or return to the main menu after Apply.
 
 CLI options:
@@ -319,6 +323,12 @@ CLI options:
 - `--help` prints usage.
 
 ## Notes
+
+- Windows release builds open no console. Output still reaches the terminal when the app is
+  started from one.
+- Crash logs are written to the `logs` folder in the config folder, and only the newest three are
+  kept.
+- UI Theme has a Node Editor tab, which follows the UI theme unless you turn that off.
 
 - SaS1 loot and monster catalogs are written in the same binary layout the game reads.
 - Moving a SaS1 loot item between categories resizes its value and upgrade path arrays to the

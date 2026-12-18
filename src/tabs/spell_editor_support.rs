@@ -1,6 +1,6 @@
 //! Theme palette and undo history helpers for the spell script editor.
 
-use crate::config::NodeEditorTheme;
+use crate::theme::Theme;
 use crate::script::graph::GraphScript;
 use eframe::egui::{Color32, Style, Visuals};
 use std::sync::Arc;
@@ -122,12 +122,10 @@ pub struct EditorVisuals {
     pub style: Arc<Style>,
 }
 
-pub fn editor_visuals(base_style: &Style, mode: NodeEditorTheme) -> EditorVisuals {
+pub fn editor_visuals(base_style: &Style, theme: Option<&Theme>) -> EditorVisuals {
     let mut style = base_style.clone();
-    match mode {
-        NodeEditorTheme::FollowUi => {}
-        NodeEditorTheme::Dark => style.visuals = Visuals::dark(),
-        NodeEditorTheme::Light => style.visuals = Visuals::light(),
+    if let Some(theme) = theme {
+        style.visuals = theme.to_visuals();
     }
     let palette = NodePalette::for_visuals(&style.visuals);
     EditorVisuals {

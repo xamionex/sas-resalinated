@@ -12,24 +12,6 @@ pub enum NodeEditorTheme {
     Light,
 }
 
-impl NodeEditorTheme {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::FollowUi => "Follow UI Theme",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-        }
-    }
-
-    pub fn effective_dark(self, ui_dark: bool) -> bool {
-        match self {
-            Self::FollowUi => ui_dark,
-            Self::Dark => true,
-            Self::Light => false,
-        }
-    }
-}
-
 pub fn default_spell_editor_history_limit() -> usize {
     100
 }
@@ -151,9 +133,21 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub theme: Option<crate::theme::Theme>,
 
-    /// Script editor theme. FollowUi tracks the UI theme unless overridden.
-    #[serde(default)]
+    /// Node Editor theme from older configs. Moved into `node_editor_theme` on load.
+    #[serde(default, skip_serializing)]
     pub spell_editor_theme: NodeEditorTheme,
+
+    /// Node Editor theme. None follows the UI theme.
+    #[serde(default)]
+    pub node_editor_theme: Option<crate::theme::Theme>,
+
+    /// Ask which game to edit at startup.
+    #[serde(default)]
+    pub pick_game_on_startup: bool,
+
+    /// Game remembered by the startup picker, "sas1" or "sas2".
+    #[serde(default)]
+    pub startup_game: Option<String>,
 
     /// Maximum number of undo steps kept by the script editor.
     #[serde(default = "default_spell_editor_history_limit")]
@@ -196,6 +190,9 @@ impl Default for ResalinatedConfig {
             show_unused_language_slots: false,
             theme: None,
             spell_editor_theme: NodeEditorTheme::FollowUi,
+            node_editor_theme: None,
+            pick_game_on_startup: false,
+            startup_game: None,
             spell_editor_history_limit: default_spell_editor_history_limit(),
         }
     }
@@ -295,7 +292,26 @@ impl ResalinatedConfig {
             Self::merge_legacy_configs(root, config_root, existing.as_ref())
         };
         Self::fill_missing_game_paths(&mut cfg, config_root);
+        cfg.migrate_node_editor_theme();
         cfg
+    }
+
+    fn migrate_node_editor_theme(&mut self) {
+        let legacy = std::mem::take(&mut self.spell_editor_theme);
+        if self.node_editor_theme.is_none() {
+            self.node_editor_theme = match legacy {
+                NodeEditorTheme::FollowUi => None,
+                NodeEditorTheme::Dark => Some(crate::theme::Theme::dark()),
+                NodeEditorTheme::Light => Some(crate::theme::Theme::light()),
+            };
+        }
+    }
+
+    pub fn startup_game(&self) -> Option<Game> {
+        let saved = self.startup_game.as_deref()?;
+        [Game::Sas1, Game::Sas2]
+            .into_iter()
+            .find(|game| Self::game_folder(*game) == saved)
     }
 
     fn fill_missing_game_paths(&mut self, config_root: &Path) {
@@ -507,6 +523,19 @@ fn collect_legacy_files(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_node_editor_theme_becomes_a_full_theme() {
+        let mut config: ResalinatedConfig =
+            serde_json::from_str(r#"{"spell_editor_theme":"light"}"#).unwrap();
+        config.migrate_node_editor_theme();
+        assert_eq!(config.node_editor_theme, Some(crate::theme::Theme::light()));
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(!json.contains("spell_editor_theme"));
+        let mut again: ResalinatedConfig = serde_json::from_str(&json).unwrap();
+        again.migrate_node_editor_theme();
+        assert_eq!(again.node_editor_theme, config.node_editor_theme);
+    }
 
     #[test]
     fn use_dropdown_tabs_defaults_on_and_round_trips() {

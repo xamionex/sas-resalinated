@@ -2,7 +2,7 @@
 
 use super::ResalinatedApp;
 use crate::config::{
-    NodeEditorTheme, default_category_font_size, default_drag_sensitivity, default_grid_font_size,
+    default_category_font_size, default_drag_sensitivity, default_grid_font_size,
     default_item_icon_size, default_sidebar_font_size, default_tabs_font_size,
 };
 use eframe::egui;
@@ -71,25 +71,6 @@ impl ResalinatedApp {
     }
 
     fn general_settings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Game Folder");
-        let game = self.active_game.unwrap_or(self.edition.default_game());
-        match self.config.game_path(game) {
-            Some(path) => {
-                ui.label(format!("{}: {}", game.label(), path.display()));
-            }
-            None => {
-                ui.colored_label(egui::Color32::YELLOW, format!("{}: not set", game.label()));
-            }
-        }
-        if ui
-            .button("Set Game Folder")
-            .on_hover_text("Both games can be edited in either edition. The edition only decides which game starts first.")
-            .clicked()
-        {
-            self.choose_game_folder();
-        }
-
-        ui.separator();
         ui.heading("Window");
         let mut changed = ui
             .checkbox(
@@ -227,27 +208,6 @@ impl ResalinatedApp {
             )
             .changed();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Node Editor theme:");
-            egui::ComboBox::from_id_salt("config_node_editor_theme")
-                .selected_text(self.config.spell_editor_theme.label())
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    for theme in [
-                        NodeEditorTheme::FollowUi,
-                        NodeEditorTheme::Dark,
-                        NodeEditorTheme::Light,
-                    ] {
-                        changed |= ui
-                            .selectable_value(
-                                &mut self.config.spell_editor_theme,
-                                theme,
-                                theme.label(),
-                            )
-                            .changed();
-                    }
-                });
-        });
         self.save_settings_if(changed);
     }
 

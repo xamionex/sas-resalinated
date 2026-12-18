@@ -25,7 +25,9 @@ use sas_parser::{Edition, Game, detect_game_folder};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+mod game_menu;
 mod settings;
+pub use game_menu::{edition_for, window_title};
 pub use settings::SettingsTab;
 
 /// Serialize a loot catalog excluding the named (disabled) items, reindexing afterwards.
@@ -269,6 +271,13 @@ pub struct ResalinatedApp {
     pub monster_texture_cache: MonsterTextureCache,
     pub settings_open: bool,
     pub settings_tab: SettingsTab,
+    /// Game waiting for the switch confirmation.
+    pub pending_game_switch: Option<Game>,
+    /// State of the Remember checkbox while the startup game picker is open.
+    pub startup_picker: Option<bool>,
+    /// `--import` path that waits for the startup game picker.
+    pub pending_import: Option<PathBuf>,
+    pub node_theme_editor: crate::theme::ThemeEditorState,
 
     // UI theme (Settings -> UI Theme)
     pub theme: crate::theme::Theme,
@@ -474,6 +483,10 @@ impl ResalinatedApp {
             monster_texture_cache: MonsterTextureCache::new(),
             settings_open: false,
             settings_tab: SettingsTab::default(),
+            pending_game_switch: None,
+            startup_picker: None,
+            pending_import: None,
+            node_theme_editor: Default::default(),
 
             theme,
             theme_customized,
@@ -4129,12 +4142,20 @@ impl ResalinatedApp {
             return;
         }
 
-        let response = crate::theme::show_theme_window(
+        let (response, node_changed) = crate::theme::show_theme_window_with_extra(
             ctx,
             &mut self.theme_window_open,
             &mut self.theme,
             &mut self.theme_editor,
+            crate::theme::ExtraTheme {
+                label: "Node Editor",
+                theme: &mut self.config.node_editor_theme,
+                state: &mut self.node_theme_editor,
+            },
         );
+        if node_changed {
+            self.config_save_timer = 0.1;
+        }
         if response.reset_default {
             self.theme_customized = false;
             self.config.theme = None;
@@ -4249,6 +4270,8 @@ impl eframe::App for ResalinatedApp {
             self.theme = crate::theme::Theme::from_visuals(&ui.style().visuals);
         }
 
+        self.show_game_dialogs(ui.ctx());
+        let ctx = ui.ctx();
         self.update_runtime(ctx);
         self.update_window_state(ctx);
 
@@ -4272,10 +4295,6 @@ impl eframe::App for ResalinatedApp {
             // Menu bar
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("Set Game Folder").clicked() {
-                        self.choose_game_folder();
-                        ui.close();
-                    }
                     if ui.button("Open Presets Folder").clicked() {
                         let presets_dir = self.preset_manager.presets_dir();  // expose via a public getter
                         if let Err(e) = open::that(&presets_dir) {
@@ -4293,6 +4312,7 @@ impl eframe::App for ResalinatedApp {
                         ui.close();
                     }
                 });
+                ui.menu_button("Game Paths", |ui| self.game_paths_menu(ui));
             });
 
             self.show_settings_window(ui.ctx());

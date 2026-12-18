@@ -3244,7 +3244,7 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
     app.spell_editor
         .history
         .set_limit(app.config.spell_editor_history_limit);
-    let editor_theme = editor_visuals(&ctx.global_style(), app.config.spell_editor_theme);
+    let editor_theme = editor_visuals(&ctx.global_style(), app.config.node_editor_theme.as_ref());
 
     let screen = ctx.content_rect();
     let mut changed = false;
