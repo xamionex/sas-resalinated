@@ -151,7 +151,7 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub theme: Option<crate::theme::Theme>,
 
-    /// Script editor theme. FollowUi tracks the Configure UI theme unless overridden.
+    /// Script editor theme. FollowUi tracks the UI theme unless overridden.
     #[serde(default)]
     pub spell_editor_theme: NodeEditorTheme,
 

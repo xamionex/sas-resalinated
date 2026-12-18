@@ -103,7 +103,7 @@ Salt and Sanctuary ships two data sets. Enhanced is the current mode added in pa
 has the rebalanced stats, new items and every later balance change. Classic is the legacy
 pre-patch balance, kept only for old characters.
 
-The editor opens Enhanced by default. Settings -> Configure UI has a "Show the Classic/Enhanced
+The editor opens Enhanced by default. Settings -> Configure -> General has a "Show the Classic/Enhanced
 switch" option (off by default) that adds the switch to the Salt and Sanctuary tab bar. If an old
 install has no Enhanced files, the editor falls back to Classic automatically.
 
@@ -277,10 +277,10 @@ and Monsters tabs provide the same add, clone, delete, reset-to-vanilla, multi-e
 show-modified workflow as Salt and Sacrifice.
 
 Language selectors use short labels (EN, RU, and so on) and hide unused slots by default. Settings
--> Configure UI has a "Show unused language slots" option to reveal every slot.
+-> Configure -> Display has a "Show unused language slots" option to reveal every slot.
 
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
-Configure UI) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
+Settings -> Configure -> Display) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
 Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Classes,
 Skill Tree, Character Sheet), Creatures (Monsters, Animations, Hazeburnt Spawns) and Combat
 (Spells, Projectiles, Hit Table, Globals). Each game lists only the tabs it has. Manager, Preset

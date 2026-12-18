@@ -1463,7 +1463,7 @@ fn show_reference_sidebar(ui: &mut Ui, state: &mut SpellEditorState) {
             for tip in [
                 "Drag from an output or input socket to link. Drop on empty canvas to add a linked node. Cancel an add prompt to restore a picked up link.",
                 "Ctrl + drag: knife tool cuts links crossed by the line. A short Ctrl + click does not cut.",
-                "Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes graph edits. Undo steps are set in Configure UI.",
+                "Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes graph edits. Undo steps are set in Settings -> Configure.",
                 "Shift + right drag between nodes: quick connect.",
                 "Middle mouse: pan. Wheel: zoom. Primary drag on empty canvas: box select.",
                 "Shift + drag selects multiple nodes. Shift+D duplicates. Delete removes selected items or links. Right click a link to delete it. Home frames all.",

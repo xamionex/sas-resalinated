@@ -4,11 +4,7 @@ use crate::catalog::{
     load_texture_catalog,
 };
 use crate::charm_boost::CharmBoostRange;
-use crate::config::{
-    ResalinatedConfig, default_category_font_size, default_drag_sensitivity,
-    default_grid_font_size, default_item_icon_size, default_sidebar_font_size,
-    default_tabs_font_size,
-};
+use crate::config::ResalinatedConfig;
 use crate::magic_slot::MagicSlotOverrides;
 use crate::preset::{PresetManager, PresetMeta, guid_folder_name};
 use crate::tabs::{
@@ -28,6 +24,9 @@ use sas_parser::xtexture::MasterTextures;
 use sas_parser::{Edition, Game, detect_game_folder};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+mod settings;
+pub use settings::SettingsTab;
 
 /// Serialize a loot catalog excluding the named (disabled) items, reindexing afterwards.
 fn loot_bytes_excluding(cat: &LootCatalog, disabled: &HashSet<String>) -> Result<Vec<u8>, String> {
@@ -269,6 +268,7 @@ pub struct ResalinatedApp {
     pub projectile_icons: Option<crate::projectile_icons::ProjectileIcons>,
     pub monster_texture_cache: MonsterTextureCache,
     pub settings_open: bool,
+    pub settings_tab: SettingsTab,
 
     // UI theme (Settings -> UI Theme)
     pub theme: crate::theme::Theme,
@@ -473,6 +473,7 @@ impl ResalinatedApp {
             projectile_icons: None,
             monster_texture_cache: MonsterTextureCache::new(),
             settings_open: false,
+            settings_tab: SettingsTab::default(),
 
             theme,
             theme_customized,
@@ -4123,339 +4124,6 @@ impl ResalinatedApp {
         self.active_tab = Tab::PresetInfo;
     }
 
-    pub fn show_settings_window(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
-            return;
-        }
-
-        let mut is_open = self.settings_open;
-
-        egui::Window::new("Configure UI")
-            .open(&mut is_open)
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.vertical(|ui| {
-                    ui.heading("Game Folder");
-                    let settings_game =
-                        self.active_game.unwrap_or(self.edition.default_game());
-                    match self.config.game_path(settings_game) {
-                        Some(path) => {
-                            ui.label(format!(
-                                "{}: {}",
-                                settings_game.label(),
-                                path.display()
-                            ));
-                        }
-                        None => {
-                            ui.colored_label(
-                                egui::Color32::YELLOW,
-                                format!("{}: not set", settings_game.label()),
-                            );
-                        }
-                    };
-                    if ui.button("Set Game Folder").clicked() {
-                        self.choose_game_folder();
-                    }
-                    ui.label("Both games can be edited in either edition. The edition only decides which game starts first.");
-                    ui.separator();
-                    ui.heading("Salt and Sanctuary Mode");
-                    ui.label("Salt and Sanctuary ships two data sets. Enhanced is the current mode added in patch 1.0.1.0: it has the rebalanced stats, new items and every later balance change. Classic is the legacy pre-patch balance, kept only for old characters.");
-                    ui.label("The editor opens Enhanced by default. Enable this to show the Classic/Enhanced switch in the Salt and Sanctuary tab bar.");
-                    let mut show_classic = self.config.sas1_show_classic_toggle;
-                    if ui
-                        .checkbox(&mut show_classic, "Show the Classic/Enhanced switch")
-                        .changed()
-                    {
-                        self.config.sas1_show_classic_toggle = show_classic;
-                        self.config_save_timer = 0.1;
-                        if !show_classic && self.sas1.classic && self.sas1.root.is_some() {
-                            self.switch_sas1_classic(false);
-                        }
-                    }
-                    if ui
-                        .checkbox(
-                            &mut self.config.show_unused_language_slots,
-                            "Show unused language slots in localization selectors",
-                        )
-                        .on_hover_text(
-                            "SaS2 stores 20 title slots but only the first 12 are real languages. Leave this off to see only the named languages.",
-                        )
-                        .changed()
-                    {
-                        self.config_save_timer = 0.1;
-                    }
-                    ui.separator();
-                    ui.heading("Script Editor");
-                    ui.horizontal(|ui| {
-                        ui.label("Node Editor theme:");
-                        egui::ComboBox::from_id_salt("config_node_editor_theme")
-                            .selected_text(self.config.spell_editor_theme.label())
-                            .width(160.0)
-                            .show_ui(ui, |ui| {
-                                for theme in [
-                                    crate::config::NodeEditorTheme::FollowUi,
-                                    crate::config::NodeEditorTheme::Dark,
-                                    crate::config::NodeEditorTheme::Light,
-                                ] {
-                                    if ui
-                                        .selectable_label(
-                                            self.config.spell_editor_theme == theme,
-                                            theme.label(),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.config.spell_editor_theme = theme;
-                                        self.config_save_timer = 0.1;
-                                    }
-                                }
-                            });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Undo history steps:");
-                        let mut limit = self.config.spell_editor_history_limit;
-                        if ui
-                            .add(egui::DragValue::new(&mut limit).range(1..=1000))
-                            .changed()
-                        {
-                            self.config.spell_editor_history_limit = limit.clamp(1, 1000);
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-                    ui.separator();
-                    ui.heading("Item Display Settings");
-
-                    ui.horizontal(|ui| {
-                        ui.label("Item Icon Size:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.item_icon_size)
-                                    .range(32.0..=128.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("px"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.item_icon_size = default_item_icon_size();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Grid Font Size:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.grid_font_size)
-                                    .range(6.0..=24.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("pt"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.grid_font_size = default_grid_font_size();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Sidebar Font Size:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.sidebar_font_size)
-                                    .range(6.0..=24.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("pt"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.sidebar_font_size = default_sidebar_font_size();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Tabs Font Size:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.tabs_font_size)
-                                    .range(6.0..=24.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("pt"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.tabs_font_size = default_tabs_font_size();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    let mut use_dropdown_tabs = self.config.use_dropdown_tabs;
-                    if ui
-                        .checkbox(&mut use_dropdown_tabs, "Use dropdown tabs")
-                        .changed()
-                    {
-                        self.config.use_dropdown_tabs = use_dropdown_tabs;
-                        self.config_save_timer = 0.1;
-                    }
-                    ui.label("Groups Equipment (Items, Talisman Boosts, Artifact Boosts) and Characters (Monsters, Animations, Character Classes, Hazeburnt Spawns) into hover or click dropdowns. Turn off to show every tab inline wrapping in the same order.");
-
-                    ui.horizontal(|ui| {
-                        ui.label("Category Font Size:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.category_font_size)
-                                    .range(6.0..=24.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("pt"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.category_font_size = default_category_font_size();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Drag Value Sensitivity:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.drag_value_sensitivity)
-                                    .range(0.005..=1.0)
-                                    .speed(0.025)
-                                    .suffix("x"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.config.drag_value_sensitivity = default_drag_sensitivity();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Test Drag Value Sensitivity:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.config.dummy_drag_value)
-                                    .range(0.0..=1000.0)
-                                    .speed(self.config.drag_value_sensitivity)
-                                    .suffix("x"),
-                            )
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-
-                    ui.separator();
-                    ui.heading("Items");
-                    if ui
-                        .checkbox(
-                            &mut self.config.auto_type_fields,
-                            "Auto-fill fields by item type (new items / type changes)",
-                        )
-                        .on_hover_text(
-                            "New items and items whose type changes get that type's field set, \
-                             copied from a vanilla item of the type (existing field values kept).",
-                        )
-                        .changed()
-                    {
-                        self.config_save_timer = 0.1;
-                    }
-
-                    ui.separator();
-                    ui.heading("Window");
-                    if ui
-                        .checkbox(
-                            &mut self.config.save_window_position,
-                            "Save window position",
-                        )
-                        .changed()
-                    {
-                        self.config_save_timer = 0.1;
-                    }
-                    if ui
-                        .checkbox(
-                            &mut self.config.force_x11,
-                            "Force XWayland on Wayland (window position)",
-                        )
-                        .on_hover_text(
-                            "Native Wayland cannot query the window position in the current UI \
-                             library. Enable this to run the app through XWayland so the saved \
-                             window position can be restored. May affect fractional scaling.",
-                        )
-                        .changed()
-                    {
-                        self.config_save_timer = 0.1;
-                    }
-                    #[cfg(target_os = "linux")]
-                    if self.config.save_window_position
-                        && self.config.force_x11
-                        && std::env::var("WAYLAND_DISPLAY").is_ok()
-                        && std::env::var("DISPLAY").is_err()
-                    {
-                        ui.colored_label(
-                            egui::Color32::YELLOW,
-                            "XWayland is not available. Disable Force XWayland or install XWayland.",
-                        );
-                    }
-                    if ui
-                        .checkbox(
-                            &mut self.config.save_window_state,
-                            "Save window state (maximized)",
-                        )
-                        .changed()
-                    {
-                        self.config_save_timer = 0.1;
-                    }
-
-                    ui.separator();
-                    ui.heading("Textures");
-                    ui.label("External image editor (blank = OS default):");
-                    ui.horizontal(|ui| {
-                        if ui
-                            .text_edit_singleline(&mut self.config.external_image_editor)
-                            .changed()
-                        {
-                            self.config_save_timer = 0.1;
-                        }
-                        if ui.button("Browse").clicked() {
-                            if let Some(path) = FileDialog::new().pick_file() {
-                                self.config.external_image_editor =
-                                    path.to_string_lossy().into_owned();
-                                self.config_save_timer = 0.1;
-                            }
-                        }
-                        if ui.button("Clear").clicked() {
-                            self.config.external_image_editor.clear();
-                            self.config_save_timer = 0.1;
-                        }
-                    });
-                });
-            });
-
-        self.settings_open = is_open;
-    }
-
     pub fn show_theme_window(&mut self, ctx: &egui::Context) {
         if !self.theme_window_open {
             return;
@@ -4616,7 +4284,7 @@ impl eframe::App for ResalinatedApp {
                     }
                 });
                 ui.menu_button("Settings", |ui| {
-                    if ui.button("Configure UI").clicked() {
+                    if ui.button("Configure").clicked() {
                         self.settings_open = true;
                         ui.close();
                     }
