@@ -4755,6 +4755,13 @@ mod tests {
     use sas_parser::sas1::catalog::{LOOT_CATEGORIES, LootCategory, LootDef as Sas1LootDef};
     use sas_parser::sas1::dialog::{DialogCatalog, DialogNode, NpcDialog};
 
+    /// Enable a preset below the ones already enabled, so later calls win the merge.
+    fn enable_at_bottom(app: &mut ResalinatedApp, folder_name: &str) {
+        app.preset_manager.enable_preset(folder_name);
+        let bottom = app.preset_manager.enabled_presets().len() - 1;
+        app.preset_manager.move_preset(0, bottom);
+    }
+
     #[test]
     fn sas1_preset_round_trip_and_apply() {
         let dir = std::env::temp_dir().join(format!("sas1-app-{}", std::process::id()));
@@ -5060,7 +5067,7 @@ mod tests {
         )
         .unwrap();
 
-        app.preset_manager.enable_preset("Test");
+        enable_at_bottom(&mut app, "Test");
         app.apply_enabled_presets();
         assert!(
             app.error_message.is_none(),
@@ -5270,7 +5277,7 @@ mod tests {
                     &serde_json::to_vec(&scripts).unwrap(),
                 )
                 .unwrap();
-            app.preset_manager.enable_preset(folder);
+            enable_at_bottom(&mut app, folder);
         }
 
         let (defs, scripts) = app.merged_spell_sidecars().unwrap();
@@ -5347,7 +5354,7 @@ mod tests {
                 &serde_json::to_vec(&textures).unwrap(),
             )
             .unwrap();
-        app.preset_manager.enable_preset("P1");
+        enable_at_bottom(&mut app, "P1");
 
         let mut disabled_assets = crate::spell_assets::SpellAssetsFile::default();
         disabled_assets.sheets.insert("disabled".into(), crate::spell_assets::SpellSheet::default());
@@ -5603,7 +5610,7 @@ mod tests {
                     &serde_json::to_vec(item_ext_json).unwrap(),
                 )
                 .unwrap();
-            app.preset_manager.enable_preset(folder);
+            enable_at_bottom(&mut app, folder);
         }
 
         let creeds = app.merged_creed_items().unwrap();
@@ -5748,11 +5755,11 @@ mod tests {
         app.preset_manager
             .save_preset_file("P1", "randomizer.json", &serde_json::to_vec(&p1).unwrap())
             .unwrap();
-        app.preset_manager.enable_preset("P1");
+        enable_at_bottom(&mut app, "P1");
         app.preset_manager
             .save_preset_file("P2", "randomizer.json", &serde_json::to_vec(&p2).unwrap())
             .unwrap();
-        app.preset_manager.enable_preset("P2");
+        enable_at_bottom(&mut app, "P2");
         app.preset_manager
             .save_preset_file("P3", "item_ext.json", &serde_json::to_vec(&serde_json::json!({"schema_version":1,"items":{"sword":{}}})).unwrap())
             .unwrap();

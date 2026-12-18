@@ -526,10 +526,10 @@ impl PresetManager {
         &self.enabled_presets
     }
 
-    /// Move a preset from available to enabled.
+    /// Move a preset from available to the top of the enabled list.
     pub fn enable_preset(&mut self, folder_name: &str) {
         if !self.enabled_presets.contains(&folder_name.to_string()) {
-            self.enabled_presets.push(folder_name.to_string());
+            self.enabled_presets.insert(0, folder_name.to_string());
             self.save_enabled_presets();
         }
     }
@@ -658,10 +658,10 @@ impl PresetManager {
                         .position(|entry| entry == &folder_name)
                     {
                         self.enabled_presets[position] = guid.clone();
-                    } else if !self.enabled_presets.contains(&guid) {
-                        self.enabled_presets.push(guid);
+                        self.save_enabled_presets();
+                    } else {
+                        self.enable_preset(&guid);
                     }
-                    self.save_enabled_presets();
                 }
             }
         }
@@ -872,25 +872,25 @@ mod tests {
         first.enable_preset("A");
         first.enable_preset("B");
         first.enable_preset("C");
-        assert_eq!(first.enabled_presets, vec!["A", "B", "C"]);
+        assert_eq!(first.enabled_presets, vec!["C", "B", "A"]);
         let sidecar = presets.join("enabled.json");
         let sidecar_order: Vec<String> =
             serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
-        assert_eq!(sidecar_order, vec!["A", "B", "C"]);
+        assert_eq!(sidecar_order, vec!["C", "B", "A"]);
         let cfg_text = fs::read_to_string(&cfg).unwrap();
-        assert!(cfg_text.contains("enabledPresets = A, B, C"));
+        assert!(cfg_text.contains("enabledPresets = C, B, A"));
 
         let mut restarted = manager(Game::Sas2, presets.clone(), Some(cfg.clone()));
         restarted.refresh();
-        assert_eq!(restarted.enabled_presets, vec!["A", "B", "C"]);
+        assert_eq!(restarted.enabled_presets, vec!["C", "B", "A"]);
 
         // An external cfg change must not override the editor-owned order, and the editor
         // mirrors its order back into the cfg so the loader stays in sync.
-        fs::write(&cfg, "[General]\nenabledPresets = C, B, A\n").unwrap();
+        fs::write(&cfg, "[General]\nenabledPresets = A, B, C\n").unwrap();
         restarted.refresh();
-        assert_eq!(restarted.enabled_presets, vec!["A", "B", "C"]);
+        assert_eq!(restarted.enabled_presets, vec!["C", "B", "A"]);
         let cfg_text = fs::read_to_string(&cfg).unwrap();
-        assert_eq!(cfg_text, "[General]\nenabledPresets = A, B, C\n");
+        assert_eq!(cfg_text, "[General]\nenabledPresets = C, B, A\n");
 
         // First run with no sidecar migrates the current cfg order once.
         fs::remove_file(&sidecar).unwrap();
