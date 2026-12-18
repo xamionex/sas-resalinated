@@ -400,8 +400,19 @@ impl Sas1State {
             ui.separator();
             ui.label("Tool:");
             ui.selectable_value(&mut editor.tool, MapTool::Select, "Select");
-            ui.selectable_value(&mut editor.tool, MapTool::Collision, "Collision");
-            ui.selectable_value(&mut editor.tool, MapTool::Area, "Area");
+            // Picking a paint tool also shows its grid, so strokes are visible.
+            if ui
+                .selectable_value(&mut editor.tool, MapTool::Collision, "Collision")
+                .clicked()
+            {
+                editor.overlay = MapOverlay::Collision;
+            }
+            if ui
+                .selectable_value(&mut editor.tool, MapTool::Area, "Area")
+                .clicked()
+            {
+                editor.overlay = MapOverlay::Area;
+            }
             ui.separator();
             ui.label("Overlay:");
             egui::ComboBox::from_id_salt("sas1_map_overlay")
@@ -718,9 +729,9 @@ impl Sas1State {
         ui.heading("Monster palette");
         ui.horizontal(|ui| {
             ui.label("Search:");
-            ui.text_edit_singleline(&mut editor.palette_search);
+            ui.text_edit_singleline(&mut editor.monster_search);
         });
-        let needle = editor.palette_search.trim().to_lowercase();
+        let needle = editor.monster_search.trim().to_lowercase();
         let can = !editor.entity_monster.is_empty() && editor.recording.is_none();
         let has_selection = editor.selected.is_some();
         let mut place = false;
