@@ -13,6 +13,7 @@ pub mod item_ext;
 pub mod item_picker;
 pub mod items;
 pub mod manager;
+pub mod map;
 pub mod monster_grid;
 pub mod monsters;
 pub mod multisel;
@@ -44,6 +45,7 @@ pub enum Tab {
     Spells,
     CharClasses,
     SkillTree,
+    Map,
     Talismans,
     Artifacts,
     Projectiles,
@@ -70,6 +72,7 @@ impl Tab {
             Tab::Spells => "Spells",
             Tab::CharClasses => "CharClasses",
             Tab::SkillTree => "SkillTree",
+            Tab::Map => "Map",
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",
@@ -111,7 +114,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 20] = [
+const TAB_ENTRIES: [TabEntry; 21] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -165,6 +168,11 @@ const TAB_ENTRIES: [TabEntry; 20] = [
     TabEntry {
         tab: Tab::SkillTree,
         label: "Skill Tree",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::Map,
+        label: "Map",
         group: None,
     },
     TabEntry {
@@ -222,7 +230,12 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
         ),
         sas_parser::Game::Sas2 => !matches!(
             tab,
-            Tab::CreedItems | Tab::Helpers | Tab::Globals | Tab::HitTable | Tab::CharacterSheet
+            Tab::CreedItems
+                | Tab::Helpers
+                | Tab::Globals
+                | Tab::HitTable
+                | Tab::CharacterSheet
+                | Tab::Map
         ),
     }
 }
@@ -455,6 +468,7 @@ mod tests {
                 "Character Classes",
                 "Textures",
                 "Skill Tree",
+                "Map",
                 "Images",
                 "Shop",
                 "Spells",
@@ -517,6 +531,7 @@ mod tests {
                 "Characters: Monsters, Animations, Character Classes",
                 "Textures",
                 "Skill Tree",
+                "Map",
                 "Images",
                 "Shop",
                 "Spells",

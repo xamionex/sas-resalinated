@@ -19,6 +19,7 @@ pub mod hit_table_defaults;
 pub mod image_editor;
 pub mod item_ext;
 pub mod magic_slot;
+pub mod map_editor;
 pub mod preset;
 pub mod projectile_icons;
 pub mod sas1_resalinated;

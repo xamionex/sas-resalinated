@@ -214,6 +214,15 @@ layers in the trailing `imgs` block for both variants. SaS1Resalter captures bot
 `SkillTree.ReadTree` and swaps `SkillTree.imgs` on mode changes, so Enhanced and Classic
 background edits stay independent in game.
 
+## map/data/<variant>/fortress.zax (binary, SaS1)
+
+The Map tab stores the edited map in the preset assets as `map/data/enhanced/fortress.zax` or
+`map/data/classic/fortress.zax` and Apply copies it to the SaS1Resalter override root; a later
+enabled preset replaces an earlier one. The file uses the game's `.zax` layout (19 visual layers,
+entity layer 19, collision and area run-length grids, sequences, no flip byte). SaS1Resalter
+redirects `FileMgr.Open` for the map; if the override fails to load, the loader logs the error,
+reads the game map instead and skips that override until a new file is written.
+
 ## rules/charclass.json (schema version 1)
 
 Salt and Sanctuary starting class overrides keyed by the stable class key:

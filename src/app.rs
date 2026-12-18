@@ -2595,6 +2595,8 @@ impl ResalinatedApp {
             _ => Default::default(),
         };
         self.sas1.reload_skilltree(Some(skilltree_ext));
+        // The map reloads lazily from the new working assets when the Map tab opens.
+        self.sas1.map_editor = crate::map_editor::MapEditor::default();
         self.charclasses = crate::charclass::CharacterClassesFile::default();
         self.charclasses_ui = Default::default();
         if let Some(data) = self
@@ -2753,6 +2755,11 @@ impl ResalinatedApp {
         self.sas1
             .flush_skilltree_to_working()
             .map_err(|error| format!("Failed to save skill tree edits: {error}"))?;
+        let classic = self.sas1.classic;
+        self.sas1
+            .map_editor
+            .flush_to_working(classic)
+            .map_err(|error| format!("Failed to save map edits: {error}"))?;
         let skilltree_ext_bytes = self
             .sas1
             .skilltree
@@ -3060,6 +3067,21 @@ impl ResalinatedApp {
                 }
                 let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
                 let _ = crate::assets::copy_dir_all(&assets.join("skilltree"), &skill_dir);
+            }
+        }
+        // Maps deploy as whole files under map/data/<variant>/; a later preset replaces an
+        // earlier one.
+        if let Some(root) = self.sas1.root.clone() {
+            let loader = crate::sas1_resalinated::loader_root(&root);
+            let map_dir = loader.join("map");
+            crate::assets::remove_dir_if_exists(&map_dir);
+            let presets_dir = self.preset_manager.presets_dir().to_path_buf();
+            for folder_name in self.preset_manager.enabled_presets() {
+                if folder_name == "Vanilla (Base)" {
+                    continue;
+                }
+                let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
+                let _ = crate::assets::copy_dir_all(&assets.join("map"), &map_dir);
             }
         }
         let mut merged_skilltree_ext = crate::skilltree::SkillTreeExtFile::default();
@@ -4587,6 +4609,7 @@ impl eframe::App for ResalinatedApp {
                         | Tab::Spells
                         | Tab::CharClasses
                         | Tab::SkillTree
+                        | Tab::Map
                         | Tab::CreedItems
                         | Tab::Helpers
                         | Tab::Globals
@@ -4645,6 +4668,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::Spells => crate::tabs::spells::show(self, ui),
                     Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                     Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
+                    Tab::Map => self.sas1.show_map(ui, &sas1_ctx),
                     Tab::CreedItems => creed_items::show(self, ui),
                     Tab::Helpers => helpers::show(self, ui),
                     Tab::Globals => globals::show(self, ui),
@@ -4701,7 +4725,8 @@ impl eframe::App for ResalinatedApp {
                 | Tab::Helpers
                 | Tab::Globals
                 | Tab::HitTable
-                | Tab::CharacterSheet => {}
+                | Tab::CharacterSheet
+                | Tab::Map => {}
             }
             }
             self.show_sas1_mode_switch_popup(ui.ctx());

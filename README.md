@@ -65,6 +65,17 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   unique node name or by index and name for duplicates. Preset Info stores
   `skilltree/data/<variant>/skilltree.zsx` and `skilltree_ext.json`; Apply writes them under
   the SaS1Resalter override root.
+- Map: edits `map/data/<variant>/fortress.zax` (the only map the game loads). Canvas with pan,
+  wheel zoom, optional parallax preview, culled sprite drawing from the real sheets and a
+  collision or area overlay. Layers 0 to 18 hold sprite segs and layer 19 holds entities; click
+  selects on the selected layer, Ctrl+click picks from any visible layer, drag moves, right drag
+  rotates (Shift scales). Segs and entities can be placed from the sheet palette or monster list,
+  replaced, duplicated, deleted and reordered; sequence seg IDs follow deletes and reorders.
+  Collision and area brushes paint with a radius or a rectangle. Sequences can be renamed,
+  scripted, cleared and recorded as off/on node pairs. Maps can be resized, replaced by a blank
+  map or imported from a `.zax` file (for example the Sodium Enriched map). Undo/redo and a
+  validation panel cover sequence IDs, seg flag layouts and entity monster names. Preset Info
+  stores the map with the preset assets and Apply writes it under the SaS1Resalter override root.
 - Character Classes: edit the 8 starting classes and add new custom classes. SaS1 uses
   13-language titles, armor slots, two loadouts, 6 consumable slots, 6 incantation slots,
   4 ring slots, two starting skills and starting level. SaS2 uses 13-language titles, 11 gear
@@ -136,6 +147,8 @@ deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder
 
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
 systems have no equivalent in Salt and Sanctuary.
+
+Salt and Sanctuary only: Map, Creed Items, Helpers, Globals, Hit Table and Character Sheet.
 
 Both Character Classes editors load the deployed `rules/charclass.json` override when a game
 folder is opened, and the loads clear when the preset is loaded. Custom classes are appended

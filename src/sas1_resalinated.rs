@@ -232,6 +232,7 @@ pub struct Sas1State {
     pub anim_preview_handle: Option<TextureHandle>,
     pub anim_preview_bounds: Vec<sas_parser::sas1::sprite::FramePartBounds>,
     pub skilltree: crate::skilltree::SkillTreeEditor,
+    pub map_editor: crate::map_editor::MapEditor,
     pub choice_picker: crate::tabs::picker::ChoicePicker,
     pub icon_tile_picker: crate::tabs::picker::IconTilePicker,
 }
@@ -348,6 +349,7 @@ impl Default for Sas1State {
             anim_preview_handle: None,
             anim_preview_bounds: Vec::new(),
             skilltree: crate::skilltree::SkillTreeEditor::default(),
+            map_editor: crate::map_editor::MapEditor::default(),
             choice_picker: Default::default(),
             icon_tile_picker: Default::default(),
         }
@@ -955,6 +957,7 @@ impl Sas1State {
         self.texture_watch = None;
         self.scan_char_defs();
         self.reload_skilltree(None);
+        self.map_editor = crate::map_editor::MapEditor::default();
         self.status.clear();
         if let Some(error) = dialog_error {
             self.status = format!("Dialog: {error}");
