@@ -21,6 +21,9 @@ pub struct CharmBoostRange {
     pub static_boost: bool,
     #[serde(default)]
     pub static_value: f32,
+    /// Replaces the numeric range in the loader when set, see boost_expression.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expression: String,
 }
 
 impl Default for CharmBoostRange {
@@ -30,6 +33,7 @@ impl Default for CharmBoostRange {
             max: 1.0,
             static_boost: false,
             static_value: 1.0,
+            expression: String::new(),
         }
     }
 }
@@ -43,13 +47,15 @@ impl CharmBoostRange {
             max: v,
             static_boost: false,
             static_value: v,
+            expression: String::new(),
         }
     }
 
     /// Whether the config differs from the vanilla value.
     pub fn is_modified(&self, flag: i32) -> bool {
         let v = charm_boost_vanilla(flag);
-        (self.min - v).abs() > 0.0001
+        !self.expression.is_empty()
+            || (self.min - v).abs() > 0.0001
             || (self.max - v).abs() > 0.0001
             || self.static_boost
             || (self.static_value - v).abs() > 0.0001

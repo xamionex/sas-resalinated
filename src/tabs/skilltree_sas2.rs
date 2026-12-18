@@ -6,15 +6,17 @@ use crate::skilltree::{
 };
 use crate::skilltree_sas2::{
     LogosCell, SkillTreeSas2Editor, add_image, add_node, delete_image, disable_node,
-    duplicate_node, enable_node, move_image, set_node_parent, toggle_node_parent,
-    validate_catalog,
+    duplicate_node, enable_node, extension_key, is_stat_node, max_rank_override, move_image,
+    set_node_parent, toggle_node_parent, validate_catalog,
 };
+use crate::skilltree::move_ext_key;
 use eframe::egui;
 use egui::epaint::{Mesh, Vertex};
 use egui::{
     Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, Vec2,
     pos2, vec2,
 };
+use sas_parser::sas1::skilltree_ext::SkillTreeExtFile;
 use sas_parser::skilltree::{
     NODE_TYPE_COUNT, NODE_TYPE_NAMES, SkillImg, SkillNode, SkillTreeCatalog, node_type_name,
     skill_icon_index,
@@ -283,6 +285,8 @@ impl SkillTreeSas2Editor {
                 self.show_canvas(ui);
             });
 
+        self.show_localization_windows(ctx);
+
         if self.pending_undo {
             self.pending_undo = false;
             self.undo_history();
@@ -387,6 +391,26 @@ impl SkillTreeSas2Editor {
                 self.image_mode = !self.image_mode;
             }
             ui.checkbox(&mut self.show_incomplete, "Show incomplete");
+            if ui
+                .selectable_label(self.localization.table_open, "Localization table")
+                .on_hover_text("Edit all 13 languages of the selected node")
+                .clicked()
+            {
+                self.localization.table_open = !self.localization.table_open;
+            }
+            if ui
+                .selectable_label(self.localization.json_open, "Localization JSON...")
+                .on_hover_text("Import or export the 13-language text table for every node")
+                .clicked()
+            {
+                self.localization.json_open = !self.localization.json_open;
+                if self.localization.json_open
+                    && self.localization.text.is_empty()
+                    && let Ok(text) = self.export_localization()
+                {
+                    self.localization.text = text;
+                }
+            }
             ui.separator();
             if ui.button("Reload from disk").clicked()
                 && let Some(root) = self.root.clone()
@@ -791,6 +815,11 @@ impl SkillTreeSas2Editor {
         let mut parent_changes: Vec<(usize, i32)> = Vec::new();
         let mut frame_to = None;
         if let Some(index) = selected {
+            let key = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| extension_key(catalog, index));
+            let mut renamed = false;
             if let Some(catalog) = self.catalog.as_mut()
                 && let Some(node) = catalog.nodes.get_mut(index)
             {
@@ -802,6 +831,7 @@ impl SkillTreeSas2Editor {
                     ui.label("name");
                     if ui.text_edit_singleline(&mut node.name).changed() {
                         self.dirty = true;
+                        renamed = true;
                     }
                 });
                 ensure_language_vectors(node);
@@ -871,6 +901,11 @@ impl SkillTreeSas2Editor {
                             self.dirty = true;
                         }
                         ui.end_row();
+                        if is_stat_node(node) {
+                            ui.label("max rank");
+                            show_max_rank(ui, &mut self.ext, node, key.as_deref());
+                            ui.end_row();
+                        }
                         ui.label("x");
                         if ui
                             .add(egui::DragValue::new(&mut node.loc_x).speed(0.5))
@@ -924,6 +959,15 @@ impl SkillTreeSas2Editor {
                 if ui.button("Frame node").clicked() {
                     frame_to = Some((node.loc_x, node.loc_y));
                 }
+            }
+            if renamed
+                && let Some(old) = key
+                && let Some(new) = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|catalog| extension_key(catalog, index))
+            {
+                move_ext_key(&mut self.ext, &old, &new);
             }
             if let Some(catalog) = self.catalog.as_mut() {
                 for (slot, parent) in parent_changes {
@@ -1595,7 +1639,32 @@ impl SkillTreeSas2Editor {
     }
 }
 
-fn ensure_language_vectors(node: &mut SkillNode) {
+fn show_max_rank(ui: &mut Ui, ext: &mut SkillTreeExtFile, node: &SkillNode, key: Option<&str>) {
+    let Some(key) = key else {
+        return;
+    };
+    let current = max_rank_override(ext, node);
+    ui.horizontal(|ui| {
+        let mut set = current.is_some();
+        let toggled = ui
+            .checkbox(&mut set, "override")
+            .on_hover_text("The game allows 5 ranks. Ranks above value 1 per rank only add stats when the node value is 1 or less.")
+            .changed();
+        let mut rank = current.unwrap_or(5);
+        let dragged = set
+            && ui
+                .add(egui::DragValue::new(&mut rank).range(1..=99))
+                .changed();
+        if toggled && !set {
+            ext.nodes.remove(key);
+            ext.nodes.remove(&node.name);
+        } else if set && (toggled || dragged) {
+            ext.nodes.entry(key.to_string()).or_default().max_level = Some(rank);
+        }
+    });
+}
+
+pub(crate) fn ensure_language_vectors(node: &mut SkillNode) {
     let count = SKILLTREE_LANGUAGE_NAMES.len();
     node.titles.resize(count, String::new());
     node.descriptions.resize(count, String::new());

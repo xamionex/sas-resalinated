@@ -12,6 +12,9 @@ pub struct ArtifactBoostRange {
     pub static_boost: bool,
     #[serde(default)]
     pub static_value: f32,
+    /// Replaces the numeric range in the loader when set, see boost_expression.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expression: String,
 }
 
 impl Default for ArtifactBoostRange {
@@ -21,6 +24,7 @@ impl Default for ArtifactBoostRange {
             max: 20.0,
             static_boost: false,
             static_value: 5.0,
+            expression: String::new(),
         }
     }
 }
@@ -90,13 +94,15 @@ impl ArtifactBoostRange {
             max,
             static_boost: false,
             static_value: min,
+            expression: String::new(),
         }
     }
 
     /// Whether the config differs from the vanilla roll bounds.
     pub fn is_modified(&self, field: i32) -> bool {
         let v = Self::vanilla(field);
-        (self.min - v.min).abs() > 0.0001
+        !self.expression.is_empty()
+            || (self.min - v.min).abs() > 0.0001
             || (self.max - v.max).abs() > 0.0001
             || self.static_boost
             || (self.static_value - v.min).abs() > 0.0001

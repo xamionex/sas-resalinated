@@ -360,10 +360,15 @@ pub struct ResalinatedApp {
     pub charclasses: crate::charclass::CharacterClassesFile,
     pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
+    /// Seed and toggles of the SaS1 randomizer for the edited preset.
+    pub randomizer: crate::randomizer::RandomizerSettings,
+    pub templates_ui: crate::tabs::templates::TemplatesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
     pub creed_items: sas_parser::sidecars::CreedItemsFile,
     pub letter_scaling: sas_parser::sidecars::LetterScalingFile,
     pub loot_upgrades: sas_parser::sidecars::LootUpgradesFile,
+    /// SaS2 stamina and poise per weapon class.
+    pub weapon_classes: sas_parser::sidecars::WeaponClassesFile,
     pub helpers_ui: crate::tabs::helpers::HelpersUi,
     pub globals: sas_parser::sidecars::GlobalsFile,
     pub hit_table: sas_parser::sidecars::HitTableFile,
@@ -527,10 +532,13 @@ impl ResalinatedApp {
             charclasses: crate::charclass::CharacterClassesFile::default(),
             charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
+            randomizer: Default::default(),
+            templates_ui: Default::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
             creed_items: sas_parser::sidecars::CreedItemsFile::default(),
             letter_scaling: sas_parser::sidecars::LetterScalingFile::default(),
             loot_upgrades: sas_parser::sidecars::LootUpgradesFile::default(),
+            weapon_classes: Default::default(),
             helpers_ui: crate::tabs::helpers::HelpersUi::default(),
             globals: sas_parser::sidecars::GlobalsFile::default(),
             hit_table: sas_parser::sidecars::HitTableFile::default(),
@@ -778,9 +786,12 @@ impl ResalinatedApp {
         self.charclasses = Default::default();
         self.charclasses_sas2 = Default::default();
         self.charclasses_ui = Default::default();
+        self.randomizer = Default::default();
         self.creed_items = Default::default();
         self.letter_scaling = Default::default();
         self.loot_upgrades = Default::default();
+        self.weapon_classes = Default::default();
+        self.skilltree_sas2.ext = Default::default();
         self.helpers_ui = Default::default();
         self.globals = Default::default();
         self.hit_table = Default::default();
@@ -1046,7 +1057,7 @@ impl ResalinatedApp {
 
     /// Merge every enabled preset's assets into the live config the loader reads. Disabled presets' assets are dropped (the config asset dirs are cleared first).
     /// Textures/char-defs/icons are copied last-wins; master.zcm is merged per entry against vanilla; the custom icon atlas is composited.
-    fn merge_assets_to_config(&mut self) {
+    pub(crate) fn merge_assets_to_config(&mut self) {
         let Some(gp) = self.game_path.clone() else {
             return;
         };
@@ -1728,7 +1739,7 @@ impl ResalinatedApp {
         Ok(())
     }
 
-    fn merged_asset_sidecars(
+    pub(crate) fn merged_asset_sidecars(
         &self,
     ) -> Result<(crate::spell_assets::TextureListFile, crate::spell_assets::SpellAssetsFile), String> {
         let mut textures = crate::spell_assets::TextureListFile::default();
@@ -1906,7 +1917,7 @@ impl ResalinatedApp {
         Ok(merged)
     }
 
-    fn merged_letter_scaling(&self) -> Result<sas_parser::sidecars::LetterScalingFile, String> {
+    pub(crate) fn merged_letter_scaling(&self) -> Result<sas_parser::sidecars::LetterScalingFile, String> {
         let mut merged = sas_parser::sidecars::LetterScalingFile::default();
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {
@@ -1935,7 +1946,7 @@ impl ResalinatedApp {
         Ok(merged)
     }
 
-    fn merged_loot_upgrades(&self) -> Result<sas_parser::sidecars::LootUpgradesFile, String> {
+    pub(crate) fn merged_loot_upgrades(&self) -> Result<sas_parser::sidecars::LootUpgradesFile, String> {
         let mut merged = sas_parser::sidecars::LootUpgradesFile::default();
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {
@@ -1964,7 +1975,7 @@ impl ResalinatedApp {
         Ok(merged)
     }
 
-    fn merged_globals(&self) -> Result<sas_parser::sidecars::GlobalsFile, String> {
+    pub(crate) fn merged_globals(&self) -> Result<sas_parser::sidecars::GlobalsFile, String> {
         let mut merged = sas_parser::sidecars::GlobalsFile::default();
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {
@@ -2022,7 +2033,7 @@ impl ResalinatedApp {
         Ok(merged)
     }
 
-    fn merged_character_sheet(
+    pub(crate) fn merged_character_sheet(
         &self,
     ) -> Result<sas_parser::sidecars::CharacterSheetFile, String> {
         let mut merged = sas_parser::sidecars::CharacterSheetFile::default();
@@ -2246,6 +2257,8 @@ impl ResalinatedApp {
             sas_parser::charclass_sas2::SAS2_CHARCLASS_FILE,
             &charclass_bytes,
         )?;
+
+        self.save_sas2_rules(folder_name)?;
 
         let charm_bytes = serde_json::to_vec(&self.charm_boosts)
             .map_err(|e| format!("Failed to serialize charm boosts: {}", e))?;
@@ -2597,6 +2610,22 @@ impl ResalinatedApp {
         self.sas1.reload_skilltree(Some(skilltree_ext));
         // The map reloads lazily from the new working assets when the Map tab opens.
         self.sas1.map_editor = crate::map_editor::MapEditor::default();
+        self.randomizer = Default::default();
+        if let Some(data) = self
+            .preset_manager
+            .get_preset_file(folder_name, crate::randomizer::RANDOMIZER_FILE)
+            && !data.iter().all(|b| b.is_ascii_whitespace())
+        {
+            match serde_json::from_slice(&data)
+                .map_err(|error| error.to_string())
+                .and_then(|value| crate::randomizer::RandomizerSettings::from_value(&value))
+            {
+                Ok(settings) => self.randomizer = settings,
+                Err(error) => {
+                    self.error_message = Some(format!("Failed to load randomizer: {error}"));
+                }
+            }
+        }
         self.charclasses = crate::charclass::CharacterClassesFile::default();
         self.charclasses_ui = Default::default();
         if let Some(data) = self
@@ -2736,6 +2765,28 @@ impl ResalinatedApp {
             crate::charclass::CHARCLASS_FILE,
             &charclass_bytes,
         )?;
+
+        // A preset without a randomizer must not carry the file, or it would switch off the
+        // randomizer of another enabled preset.
+        if self.randomizer.is_enabled() {
+            let bytes = serde_json::to_vec_pretty(&self.randomizer)
+                .map_err(|e| format!("Failed to save randomizer: {e}"))?;
+            self.preset_manager.save_preset_file(
+                folder_name,
+                crate::randomizer::RANDOMIZER_FILE,
+                &bytes,
+            )?;
+        } else {
+            let path = self
+                .preset_manager
+                .presets_dir()
+                .join(folder_name)
+                .join(crate::randomizer::RANDOMIZER_FILE);
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to remove randomizer settings: {e}"))?;
+            }
+        }
 
         // Shop edits are a delta of the store scripts, so a preset keeps the game's dialog text.
         if let (Some(vanilla), Some(working)) = (&self.sas1.vanilla_dialog, &self.sas1.dialog) {
@@ -3202,6 +3253,21 @@ impl ResalinatedApp {
                     if let Err(error) = self.write_generic_sidecars(&config_dir, &sidecars) {
                         self.error_message = Some(format!("Failed to write sidecars: {error}"));
                     }
+                    // Runs after the preset maps and sheets are deployed, they are its input.
+                    if let Some(value) = sidecars.get(crate::randomizer::RANDOMIZER_FILE)
+                        && let Err(error) = crate::randomizer::RandomizerSettings::from_value(value)
+                            .and_then(|settings| {
+                                crate::randomizer::write_randomized_maps(
+                                    &root,
+                                    &config_dir,
+                                    &merged_loot,
+                                    &merged_monsters,
+                                    &settings,
+                                )
+                            })
+                    {
+                        self.error_message = Some(format!("Failed to randomize: {error}"));
+                    }
                 }
             }
             Err(error) => self.error_message = Some(format!("Failed to merge sidecars: {error}")),
@@ -3480,6 +3546,7 @@ impl ResalinatedApp {
             }
         }
         self.charclasses_sas2 = merged_charclasses;
+        self.apply_sas2_rules();
 
         // Write monster_field_mults.json (per-monster, per-field multipliers).
         // The in-memory edits (Monsters tab) are layered on top of the preset files so "Apply Now" reflects unsaved edits, matching how the other tabs behave.
@@ -3960,6 +4027,7 @@ impl ResalinatedApp {
 
         // Load spell definitions and scripts from the preset sidecars.
         self.load_spell_sidecars_from_preset(folder_name);
+        self.load_sas2_rules(folder_name);
 
         self.charclasses_sas2 = sas_parser::charclass_sas2::Sas2CharacterClassesFile::default();
         self.charclasses_ui = Default::default();
@@ -4716,16 +4784,17 @@ impl eframe::App for ResalinatedApp {
                 Tab::Talismans => talismans::show(self, ui),
                 Tab::Artifacts => artifacts::show(self, ui),
                 Tab::Projectiles => projectiles::show(self, ui),
+                Tab::Helpers => helpers::show(self, ui),
+                Tab::WeaponClasses => crate::tabs::weapon_classes::show(self, ui),
+                Tab::Globals => globals::show(self, ui),
+                Tab::CharacterSheet => character_sheet::show(self, ui),
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
                 Tab::SkillTree => {
                     let ctx = ui.ctx().clone();
                     self.skilltree_sas2.show_skilltree(ui, &ctx);
                 }
                 Tab::CreedItems
-                | Tab::Helpers
-                | Tab::Globals
                 | Tab::HitTable
-                | Tab::CharacterSheet
                 | Tab::Map => {}
             }
             }

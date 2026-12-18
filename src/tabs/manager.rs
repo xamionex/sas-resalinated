@@ -289,6 +289,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             }
                         }
                     }
+                    if app.active_game == Some(sas_parser::Game::Sas1) {
+                        crate::tabs::templates::show_manager(app, ui);
+                    }
                     show_import_report(app, ui);
                 });
         });

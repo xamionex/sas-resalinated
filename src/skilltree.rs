@@ -548,18 +548,59 @@ fn normalized_languages(values: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Node types of both games that carry the three localized text tables.
+pub(crate) trait LocalizedNode {
+    fn name(&self) -> &str;
+    /// Titles, descriptions and base descriptions.
+    fn texts(&self) -> [&Vec<String>; 3];
+    fn texts_mut(&mut self) -> [&mut Vec<String>; 3];
+}
+
+macro_rules! localized_node {
+    ($node:ty) => {
+        impl LocalizedNode for $node {
+            fn name(&self) -> &str {
+                &self.name
+            }
+
+            fn texts(&self) -> [&Vec<String>; 3] {
+                [&self.titles, &self.descriptions, &self.base_descriptions]
+            }
+
+            fn texts_mut(&mut self) -> [&mut Vec<String>; 3] {
+                [
+                    &mut self.titles,
+                    &mut self.descriptions,
+                    &mut self.base_descriptions,
+                ]
+            }
+        }
+    };
+}
+
+localized_node!(SkillNode);
+localized_node!(sas_parser::skilltree::SkillNode);
+
 /// Serialize every node's title, description and base description for all language slots.
 pub fn export_localization_json(catalog: &SkillTreeCatalog) -> String {
-    let nodes = catalog
-        .nodes
+    export_nodes_localization(&catalog.nodes)
+}
+
+pub(crate) fn export_nodes_localization<N: LocalizedNode>(nodes: &[N]) -> String {
+    let nodes = nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| SkillNodeLocalization {
-            index,
-            name: node.name.clone(),
-            titles: normalized_languages(&node.titles).unwrap_or_default(),
-            descriptions: normalized_languages(&node.descriptions).unwrap_or_default(),
-            base_descriptions: normalized_languages(&node.base_descriptions).unwrap_or_default(),
+        .map(|(index, node)| {
+            let [titles, descriptions, base_descriptions] = node
+                .texts()
+                .map(|text| normalized_languages(text).unwrap_or_default());
+            SkillNodeLocalization {
+                index,
+                name: node.name().to_string(),
+                titles,
+                descriptions,
+                base_descriptions,
+            }
         })
         .collect();
     let file = SkillTreeLocalization {
@@ -575,6 +616,13 @@ pub fn import_localization_json(
     catalog: &mut SkillTreeCatalog,
     text: &str,
 ) -> Result<LocalizationImportSummary, String> {
+    import_nodes_localization(&mut catalog.nodes, text)
+}
+
+pub(crate) fn import_nodes_localization<N: LocalizedNode>(
+    nodes: &mut [N],
+    text: &str,
+) -> Result<LocalizationImportSummary, String> {
     let file: SkillTreeLocalization = serde_json::from_str(text)
         .map_err(|error| format!("Invalid localization JSON: {error}"))?;
     if file.schema != SKILLTREE_LOCALIZATION_SCHEMA {
@@ -584,20 +632,16 @@ pub fn import_localization_json(
         ));
     }
     let mut name_counts: HashMap<String, usize> = HashMap::new();
-    for node in &catalog.nodes {
-        *name_counts.entry(node.name.clone()).or_default() += 1;
+    for node in nodes.iter() {
+        *name_counts.entry(node.name().to_string()).or_default() += 1;
     }
     let mut summary = LocalizationImportSummary::default();
     for entry in &file.nodes {
         let target = if name_counts.get(&entry.name) == Some(&1) {
-            catalog
-                .nodes
-                .iter()
-                .position(|node| node.name == entry.name)
-        } else if catalog
-            .nodes
+            nodes.iter().position(|node| node.name() == entry.name)
+        } else if nodes
             .get(entry.index)
-            .is_some_and(|node| node.name == entry.name)
+            .is_some_and(|node| node.name() == entry.name)
         {
             Some(entry.index)
         } else {
@@ -609,25 +653,19 @@ pub fn import_localization_json(
                 .push(format!("{} ({})", entry.name, entry.index));
             continue;
         };
-        let node = &mut catalog.nodes[index];
+        let incoming = [
+            &entry.titles,
+            &entry.descriptions,
+            &entry.base_descriptions,
+        ];
         let mut changed = false;
-        if let Some(titles) = normalized_languages(&entry.titles)
-            && node.titles != titles
-        {
-            node.titles = titles;
-            changed = true;
-        }
-        if let Some(descriptions) = normalized_languages(&entry.descriptions)
-            && node.descriptions != descriptions
-        {
-            node.descriptions = descriptions;
-            changed = true;
-        }
-        if let Some(base_descriptions) = normalized_languages(&entry.base_descriptions)
-            && node.base_descriptions != base_descriptions
-        {
-            node.base_descriptions = base_descriptions;
-            changed = true;
+        for (current, incoming) in nodes[index].texts_mut().into_iter().zip(incoming) {
+            if let Some(text) = normalized_languages(incoming)
+                && *current != text
+            {
+                *current = text;
+                changed = true;
+            }
         }
         if changed {
             summary.updated += 1;

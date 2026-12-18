@@ -1,7 +1,7 @@
-//! SaS1 Globals tab backed by rules/globals.json.
+//! Globals tab backed by rules/globals.json.
 
 use crate::app::ResalinatedApp;
-use crate::globals::{GLOBALS_GROUPS, GlobalValue};
+use crate::globals::{GLOBALS_GROUPS, GlobalValue, SAS2_GLOBALS_GROUPS};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
@@ -59,13 +59,21 @@ fn effective_number(app: &ResalinatedApp, group: &str, field: &str, default: f64
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
+    let groups = if sas2 { SAS2_GLOBALS_GROUPS } else { GLOBALS_GROUPS };
     ui.heading("Globals");
-    ui.label(
-        "Global combat, defense, stagger, flask and elemental rules from the Desalinated globals format. Only values that differ from vanilla are stored in rules/globals.json.",
-    );
-    ui.label(
-        "Runtime patches consume these group values in SaS1Resalter. Missing values keep the vanilla game behavior.",
-    );
+    if sas2 {
+        ui.label(
+            "Armor defense divisor and status effect rules for players and monsters. Status values are ratios on the game's numbers, 1.0 is vanilla. Only changed values are stored in rules/globals.json.",
+        );
+    } else {
+        ui.label(
+            "Global combat, defense, stagger, flask and elemental rules from the Desalinated globals format. Only values that differ from vanilla are stored in rules/globals.json.",
+        );
+        ui.label(
+            "Runtime patches consume these group values in SaS1Resalter. Missing values keep the vanilla game behavior.",
+        );
+    }
     ui.separator();
     if ui.button("Reset all globals to vanilla").clicked() {
         app.globals.groups.clear();
@@ -73,7 +81,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.separator();
 
     egui::ScrollArea::vertical().show(ui, |ui| {
-        for group in GLOBALS_GROUPS {
+        for group in groups {
             let group_modified = group.fields.iter().any(|field| {
                 let stored = stored_value(app, group.key, field.key);
                 match (stored, field.default) {
@@ -90,7 +98,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             } else {
                 ui.label(egui::RichText::new(group.label).strong());
             }
-            egui::Grid::new(format!("sas1_globals_{}", group.key))
+            egui::Grid::new(format!("globals_{}", group.key))
                 .num_columns(4)
                 .striped(true)
                 .show(ui, |ui| {
@@ -172,7 +180,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.separator();
         }
 
-        let known: Vec<&str> = GLOBALS_GROUPS.iter().map(|group| group.key).collect();
+        let known: Vec<&str> = groups.iter().map(|group| group.key).collect();
         let extra: Vec<String> = app
             .globals
             .groups

@@ -2,6 +2,7 @@ pub mod animations;
 pub mod charclasses;
 pub mod artifacts;
 pub mod character_sheet;
+pub mod consumable_scripts;
 pub mod creed_items;
 pub mod globals;
 pub mod hazeburnt_spawns;
@@ -20,17 +21,22 @@ pub mod multisel;
 pub mod picker;
 pub mod preset_info;
 pub mod projectiles;
+pub mod randomizer;
+pub mod templates;
 pub mod sheet_widgets;
 pub mod shop;
 pub mod skill_picker;
 pub mod skilltree;
 pub mod skilltree_sas2;
+pub mod skilltree_sas2_localization;
 pub mod spell_editor_support;
 pub mod spell_nodes;
 pub mod spells;
 pub mod talismans;
 pub mod textures;
+pub mod upgrade_materials;
 pub mod utils;
+pub mod weapon_classes;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -55,6 +61,7 @@ pub enum Tab {
     Globals,
     HitTable,
     CharacterSheet,
+    WeaponClasses,
 }
 
 impl Tab {
@@ -82,6 +89,7 @@ impl Tab {
             Tab::Globals => "Globals",
             Tab::HitTable => "HitTable",
             Tab::CharacterSheet => "CharacterSheet",
+            Tab::WeaponClasses => "WeaponClasses",
         }
     }
 }
@@ -114,7 +122,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 21] = [
+const TAB_ENTRIES: [TabEntry; 22] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -138,6 +146,11 @@ const TAB_ENTRIES: [TabEntry; 21] = [
     TabEntry {
         tab: Tab::Artifacts,
         label: "Artifact Boosts",
+        group: Some(EQUIPMENT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::WeaponClasses,
+        label: "Weapon Classes",
         group: Some(EQUIPMENT_TAB_GROUP),
     },
     TabEntry {
@@ -226,15 +239,16 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
     match game {
         sas_parser::Game::Sas1 => !matches!(
             tab,
-            Tab::Talismans | Tab::Artifacts | Tab::Projectiles | Tab::HazeburntSpawns
+            Tab::Talismans
+                | Tab::Artifacts
+                | Tab::Projectiles
+                | Tab::HazeburntSpawns
+                | Tab::WeaponClasses
         ),
         sas_parser::Game::Sas2 => !matches!(
             tab,
             Tab::CreedItems
-                | Tab::Helpers
-                | Tab::Globals
                 | Tab::HitTable
-                | Tab::CharacterSheet
                 | Tab::Map
         ),
     }
@@ -441,6 +455,7 @@ mod tests {
                 "Items",
                 "Talisman Boosts",
                 "Artifact Boosts",
+                "Weapon Classes",
                 "Monsters",
                 "Animations",
                 "Character Classes",
@@ -451,6 +466,9 @@ mod tests {
                 "Shop",
                 "Spells",
                 "Projectiles",
+                "Helpers",
+                "Globals",
+                "Character Sheet",
             ]
         );
     }
@@ -498,7 +516,7 @@ mod tests {
             vec![
                 "Manager",
                 "Preset Info",
-                "Equipment: Items, Talisman Boosts, Artifact Boosts",
+                "Equipment: Items, Talisman Boosts, Artifact Boosts, Weapon Classes",
                 "Characters: Monsters, Animations, Character Classes, Hazeburnt Spawns",
                 "Textures",
                 "Skill Tree",
@@ -506,6 +524,9 @@ mod tests {
                 "Shop",
                 "Spells",
                 "Projectiles",
+                "Helpers",
+                "Globals",
+                "Character Sheet",
             ]
         );
     }

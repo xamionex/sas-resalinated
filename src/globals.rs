@@ -127,6 +127,67 @@ pub const GLOBALS_GROUPS: &[GlobalGroup] = &[
     },
 ];
 
+/// SaS2 rules read by SaS2Resalter. Status values are ratios on the game's own numbers.
+pub const SAS2_GLOBALS_GROUPS: &[GlobalGroup] = &[
+    GlobalGroup {
+        key: "defenseRules",
+        label: "Defense Rules",
+        fields: &[number("ArmorDefenseDivisor", 100.0)],
+    },
+    GlobalGroup {
+        key: "poisonRules",
+        label: "Poisoned",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "burningRules",
+        label: "Burning",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "frozenRules",
+        label: "Frozen",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "electrifiedRules",
+        label: "Electrified",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "confusedRules",
+        label: "Confused",
+        fields: &[number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "fungusRules",
+        label: "Fungused",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "chilledRules",
+        label: "Chilled",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "shockedRules",
+        label: "Shocked",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+    GlobalGroup {
+        key: "cursedRules",
+        label: "Cursed",
+        fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
+    },
+];
+
+const fn number(key: &'static str, value: f64) -> GlobalField {
+    GlobalField {
+        key,
+        default: GlobalValue::Number(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +197,8 @@ mod tests {
         assert_eq!(GLOBALS_GROUPS.len(), 8);
         let fields: usize = GLOBALS_GROUPS.iter().map(|group| group.fields.len()).sum();
         assert_eq!(fields, 30);
+        let sas2: usize = SAS2_GLOBALS_GROUPS.iter().map(|group| group.fields.len()).sum();
+        assert_eq!((SAS2_GLOBALS_GROUPS.len(), sas2), (10, 30));
         let flash = GLOBALS_GROUPS
             .iter()
             .find(|group| group.key == "damageRules")

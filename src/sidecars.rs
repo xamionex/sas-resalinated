@@ -25,6 +25,23 @@ pub const LETTER_ROWS: [(&str, &str, f32); 6] = [
     ("E", "E_Tier", 0.0),
 ];
 
+/// SaS2 thresholds from PlayerItem.ScalingToString (6, 5, 4, 3, 2 times 0.7).
+pub const SAS2_LETTER_ROWS: [(&str, &str, f32); 6] = [
+    ("S", "S_Tier", 4.2),
+    ("A", "A_Tier", 3.5),
+    ("B", "B_Tier", 2.8),
+    ("C", "C_Tier", 2.1),
+    ("D", "D_Tier", 1.4),
+    ("E", "E_Tier", 0.0),
+];
+
+pub fn letter_rows(game: sas_parser::Game) -> [(&'static str, &'static str, f32); 6] {
+    match game {
+        sas_parser::Game::Sas1 => LETTER_ROWS,
+        sas_parser::Game::Sas2 => SAS2_LETTER_ROWS,
+    }
+}
+
 /// Vanilla creed definitions from Creeds.Init, limited to the four save-safe consumable slots.
 pub fn vanilla_creed(id: i32) -> Option<CreedItem> {
     let (alt, consumables): (&str, [&str; 4]) = match id {

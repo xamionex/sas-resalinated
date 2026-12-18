@@ -1677,7 +1677,7 @@ fn show_spell_assets_window(app: &mut ResalinatedApp, ctx: &egui::Context, game:
                                     .desired_width(130.0),
                             )
                             .on_hover_text(
-                                "Vanilla texture name whose sprite cells this custom texture reuses for weapons, armor, shields and monsters. Leave empty for script VFX sheets.",
+                                "Vanilla texture name whose sprite cells this custom texture reuses. The entry's name can then be typed as the Texture of an item or monster. The PNG must have the same layout as that sheet. Leave empty for script VFX sheets.",
                             );
                         });
                         ui.horizontal(|ui| {

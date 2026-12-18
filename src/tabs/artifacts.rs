@@ -1,4 +1,5 @@
 use crate::app::ResalinatedApp;
+use crate::boost_expression::expression_field;
 use crate::artifact_boost::{ArtifactBoostRange, artifact_field_count, artifact_field_info};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
@@ -23,7 +24,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             egui::Grid::new("artifact_boosts")
-                .num_columns(5)
+                .num_columns(7)
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
@@ -32,6 +33,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     ui.label(egui::RichText::new("Max").strong());
                     ui.label(egui::RichText::new("Static").strong());
                     ui.label(egui::RichText::new("Static Boost").strong());
+                    ui.label(egui::RichText::new("Expression").strong());
                     ui.end_row();
 
                     for i in 0..artifact_field_count() {
@@ -73,6 +75,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 .range(0.0..=1000.0)
                                 .suffix("%"),
                         );
+
+                        expression_field(ui, &mut entry.expression);
 
                         if changed
                             && ui

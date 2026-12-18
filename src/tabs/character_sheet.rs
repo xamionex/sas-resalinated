@@ -1,9 +1,9 @@
-//! SaS1 Character Sheet tab backed by rules/charactersheet.json.
+//! Character Sheet tab backed by rules/charactersheet.json.
 
 use crate::app::ResalinatedApp;
 use crate::character_sheet::{
-    CHAR_AFFIXES_KEY, FORMULA_DEFS, FORMULAS_GROUP, SHEET_GROUPS, SheetField, SheetFieldKind,
-    SheetValue, char_affixes_value, default_char_affixes,
+    CHAR_AFFIXES_KEY, FORMULA_DEFS, FORMULAS_GROUP, SAS2_SHEET_GROUPS, SHEET_GROUPS, SheetField,
+    SheetFieldKind, SheetValue, char_affixes_value, default_char_affixes,
 };
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
@@ -200,7 +200,7 @@ fn show_sheet_group(app: &mut ResalinatedApp, ui: &mut Ui, group: &crate::charac
             .strong()
             .color(if modified { CHANGED_COLOR } else { ui.visuals().text_color() }),
     );
-    egui::Grid::new(format!("sas1_character_sheet_{}", group.key))
+    egui::Grid::new(format!("character_sheet_{}", group.key))
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
@@ -439,13 +439,21 @@ fn show_formulas(app: &mut ResalinatedApp, ui: &mut Ui, needle: &str) {
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
+    let groups = if sas2 { SAS2_SHEET_GROUPS } else { SHEET_GROUPS };
     ui.heading("Character Sheet");
-    ui.label(
-        "All Desalinated character sheet groups with vanilla defaults. Only values that differ from vanilla are stored in rules/charactersheet.json.",
-    );
-    ui.label(
-        "Runtime consumption of these groups is handled by the SaS1Resalter rules patches. Formula strings are validated with the shared value expression evaluator.",
-    );
+    if sas2 {
+        ui.label(
+            "Player constants with the game's values. Only values that differ are stored in rules/charactersheet.json. Death loss ratios go from 0 (keep everything) to 1.",
+        );
+    } else {
+        ui.label(
+            "All Desalinated character sheet groups with vanilla defaults. Only values that differ from vanilla are stored in rules/charactersheet.json.",
+        );
+        ui.label(
+            "Runtime consumption of these groups is handled by the SaS1Resalter rules patches. Formula strings are validated with the shared value expression evaluator.",
+        );
+    }
     ui.separator();
     ui.horizontal(|ui| {
         ui.label("Search:");
@@ -459,13 +467,15 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     let needle = app.character_sheet_ui.search.trim().to_lowercase();
     egui::ScrollArea::vertical().show(ui, |ui| {
-        for group in SHEET_GROUPS {
+        for group in groups {
             show_sheet_group(app, ui, group, &needle);
         }
-        show_char_affixes(app, ui, &needle);
-        show_formulas(app, ui, &needle);
+        if !sas2 {
+            show_char_affixes(app, ui, &needle);
+            show_formulas(app, ui, &needle);
+        }
 
-        let known: Vec<&str> = SHEET_GROUPS
+        let known: Vec<&str> = groups
             .iter()
             .map(|group| group.key)
             .chain([CHAR_AFFIXES_KEY, FORMULAS_GROUP])

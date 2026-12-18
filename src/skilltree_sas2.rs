@@ -3,8 +3,10 @@
 use crate::anim_history::{AnimHistory, HistorySignature};
 use crate::skilltree::{
     IssueLevel, MAX_SKILL_NODES, SKILLTREE_LANGUAGE_NAMES, SkillTreeDrag, SkillTreeIssue,
+    export_nodes_localization, import_nodes_localization,
 };
 use eframe::egui::{Pos2, TextureHandle, Vec2};
+use sas_parser::sas1::skilltree_ext::SkillTreeExtFile;
 use sas_parser::skilltree::{SkillImg, SkillNode, SkillTreeCatalog};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -268,6 +270,41 @@ pub fn delete_image(catalog: &mut SkillTreeCatalog, index: usize) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillTreeSas2Snapshot {
     pub catalog: SkillTreeCatalog,
+    pub ext: SkillTreeExtFile,
+}
+
+/// Node types 0 to 8 give stats and can have more than one rank.
+pub fn is_stat_node(node: &SkillNode) -> bool {
+    (0..=8).contains(&node.node_type)
+}
+
+/// Extension key like the SaS1 editor: the name, or `name@index` for shared names.
+pub fn extension_key(catalog: &SkillTreeCatalog, index: usize) -> Option<String> {
+    let node = catalog.nodes.get(index)?;
+    let shared = catalog.nodes.iter().filter(|other| other.name == node.name).count() > 1;
+    Some(if shared {
+        format!("{}@{}", node.name, index)
+    } else {
+        node.name.clone()
+    })
+}
+
+/// The max rank set for a node, looked up the way the loader does.
+pub fn max_rank_override(ext: &SkillTreeExtFile, node: &SkillNode) -> Option<i32> {
+    ext.nodes
+        .get(&format!("{}@{}", node.name, node.id))
+        .or_else(|| ext.nodes.get(&node.name))
+        .and_then(|entry| entry.max_level)
+}
+
+fn history_hash(catalog: &SkillTreeCatalog, ext: &SkillTreeExtFile) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    catalog_hash(catalog).hash(&mut hasher);
+    for (key, entry) in &ext.nodes {
+        key.hash(&mut hasher);
+        entry.max_level.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 pub fn catalog_hash(catalog: &SkillTreeCatalog) -> u64 {
@@ -465,6 +502,18 @@ pub struct SkillTreeSas2Editor {
     pub drag_mode: SkillTreeDrag,
     pub frame_all_requested: bool,
     pub choice_picker: crate::tabs::picker::ChoicePicker,
+    pub localization: LocalizationUi,
+    /// Max ranks of the preset, saved as skilltree_ext.json.
+    pub ext: SkillTreeExtFile,
+}
+
+/// Windows for the language table and the JSON exchange.
+#[derive(Clone, Debug, Default)]
+pub struct LocalizationUi {
+    pub table_open: bool,
+    pub json_open: bool,
+    pub text: String,
+    pub path: String,
 }
 
 impl Default for SkillTreeSas2Editor {
@@ -499,14 +548,52 @@ impl Default for SkillTreeSas2Editor {
             drag_mode: SkillTreeDrag::None,
             frame_all_requested: false,
             choice_picker: Default::default(),
+            localization: Default::default(),
+            ext: Default::default(),
         }
     }
 }
 
 impl SkillTreeSas2Editor {
+    pub fn export_localization(&self) -> Result<String, String> {
+        self.catalog
+            .as_ref()
+            .map(|catalog| export_nodes_localization(&catalog.nodes))
+            .ok_or_else(|| "No skill tree loaded.".to_string())
+    }
+
+    /// Apply a localization exchange file, matched like the SaS1 editor.
+    pub fn import_localization(&mut self, text: &str) {
+        let result = self
+            .catalog
+            .as_mut()
+            .ok_or_else(|| "No skill tree loaded.".to_string())
+            .and_then(|catalog| import_nodes_localization(&mut catalog.nodes, text));
+        match result {
+            Ok(summary) => {
+                self.dirty |= summary.updated > 0;
+                let mut message = format!(
+                    "Applied localization: {} updated, {} unchanged",
+                    summary.updated, summary.unchanged
+                );
+                if !summary.skipped.is_empty() {
+                    message.push_str(&format!(
+                        ", {} skipped ({})",
+                        summary.skipped.len(),
+                        summary.skipped.join(", ")
+                    ));
+                }
+                message.push('.');
+                self.status = message;
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn reload(&mut self, root: &Path) {
         *self = Self {
             root: Some(root.to_path_buf()),
+            ext: std::mem::take(&mut self.ext),
             ..Default::default()
         };
         let game_path = skilltree_game_path(root);
@@ -543,10 +630,11 @@ impl SkillTreeSas2Editor {
 
     pub fn reset_history(&mut self) {
         if let Some(catalog) = self.catalog.as_ref() {
-            let hash = catalog_hash(catalog);
+            let hash = history_hash(catalog, &self.ext);
             self.history.reset(
                 SkillTreeSas2Snapshot {
                     catalog: catalog.clone(),
+                    ext: self.ext.clone(),
                 },
                 hash,
             );
@@ -557,16 +645,20 @@ impl SkillTreeSas2Editor {
 
     pub fn observe_history(&mut self, signature: HistorySignature, time: f64) -> bool {
         let Self {
-            catalog, history, ..
+            catalog,
+            history,
+            ext,
+            ..
         } = self;
         let Some(catalog) = catalog.as_ref() else {
             return false;
         };
-        let hash = catalog_hash(catalog);
+        let hash = history_hash(catalog, ext);
         history.observe_lazy(
             hash,
             || SkillTreeSas2Snapshot {
                 catalog: catalog.clone(),
+                ext: ext.clone(),
             },
             signature,
             time,
@@ -579,8 +671,9 @@ impl SkillTreeSas2Editor {
         };
         let current = SkillTreeSas2Snapshot {
             catalog: catalog.clone(),
+            ext: self.ext.clone(),
         };
-        let hash = catalog_hash(&current.catalog);
+        let hash = history_hash(&current.catalog, &current.ext);
         let Some(previous) = self.history.undo(&current, hash) else {
             return false;
         };
@@ -594,8 +687,9 @@ impl SkillTreeSas2Editor {
         };
         let current = SkillTreeSas2Snapshot {
             catalog: catalog.clone(),
+            ext: self.ext.clone(),
         };
-        let hash = catalog_hash(&current.catalog);
+        let hash = history_hash(&current.catalog, &current.ext);
         let Some(next) = self.history.redo(&current, hash) else {
             return false;
         };
@@ -605,6 +699,7 @@ impl SkillTreeSas2Editor {
 
     fn apply_history_snapshot(&mut self, snapshot: SkillTreeSas2Snapshot, message: &str) {
         self.catalog = Some(snapshot.catalog);
+        self.ext = snapshot.ext;
         self.dirty = true;
         self.box_select = None;
         self.drag_mode = SkillTreeDrag::None;
@@ -719,6 +814,45 @@ mod tests {
             imgs: Vec::new(),
             trailing: Vec::new(),
         }
+    }
+
+    #[test]
+    fn max_rank_keys_follow_shared_names_and_history() {
+        let mut catalog = catalog();
+        let first = catalog.nodes[0].name.clone();
+        assert_eq!(extension_key(&catalog, 0), Some(first.clone()));
+        catalog.nodes[1].name = first.clone();
+        assert_eq!(extension_key(&catalog, 0), Some(format!("{first}@0")));
+        let mut ext = SkillTreeExtFile::default();
+        let before = history_hash(&catalog, &ext);
+        ext.nodes.entry(format!("{first}@1")).or_default().max_level = Some(8);
+        assert_eq!(max_rank_override(&ext, &catalog.nodes[1]), Some(8));
+        assert_eq!(max_rank_override(&ext, &catalog.nodes[0]), None);
+        assert_ne!(history_hash(&catalog, &ext), before);
+    }
+
+    #[test]
+    fn localization_round_trips_and_skips_unknown_nodes() {
+        let mut editor = SkillTreeSas2Editor {
+            catalog: Some(catalog()),
+            ..Default::default()
+        };
+        let exported = editor.export_localization().unwrap();
+        let mut file: crate::skilltree::SkillTreeLocalization =
+            serde_json::from_str(&exported).unwrap();
+        file.nodes[0].titles[1] = "Translated".into();
+        file.nodes[0].descriptions.clear();
+        let mut unknown = file.nodes[0].clone();
+        unknown.name = "missing".into();
+        file.nodes.push(unknown);
+
+        editor.import_localization(&serde_json::to_string(&file).unwrap());
+
+        let node = &editor.catalog.as_ref().unwrap().nodes[0];
+        assert_eq!(node.titles[1], "Translated");
+        assert!(editor.dirty);
+        assert!(editor.status.contains("1 updated"), "{}", editor.status);
+        assert!(editor.status.contains("missing"), "{}", editor.status);
     }
 
     #[test]

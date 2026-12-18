@@ -217,6 +217,81 @@ pub const SHEET_GROUPS: &[SheetGroup] = &[
         ],
     },];
 
+/// SaS2 constants that SaS2Resalter reads, with the game's values. Loss ratios are limited to 0 to 1.
+pub const SAS2_SHEET_GROUPS: &[SheetGroup] = &[
+    SheetGroup {
+        key: "charStats",
+        label: "CharStats",
+        fields: &[
+            number("health", 83.0),
+            number("stamina", 62.0),
+            number("focus", 10.0),
+            number("equipload", 14.0),
+        ],
+    },
+    SheetGroup {
+        key: "scalingRules",
+        label: "ScalingRules",
+        fields: &[
+            number("Stats_Softcap", 40.0),
+            number("Stats_SoftcapRatio", 0.25),
+            number("healthPerVit", 2.0),
+        ],
+    },
+    SheetGroup {
+        key: "stamina",
+        label: "Stamina",
+        fields: &[
+            number("Regen", 35.0),
+        ],
+    },
+    SheetGroup {
+        key: "mobility",
+        label: "Mobility",
+        fields: &[
+            number("RunSpeed_BaseSpeed", 450.0),
+        ],
+    },
+    SheetGroup {
+        key: "parry",
+        label: "Parry",
+        fields: &[
+            number("Parry_Window", 0.15),
+        ],
+    },
+    SheetGroup {
+        key: "deathRespawn",
+        label: "DeathRespawn",
+        fields: &[
+            number("Death_XPLossRatio", 1.0),
+            number("Death_SilverLossRatio", 0.5),
+        ],
+    },
+    SheetGroup {
+        key: "shop",
+        label: "Shop",
+        fields: &[
+            number("SellRatio", 0.5),
+        ],
+    },
+    SheetGroup {
+        key: "fallDamage",
+        label: "FallDamage",
+        fields: &[
+            number("fall_Threshold", 800.0),
+            number("fall_Divisor", 3000.0),
+        ],
+    },
+];
+
+const fn number(key: &'static str, value: f64) -> SheetField {
+    SheetField {
+        key,
+        kind: SheetFieldKind::Number,
+        default: SheetValue::Number(value),
+    }
+}
+
 pub const FORMULA_DEFS: &[(&str, &str)] = &[
     (
         "CharHealthPool_Formula",
@@ -275,6 +350,8 @@ mod tests {
             field.key == "Respawn_StartingLocation"
                 && field.default == SheetValue::Point(3377.0, 4951.0)
         }));
+        let sas2: usize = SAS2_SHEET_GROUPS.iter().map(|group| group.fields.len()).sum();
+        assert_eq!(sas2, 15);
         assert_eq!(default_char_affixes()[0].eid, "NONE");
         assert_eq!(FORMULA_DEFS.len(), 16);
     }

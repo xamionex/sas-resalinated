@@ -1,4 +1,5 @@
 use crate::app::ResalinatedApp;
+use crate::boost_expression::expression_field;
 use crate::charm_boost::{CharmBoostRange, CharmBoostUnit, charm_boost_unit};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
@@ -34,7 +35,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             egui::Grid::new("charm_boosts")
-                .num_columns(5)
+                .num_columns(7)
                 .spacing([12.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
@@ -43,6 +44,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     ui.label(egui::RichText::new("Max").strong());
                     ui.label(egui::RichText::new("Static").strong());
                     ui.label(egui::RichText::new("Static Boost").strong());
+                    ui.label(egui::RichText::new("Expression").strong());
                     ui.end_row();
 
                     for flag in 0..CHARM_FLAG_COUNT {
@@ -82,6 +84,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 .range(0.0..=1000.0)
                                 .suffix(&suffix),
                         );
+
+                        expression_field(ui, &mut entry.expression);
 
                         if changed
                             && ui

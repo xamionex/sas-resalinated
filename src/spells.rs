@@ -137,6 +137,12 @@ pub struct SpellDef {
     pub stagger: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub affixes: Vec<SpellAffix>,
+    /// SaS2 consumables: run the script instead of the item's own effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace_effect: bool,
+    /// With replace_effect, do not use one item up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_item: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
 }

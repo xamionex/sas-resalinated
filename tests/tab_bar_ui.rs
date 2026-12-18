@@ -189,6 +189,7 @@ fn sas1_uses_only_the_characters_dropdown_and_keeps_items_direct() {
             Tab::Items,
             Tab::Textures,
             Tab::SkillTree,
+            Tab::Map,
             Tab::Images,
             Tab::Shop,
             Tab::Spells,

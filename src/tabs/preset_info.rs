@@ -53,6 +53,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     ui.separator();
 
+    if app.active_game == Some(sas_parser::Game::Sas1) {
+        crate::tabs::templates::show_custom_map(app, ui);
+        crate::tabs::randomizer::show(&mut app.randomizer, ui);
+        ui.separator();
+    }
+
     ui.horizontal(|ui| {
         if ui
             .checkbox(

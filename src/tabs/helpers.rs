@@ -1,39 +1,47 @@
-//! SaS1 Helpers tab: Letter Scaling thresholds and named Loot Upgrades groups.
+//! Helpers tab: Letter Scaling thresholds and named Loot Upgrades groups.
 
 use crate::app::ResalinatedApp;
-use crate::sidecars::LETTER_ROWS;
+use crate::sidecars::letter_rows;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::sidecars::{LootUpgradeGroup, LootUpgradeMaterial};
 
 #[derive(Clone, Debug, Default)]
 pub struct HelpersUi {
+    pub consumables: crate::tabs::consumable_scripts::ConsumableScriptsUi,
     pub selected_group: Option<String>,
     pub new_group: String,
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
-    if app.active_game != Some(sas_parser::Game::Sas1) {
-        ui.label("Helpers are only available for Salt and Sanctuary.");
+    let Some(game) = app.active_game else {
+        ui.label("Set a game folder to use the helpers.");
         return;
-    }
+    };
     egui::ScrollArea::vertical().show(ui, |ui| {
-        show_letter_scaling(app, ui);
+        show_letter_scaling(app, ui, game);
         ui.separator();
-        show_loot_upgrades(app, ui);
+        match game {
+            sas_parser::Game::Sas1 => show_loot_upgrades(app, ui),
+            sas_parser::Game::Sas2 => {
+                crate::tabs::upgrade_materials::show(app, ui);
+                ui.separator();
+                crate::tabs::consumable_scripts::show(app, ui);
+            }
+        }
     });
 }
 
-fn show_letter_scaling(app: &mut ResalinatedApp, ui: &mut Ui) {
+fn show_letter_scaling(app: &mut ResalinatedApp, ui: &mut Ui, game: sas_parser::Game) {
     ui.heading("Letter Scaling");
     ui.label(
-        "Thresholds used for the stat scaling letter in item tooltips. A scaling value at or above a threshold shows that letter. 1.0 grants +100% damage over 50 stats.",
+        "Thresholds used for the stat scaling letter in item tooltips. A scaling value at or above a threshold shows that letter.",
     );
     ui.label(
         "Rows equal to the vanilla threshold are not stored, so an empty rules/letterscaling.json keeps the game's original letters.",
     );
     ui.separator();
-    egui::Grid::new("sas1_letter_scaling")
+    egui::Grid::new("letter_scaling")
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
@@ -42,7 +50,7 @@ fn show_letter_scaling(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.label("Vanilla");
             ui.label("");
             ui.end_row();
-            for (label, key, vanilla) in LETTER_ROWS {
+            for (label, key, vanilla) in letter_rows(game) {
                 let stored = app.letter_scaling.entries.get(key).copied();
                 let mut value = stored.unwrap_or(vanilla);
                 let modified = stored.is_some();
