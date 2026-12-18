@@ -360,6 +360,7 @@ pub struct ResalinatedApp {
     pub charclasses: crate::charclass::CharacterClassesFile,
     pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
+    pub creed_ui: crate::tabs::creed_items::CreedUi,
     /// Seed and toggles of the SaS1 randomizer for the edited preset.
     pub randomizer: crate::randomizer::RandomizerSettings,
     pub templates_ui: crate::tabs::templates::TemplatesUi,
@@ -532,6 +533,7 @@ impl ResalinatedApp {
             charclasses: crate::charclass::CharacterClassesFile::default(),
             charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
+            creed_ui: Default::default(),
             randomizer: Default::default(),
             templates_ui: Default::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
