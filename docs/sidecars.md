@@ -1,8 +1,8 @@
 # Sidecar files
 
 Sidecar JSON files carry data that the game's binary catalogs cannot hold. They are stored in
-presets, merged by Apply in enabled-preset order (later presets win), and written under the
-loader override root:
+presets, merged by Apply in enabled-preset order (top to bottom, later presets win, newly
+enabled presets go to the top), and written under the loader override root:
 
 - Salt and Sanctuary: `BepInEx/config/amione.SaS1Resalter/`
 - Salt and Sacrifice: `BepInEx/config/amione.SaS2Resalter/`
@@ -62,6 +62,21 @@ the sanctuary claim overlay effect so custom items can use icon action effects. 
 pass their elemental flag through the ammo flag helper, bow charge scales arrow speed, and
 WEAPON_MISSILE_EFFECT_OVERRIDE and GUNBLADE_RANGED_OVERRIDE replace the ranged shot projectile.
 Unknown names or missing files fall back to the vanilla behavior and log once.
+
+### Salt and Sacrifice consumable scripts
+
+An entry named after a consumable with a `script_id` runs that script when the item takes
+effect. Edit these in Helpers -> Consumable Scripts. `replace_effect` skips the game's effect,
+pays the item's use cost as usual, uses one item up and runs the script. `keep_item` with
+`replace_effect` keeps the item. Without `replace_effect` the game's effect happens first and
+the script runs after it; an item with no effect of its own is then not used up.
+
+SaS2Resalter patches `CharUpdateAnim.UseItem`, the effect frame of eating, drinking, crushing
+and similar animations. Thrown items, ammunition and effects played by other animation
+triggers do not reach it. Focus and stamina cost fields are not applied, and `cast_x()`,
+`cast_y()` and `aim_angle()` refer to the user's body and facing. Missing scripts leave the
+item unchanged. Bindings and option changes are picked up while a menu is open outside a
+mission. Only item counts reach the save.
 
 ## spell_scripts.json (schema version 2)
 
@@ -206,13 +221,25 @@ name. The editor writes `name@index` automatically for nodes whose name is not u
   and deleting a node leaves its extension for validation to flag.
 - Node types 29-32 (Creed 1-4), 33 (Vitality) and 34 (Luck) are stored and validated by the
   editor. The loader applies max levels and tracks Vitality/Luck in the runtime stat array.
-  Charsheet formula effects remain for the rules layer. CREED 1-4 item increases are limited by
+  The charsheet fields `healthPerVit` and `dropratePerLuck` turn them into health and drop rate. CREED 1-4 item increases are limited by
   the save's 4-entry creed unlock table; see Findings section 40.
 
 The binary override `skilltree/data/<variant>/skilltree.zsx` keeps its own background image
 layers in the trailing `imgs` block for both variants. SaS1Resalter captures both arrays during
 `SkillTree.ReadTree` and swaps `SkillTree.imgs` on mode changes, so Enhanced and Classic
 background edits stay independent in game.
+
+### Salt and Sacrifice max rank
+
+SaS2 uses the same file name and schema in `BepInEx/config/amione.SaS2Resalter/`, but only
+`max_level` (1 to 99) of stat nodes, types 0 to 8, is used. `affixes` are ignored. Keys are the
+node name or `name@index`. Set it in the Skill Tree inspector under max rank. SaS2Resalter
+replaces the limit of 5 in `SkillTree.GetCanUnlock` and adjusts the rank pips; nodes without an
+entry keep the game's behavior.
+
+A node whose value is above 1 gives that value once, so extra ranks add nothing to it. Ranks are
+stored in the save as the game's own integers: without the mod, a save with a higher rank still
+loads, keeps the stat points and can refund them, but cannot add ranks past 5.
 
 ## map/data/<variant>/fortress.zax (binary, SaS1)
 
@@ -288,7 +315,8 @@ the eight vanilla classes from the ordered `custom_classes` list. The preset kee
   Custom classes keep their list order and are appended after the eight vanilla classes.
 - The loader applies the file after `ClassCatalog.Init`, appends `custom_classes` after the
   eight vanilla classes, falls back to vanilla when the file is missing or invalid, and
-  reloads it from the main menu. The SelectClass menu lists custom classes in extra columns.
+  reloads it from the main menu. With more than 8 classes the SelectClass menu draws one vertical
+  list with up to 10 visible rows and mouse wheel scrolling.
 - Salt and Sacrifice uses the same file name and keys from its own loader root:
   `BepInEx/config/amione.SaS2Resalter/rules/charclass.json`. Its class entries use the SaS2
   fields: `titles` (13 slots, empty keeps the vanilla localized name), `helm`, `armor`,
@@ -351,6 +379,17 @@ files are removed from the loader config on Apply. Loaders parse and cache both 
 from `textures/`, redraw active sheets in the additive particle pass, and keep previous valid
 data on parse errors.
 
+### New texture names in Salt and Sacrifice
+
+SaS2Resalter registers `sprite_reference` entries after `Textures.Init`, so the new name can be
+used as the Texture of an item, monster or cosmetic. The entry needs
+`textures/<file>.png`, laid out like the referenced sheet; without it the name is not
+registered and the game draws its fallback texture. A name the game already has is never
+replaced this way, and a reference may be another custom entry. The sheet is loaded on first
+use. Entries added while the game runs register when a menu is open outside a mission; changed
+or removed ones need a restart. In the editor, add them in Spells -> Spell Assets. Names live
+only in mod data, never in saves.
+
 ## rules/creeditems.json (schema version 1)
 
 Salt and Sanctuary creed definitions keyed by creed id (`"1"` through `"9"`). The save stores
@@ -400,6 +439,11 @@ value of zero or less removes an earlier preset entry during merge. The loader r
 inline letter formula in `InvPicker.DrawItemInfo` with the configured thresholds, falls back to
 vanilla when the file is missing or invalid, and hot reloads from the main menu.
 
+Salt and Sacrifice uses the same file under `BepInEx/config/amione.SaS2Resalter/`. Its vanilla
+thresholds are S 4.2, A 3.5, B 2.8, C 2.1, D 1.4 and E above 0. SaS2Resalter replaces
+`PlayerItem.ScalingToString`, reads the file at startup and re-checks it while a menu is open
+outside a mission.
+
 ## rules/lootupgrades.json (schema version 1)
 
 Named upgrade groups, matching the Desalinated `lootupgrades.sjson` shape. Each group has an
@@ -429,6 +473,32 @@ without an explicit rule. The number of levels sets the item's maximum upgrade r
 the previous valid data on parse errors, resolves named groups against the loaded material
 catalog, and patches upgrade max rank, upgrade material lookup, item names above +VII and the
 upgrade compare preview.
+
+### Salt and Sacrifice
+
+SaS2 uses the same file under `BepInEx/config/amione.SaS2Resalter/` with its own meaning. The
+game has a fixed range of +0 to +10, so `materials[n]` is the upgrade from +n to +n+1 and
+entries past the tenth are ignored. A blank `name` keeps the game's material, `req_count` 0
+keeps the game's count, and an omitted `req_count` is 1. `salt_cost` is ignored because SaS2
+upgrades take materials only. A group that lists an item wins over groups with no items, which
+apply to every weapon, armor and ranged item. Among matching groups the first name in ordinal
+order is used. An unknown material name keeps the vanilla material and logs once.
+
+```json
+{
+  "schema_version": 1,
+  "groups": {
+    "swords": {
+      "materials": [{ "name": "", "req_count": 3 }],
+      "items": ["some_sword"]
+    }
+  }
+}
+```
+
+SaS2Resalter patches `LevelEnhance.GetLootStr` for the material. Counts are applied by rewriting
+the four callers of `LevelEnhance.GetMatCount`; if any of them cannot be patched, all counts
+stay vanilla.
 
 ## Desalinated importer
 
@@ -547,6 +617,33 @@ Bow_BowAimDurationRatio, Melee_StaminaRatio, Stagger_DurationRatio, Stagger_BigH
 Stagger_BigHitWeightRatio, stagger monster decay and duration rules and fall_DeathAltPain
 (used with ON_FALL_NO_DEATH).
 
+### Salt and Sacrifice
+
+SaS2 uses the same file under `BepInEx/config/amione.SaS2Resalter/` with its own field table.
+There are no affixes or formulas. A missing field keeps the game's value and a negative or out
+of range value is ignored.
+
+| Group | Field | Vanilla | Meaning |
+|---|---|---|---|
+| charStats | health | 83 | Base health |
+| charStats | stamina | 62 | Base stamina |
+| charStats | focus | 10 | Base focus |
+| charStats | equipload | 14 | Base carry capacity |
+| scalingRules | Stats_Softcap | 40 | Stat value where scaling slows |
+| scalingRules | Stats_SoftcapRatio | 0.25 | Value of each point past the softcap, also for weapon softcaps |
+| scalingRules | healthPerVit | 2 | Health per softcapped vitality point |
+| stamina | Regen | 35 | Base stamina per second |
+| mobility | RunSpeed_BaseSpeed | 450 | Run speed |
+| parry | Parry_Window | 0.15 | Parry window in seconds |
+| deathRespawn | Death_XPLossRatio | 1.0 | Share of the vanilla experience loss, 0 to 1 |
+| deathRespawn | Death_SilverLossRatio | 0.5 | Share of silver lost, 0 to 1 |
+| shop | SellRatio | 0.5 | Sell price as a share of cost; fixed trade-in items are unchanged |
+| fallDamage | fall_Threshold | 800 | Fall height without damage |
+| fallDamage | fall_Divisor | 3000 | Health share lost is (height - threshold) / divisor, above 0 |
+
+Stamina regen, run speed, parry window and fall damage only change player characters. The
+weapon softcap overload keeps each weapon's own cap; only the ratio applies.
+
 ## rules/globals.json (schema version 1)
 
 Global combat rules grouped by Desalinated group name. The editor covers `damageRules`,
@@ -581,6 +678,25 @@ ArcaneAddFatigueRatio, damageRules.BuffsIgnoreBlock and staggerMonsterRules
 Stagger_EnemyPoiseBreakResetRatio, Stagger_EnemyKnockbackRatio, Stagger_EnemyPoiseResetDecayTime
 and Stagger_EnemyDurationRatio.
 
+### Salt and Sacrifice
+
+SaS2 uses the same file under `BepInEx/config/amione.SaS2Resalter/` with its own groups. The
+rules apply to players and monsters. `defenseRules.ArmorDefenseDivisor` (vanilla 100, at least
+1) is the divisor in `HitManager.GetAdjustedDamage`: damage is multiplied by
+`divisor / (divisor + defense)`, so a higher value weakens armor.
+
+The other groups hold ratios on the game's numbers, 1.0 being vanilla:
+
+| Group | Status | Fields |
+|---|---|---|
+| poisonRules, frozenRules, fungusRules, shockedRules, cursedRules | Built up damage over time | DamageRatio, DurationRatio, BuildupRatio, ThresholdRatio |
+| burningRules, electrifiedRules, chilledRules | Immediate damage over time | DamageRatio, DurationRatio |
+| confusedRules | Built up confusion | DurationRatio, BuildupRatio, ThresholdRatio |
+
+`DamageRatio` scales the total damage of the effect, `DurationRatio` (at least 0.05) spreads it
+over more or less time, `BuildupRatio` scales how fast the bar fills and `ThresholdRatio` how
+much is needed. SaS2Resalter patches `CharBuff.SetBuff` and `CharBuff.GetBuildThresh`.
+
 ## rules/hitstable.json (schema version 1)
 
 Per-trigger hit values keyed by trigger name. `damage_percent` is stored as percent points
@@ -611,6 +727,50 @@ configured value and the vanilla trigger default. staminaCost, staminaCostOneHan
 staminaRegenFreeze replace the trigger switch values in CharTrigs.UpdateTrigs before the
 vanilla modifiers run. A missing or invalid file keeps the vanilla values exactly.
 
+## rules/weaponclasses.json (schema version 1)
+
+Salt and Sacrifice stamina cost and poise damage per weapon class, edited in the Weapon Classes
+tab. `weapons` is keyed by the weapon subtype number (`"0"` to `"22"`) or `"unarmed"`,
+`ranged` by the ranged subtype number (`"0"` to `"8"`). Ranged classes take `stamina_cost`
+only. A missing field keeps the game's value.
+
+```json
+{
+  "schema_version": 1,
+  "weapons": {
+    "9": { "stamina_cost": 8.0, "poise_damage": 12.0 },
+    "unarmed": { "poise_damage": 10.0 }
+  },
+  "ranged": { "3": { "stamina_cost": 6.0 } }
+}
+```
+
+Later enabled presets replace earlier values field by field; an empty entry object removes an
+earlier entry. SaS2Resalter patches `PlayerEquipment.GetEquipmentStamina`,
+`GetMeleeAtkPoise` and `GetRangedStamina`. Artifact, weapon flag and stamina multipliers still
+apply on top of the configured value.
+
+## charm_boosts.json and artifact_boosts.json expressions
+
+Salt and Sacrifice talisman boosts (keyed by charm flag) and artifact boosts (keyed by artifact
+field) sit in the loader config root. An entry may carry an `expression` that replaces its
+`min`, `max` and static values. It uses the same unit as those values and is re-evaluated for
+the wearing player, only while the flag or field is actually equipped.
+
+```json
+{
+  "14": { "min": 10.0, "max": 10.0, "static_boost": false, "static_value": 10.0,
+          "expression": "min(10 + lvl * 0.2, 30)" }
+}
+```
+
+Keywords: `lvl`, `str`, `dex`, `vit`, `will`, `end`, `mag` (Arcana), `wis` (Conviction),
+`luck`, `hp`, `mp`, `sp` (current pools), `gold` (silver) and `salt` (experience). Maximum
+health, focus and stamina are not available because they read the boosts themselves and would
+recurse. An expression that does not parse or uses another keyword leaves the game's own value
+and logs once when the file is loaded. Negative results count as 0. Tooltips show the value for
+the main player. Expression changes are picked up while a menu is open outside a mission.
+
 ## Shared value expression evaluator
 
 The expression grammar and evaluator used by Desalinated affix and rule fields live in
@@ -622,7 +782,7 @@ Rust unit test and by both loader vector runners.
 
 ## Shared sidecar contract (P0)
 
-All sidecars share `schema_version` 1, deterministic key ordering, tolerant parsing, per-file
+Sidecars use `schema_version` 1 (`spell_scripts.json` uses 2), deterministic key ordering, tolerant parsing, per-file
 error logging, previous-valid fallback and main-menu hot reload. `sas-parser::sidecars` holds the
 shared serde models and frozen fixture `tests/fixtures/sidecar_contract.json` for `value_expr`,
 `item_ext`, `charactersheet` (group map), `globals`, `hitstable` (trigger rows),
@@ -631,6 +791,17 @@ Preset and Apply plumbing uses a shared ordered registry: later enabled presets 
 empty objects remove earlier entries, disabled presets are excluded, stale deployed files are
 removed, and sidecars without a dedicated editor are round-tripped through presets unchanged.
 
-## Planned sidecars (later phases)
+## randomizer.json (schema version 1, SaS1)
 
-- `randomizer.json`, `map/data/...zax`.
+`{"schema_version":1,"seed":0,"items":false,"enemies":false,"bosses":false,"keep_tiers":true}`.
+A preset only carries the file when one of the three toggles is on. The loader does not use it:
+Apply shuffles the deployed preset map, or the game map, and writes the result under the loader
+override root. When several enabled presets carry the file, the later one wins.
+
+## Template presets (SaS1)
+
+A template preset is an ordinary preset with no extra schema. It holds `loot.zlx`,
+`monsters.zox` and, depending on the choices, `assets/skilltree/data/<variant>/skilltree.zsx`,
+`skilltree_ext.json` (stats only, `max_level` 99 by `name@index`), `rules/globals.json`
+(`damageRules.UsePlayerWeaponVariance`), `assets/map/data/<variant>/fortress.zax` and
+`randomizer.json`. The content is derived from the game files by `src/templates.rs`.

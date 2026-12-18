@@ -10,15 +10,16 @@ Two binaries are built from the same code:
 - `sas1-resalinated` for Salt and Sanctuary
 - `sas2-resalinated` for Salt and Sacrifice
 
-The edition picks the default game and its own config folder:
+The edition picks the default game. Both editions share one config folder:
 
-    ~/.config/sas1-resalinated/config.json
-    ~/.config/sas2-resalinated/config.json
+    ~/.config/sas-resalinated/config.json
+    ~/.config/sas-resalinated/sas1/
+    ~/.config/sas-resalinated/sas2/
 
 Both editions can edit either game. The game is detected from the selected folder. The SaS1 edition
 starts on Salt and Sanctuary and the SaS2 edition starts on Salt and Sacrifice. Use File -> Set Game
-Folder to switch. The two configs are independent. The old shared config is copied into the edition
-config on first run.
+Folder to switch. The config keeps a separate game path for each game. Older config folders are
+migrated on first run.
 
 Release packages are split the same way:
 
@@ -67,7 +68,7 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   the SaS1Resalter override root.
 - Map: edits `map/data/<variant>/fortress.zax` (the only map the game loads). Canvas with pan,
   wheel zoom, optional parallax preview, culled sprite drawing from the real sheets and a
-  collision or area overlay. Layers 0 to 18 hold sprite segs and layer 19 holds entities; click
+  collision or area overlay. Shift+click places the selected palette cell. Layers 0 to 18 hold sprite segs and layer 19 holds entities; click
   selects on the selected layer, Ctrl+click picks from any visible layer, drag moves, right drag
   rotates (Shift scales). Segs and entities can be placed from the sheet palette or monster list,
   replaced, duplicated, deleted and reordered; sequence seg IDs follow deletes and reorders.
@@ -114,21 +115,94 @@ Background image layers are stored separately per mode in the trailing `imgs` bl
 `skilltree.zsx`. SaS1Resalter keeps both image arrays and applies the active mode's array when
 the game switches mode, so Enhanced and Classic backgrounds are independent.
 
+### Randomizer
+
+Preset Info has a seeded randomizer with separate Items, Enemies and Bosses toggles and a
+"Keep difficulty tiers" option. The preset stores only the seed and toggles in `randomizer.json`,
+so exporting the preset shares the world. Apply shuffles the map deployed by the enabled presets
+(or the game map) and writes it under the SaS1Resalter override root for both modes. The same
+seed, options and inputs always give the same files. Start a new character after changing them.
+
+- Items: `chest` and `drop` lines of one time pickups trade places. Keys, boss drops and story
+  items stay.
+- Enemies: normal monsters trade places with others of the same movement, size and tier. NPCs,
+  traps, mimics, Sailors, FrostGel, guardians and every monster tied to a script or sequence stay.
+- Bosses: bosses trade places between arenas of the same size. Boss flags and drops stay with the
+  arena. Story, multi boss and terrain bound fights stay.
+
+Moved monsters are not rescaled, so turning off "Keep difficulty tiers" can put late game enemies
+at the start. The full exclusion rules are in `src/randomizer.rs`.
+
+### Custom maps
+
+Preset Info shows whether the edited preset has a custom map and can copy one from another
+installed preset, load a `.zax` file, or return to the game map. A file that does not parse as a
+map is refused. Save the preset to keep the change. Manager shows which enabled preset supplies
+the map and the randomizer: the last enabled one wins, and the randomizer shuffles that map.
+
+### Templates
+
+Manager, "New preset from template", creates a new preset from your own game files for the data
+set that is loaded (Enhanced or Classic). The templates are rules built into the app: no mod data
+is shipped, and the game folder is only read. The preset is not enabled automatically. It can
+also carry a custom map and randomizer settings. Picking a base template selects its recommended
+skill tree and weapon variance, which you can then change.
+
+| Base | Selects |
+| --- | --- |
+| Vanilla base | Vanilla skill tree, no variance |
+| Three ranks with weapon variance | Three class ranks, weapon variance |
+
+| Skill tree | What it does |
+| --- | --- |
+| Vanilla skill tree | No override |
+| Three class ranks | Class 4 and 5 nodes become stat nodes with the same bonus and cost. Item rank requirements 1-5 become 1, 1, 2, 2, 3, so no item gets harder to equip. |
+| Stats only | Six stat nodes (Strength, Dexterity, Magic, Wisdom, Endurance, Will) with 99 ranks. No item class requirements. |
+
+"Add weapon variance" sets `UsePlayerWeaponVariance`, which SaS1Resalter applies as 90 to 110
+percent on each player weapon hit. The other templates that change the tree need SaS1Resalter too.
+
+Both changed trees keep every node slot, so existing saves load. Under Stats only, points an
+existing character spent in other nodes do nothing until the preset is disabled, heavy weapons
+can only be used two handed (as at the exact required rank in the game), and there are no flask
+nodes: three red flasks and no blue ones. Ranks bought in a stat node stay in the save after
+disabling the preset, so use a separate character for it.
+
+A SaS1 preset holds a full item catalog, so a later enabled preset with its own catalog puts the
+vanilla item requirements back. Keep a template preset below such presets, or edit the template
+preset itself.
+
+Not reproduced from Desalinated: the Dreamers Vision items and balance, its exact 3 Tier tree,
+the Salt2 template (disabled there) and the RPG template with its Adv. Stats Only tree (marked
+work in progress there). Their data is not public or is theirs, so nothing is published here
+under those names.
+
+### Salt and Sacrifice
+
+There is no randomizer for Salt and Sacrifice. The SaS2 feature audit found no safe counterpart:
+the map parser reads only the entity layer and cannot write a map back, and the loader has no
+fallback if a replaced map fails to load.
+
 ## Presets
 
 Presets are game-specific. Salt and Sacrifice uses:
 
-    ~/.config/sas-resalinated/presets
+    ~/.config/sas-resalinated/sas2/presets
 
 Salt and Sanctuary uses:
 
-    ~/.config/sas-resalinated/sas1-presets
+    ~/.config/sas-resalinated/sas1/presets
 
 A Salt and Sanctuary preset stores full loot and monster catalogs (`loot.zlx`, `monsters.zox`), a
 shop edit delta (`shop_edits.zdx`), disabled items, upgrade rules, and the working assets snapshot
 (custom icons, texture metadata, texture PNGs and character definitions), so it is also a complete
-restore point. The enabled order is stored in `enabled.json` in the same folder. Salt and Sacrifice
-keeps using the loader's enabled list in `BepInEx/config/amione.SaS2Resalter.cfg`.
+restore point. For both games the enabled order is stored in `enabled.json` in the presets folder.
+Salt and Sacrifice also mirrors that order into `BepInEx/config/amione.SaS2Resalter.cfg`.
+
+Enabling a preset puts it at the top of the enabled list. Apply merges from top to bottom and later
+entries win, so move a preset down to let it override the ones above it. The generated
+`Vanilla (Base)` entry is skipped by the merge. Importing a preset zip normally leaves it available.
+Only an older zip whose folder has to be renamed is enabled automatically.
 
 Manager can import a preset zip or a Desalinated mod folder or zip (3.0 Vanilla layout and 2.1
 mods such as Sodium Enriched, including legacy 2.1 `charclass/charclass.sjson`) into a new
@@ -145,10 +219,24 @@ graph script editor with value wires, custom functions, validation and dry-run. 
 deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder; see
 `docs/sidecars.md`.
 
-Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Projectiles and Hazeburnt Spawns. Those
-systems have no equivalent in Salt and Sanctuary.
+Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Weapon Classes, Projectiles and
+Hazeburnt Spawns. Weapon Classes sets stamina cost and poise damage per weapon and ranged
+subtype in `rules/weaponclasses.json`. Talisman and artifact boosts can also take an expression
+of the player's level, stats, current pools, silver and experience instead of a numeric range.
 
-Salt and Sanctuary only: Map, Creed Items, Helpers, Globals, Hit Table and Character Sheet.
+Character Sheet is in both games. SaS2 has its own field table (base stats, softcap, stamina
+regen, run speed, parry window, death losses, sell ratio and fall damage) in
+`rules/charactersheet.json`.
+
+Globals is in both games. SaS2 has the armor defense divisor and status effect ratios for
+damage, duration, buildup and threshold.
+
+Salt and Sanctuary only: Map, Creed Items and Hit Table.
+
+Helpers is in both games. Both edit letter scaling thresholds, with each game's own vanilla
+values, saved in `rules/letterscaling.json`. In SaS2 it also binds spell scripts to
+consumables. It edits upgrade material groups saved in
+`rules/lootupgrades.json`. SaS2 groups set the material and count for each level from +0 to +10.
 
 Both Character Classes editors load the deployed `rules/charclass.json` override when a game
 folder is opened, and the loads clear when the preset is loaded. Custom classes are appended
@@ -161,6 +249,13 @@ background image layers from `logos.xnb` and `logos.zsx`, custom nodes using exi
 0-31, validation and undo/redo. Preset Info stores it in the preset assets and Apply writes it to
 `BepInEx/config/amione.SaS2Resalter/SkillTree/data/skilltree.zsx`; the trailing 2536 bytes of the
 installed file are preserved across round trips. Background cells pick from the logos sheet.
+Stat nodes can override their max rank, saved in `skilltree_ext.json`.
+
+Both skill tree editors have a localization table for the selected node and a JSON export and
+import for every node, with the same exchange shape: `schema` 1 and `nodes` entries of `index`,
+`name`, `titles`, `descriptions` and `base_descriptions`. Import matches by unique name, or by
+index and name for duplicates, and empty vectors keep the existing text. The text is stored in
+the skill tree file, so no loader sidecar is involved.
 
 Numeric reference fields use Pick buttons next to the normal inputs. Pick popups share a
 searchable modal style based on the Add Items tile grid: SaS1 item type and upgrade material,
@@ -186,7 +281,7 @@ Language selectors use short labels (EN, RU, and so on) and hide unused slots by
 
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
 Configure UI) groups related tabs under hover or click dropdowns: Equipment (Items, Talisman
-Boosts, Artifact Boosts) and Characters (Monsters, Animations, Character Classes, Hazeburnt
+Boosts, Artifact Boosts, Weapon Classes) and Characters (Monsters, Animations, Character Classes, Hazeburnt
 Spawns). Turning it off shows every tab inline in the same grouped order, wrapping across lines.
 Groups with only one available tab in the current game show that tab directly. The save editor tab
 bars also wrap onto extra lines.
