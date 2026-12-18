@@ -39,7 +39,7 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   be added, cloned, reset to vanilla and deleted, and multi-selected items can be edited together.
   Missing icons draw a framed placeholder. Pick icon opens the vanilla atlas grouped by item type;
   Pick custom icon opens the imported custom icons grouped by atlas row.
-- Custom icons: the Images tab imports PNG icons into a separate custom atlas. An item uses a
+- Custom icons: the Item Icons tab imports PNG icons into a separate custom atlas. An item uses a
   custom icon with Image = 1024 + local index. Apply composites the merged icon set into
   `BepInEx/config/amione.SaS1Resalter/textures/custom_items.png`; SaS1Resalter redirects those draws.
 - Shops: the Shop tab edits per-merchant dialog nodes and their item shelves, with gates, plus All
@@ -212,7 +212,7 @@ startup.
 ## Tab parity
 
 Shared by both games: Manager, Preset Info, Items, Monsters, Textures, Animations, Skill Tree,
-Character Classes, Images (custom icons), Shop and Spells, plus the common settings and UI theme
+Character Classes, Item Icons, Shop and Spells, plus the common settings and UI theme
 editor. Spells edits
 magic items and extended spell definitions, adds custom spells, and includes a full-screen node
 graph script editor with value wires, custom functions, validation and dry-run. Spell scripts
@@ -233,7 +233,7 @@ damage, duration, buildup and threshold.
 
 Salt and Sanctuary only: Map, Creed Items and Hit Table.
 
-Helpers is in both games. Both edit letter scaling thresholds, with each game's own vanilla
+Scaling & Upgrades is in both games. Both edit letter scaling thresholds, with each game's own vanilla
 values, saved in `rules/letterscaling.json`. In SaS2 it also binds spell scripts to
 consumables. It edits upgrade material groups saved in
 `rules/lootupgrades.json`. SaS2 groups set the material and count for each level from +0 to +10.
@@ -280,9 +280,12 @@ Language selectors use short labels (EN, RU, and so on) and hide unused slots by
 -> Configure UI has a "Show unused language slots" option to reveal every slot.
 
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
-Configure UI) groups related tabs under hover or click dropdowns: Equipment (Items, Talisman
-Boosts, Artifact Boosts, Weapon Classes) and Characters (Monsters, Animations, Character Classes, Hazeburnt
-Spawns). Turning it off shows every tab inline in the same grouped order, wrapping across lines.
+Configure UI) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
+Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Classes,
+Skill Tree, Character Sheet), Creatures (Monsters, Animations, Hazeburnt Spawns) and Combat
+(Spells, Projectiles, Hit Table, Globals). Each game lists only the tabs it has. Manager, Preset
+Info, Map and Textures stay direct buttons. Turning it off shows every tab inline in the same
+grouped order, wrapping across lines.
 Groups with only one available tab in the current game show that tab directly. The save editor tab
 bars also wrap onto extra lines.
 

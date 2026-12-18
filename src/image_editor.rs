@@ -6,7 +6,7 @@ use sas_parser::xnb_loader::load_texture_from_path;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Editor state for the Images tab: add custom item icons so custom items don't reuse a vanilla
+/// Editor state for the Item Icons tab: add custom item icons so custom items don't reuse a vanilla
 /// icon.
 ///
 /// Vanilla icons live in `items.xnb` (128x128 tiles). That atlas can't grow (a taller texture

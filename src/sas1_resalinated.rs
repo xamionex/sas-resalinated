@@ -115,7 +115,7 @@ pub struct Sas1State {
     /// Dialog catalog as it exists in the game install.
     pub vanilla_dialog: Option<sas_parser::sas1::DialogCatalog>,
     pub item_atlas: Option<crate::atlas::ItemAtlas>,
-    /// Custom icon editor (Images tab, custom icon picker and item grid).
+    /// Custom icon editor (Item Icons tab, custom icon picker and item grid).
     pub image_editor: crate::image_editor::ImageEditor,
     pub sheet_textures: HashMap<String, TextureHandle>,
     pub monster_textures: HashMap<String, TextureHandle>,

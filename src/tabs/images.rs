@@ -5,7 +5,7 @@ use eframe::egui;
 use egui::{Color32, Ui};
 use sas_parser::Game;
 
-/// Images tab: import custom item icons into a separate custom atlas.
+/// Item Icons tab: import custom item icons into a separate custom atlas.
 /// An item uses one by setting its Img field to the shown value (vanilla capacity + the icon's local index); the loader draws it from the custom atlas.
 /// Icons are stored in the working folder, saved into presets, and composited into the live config on Apply.
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -20,7 +20,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     show_editor(&mut app.image_editor, &game_path, ui);
 }
 
-/// SaS1 Images tab. Uses its own working-assets folder so custom icons never mix with SaS2.
+/// SaS1 Item Icons tab. Uses its own working-assets folder so custom icons never mix with SaS2.
 pub fn show_sas1(state: &mut Sas1State, ui: &mut Ui) {
     let Some(game_path) = state.root.clone() else {
         ui.label("Game folder not set. Set it in Settings to manage icons.");

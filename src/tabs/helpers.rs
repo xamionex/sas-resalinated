@@ -1,4 +1,4 @@
-//! Helpers tab: Letter Scaling thresholds and named Loot Upgrades groups.
+//! Scaling & Upgrades tab: Letter Scaling thresholds and named Loot Upgrades groups.
 
 use crate::app::ResalinatedApp;
 use crate::sidecars::letter_rows;

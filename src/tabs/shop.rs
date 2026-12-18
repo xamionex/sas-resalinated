@@ -3853,7 +3853,7 @@ pub mod sas1 {
                     if ui
                         .add_enabled(has_custom, egui::Button::new("Pick custom icon"))
                         .on_hover_text(
-                            "Choose an icon imported in the Images tab, grouped by atlas row",
+                            "Choose an icon imported in the Item Icons tab, grouped by atlas row",
                         )
                         .clicked()
                     {

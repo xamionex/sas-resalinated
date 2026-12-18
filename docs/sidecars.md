@@ -66,7 +66,7 @@ Unknown names or missing files fall back to the vanilla behavior and log once.
 ### Salt and Sacrifice consumable scripts
 
 An entry named after a consumable with a `script_id` runs that script when the item takes
-effect. Edit these in Helpers -> Consumable Scripts. `replace_effect` skips the game's effect,
+effect. Edit these in Scaling & Upgrades -> Consumable Scripts. `replace_effect` skips the game's effect,
 pays the item's use cost as usual, uses one item up and runs the script. `keep_item` with
 `replace_effect` keeps the item. Without `replace_effect` the game's effect happens first and
 the script runs after it; an item with no effect of its own is then not used up.

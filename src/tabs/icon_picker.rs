@@ -288,7 +288,7 @@ pub fn show(
                     }
                     IconPickerMode::Custom => {
                         ui.label(
-                            "No custom icons yet. Import one in the Images tab, then set the item's Image value here.",
+                            "No custom icons yet. Import one in the Item Icons tab, then set the item's Image value here.",
                         );
                     }
                 }

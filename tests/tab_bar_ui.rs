@@ -8,6 +8,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use support::Screen;
 
+const GROUPS: [&str; 4] = ["Items", "Player", "Creatures", "Combat"];
+
 struct World {
     active: Tab,
     game: Game,
@@ -71,6 +73,16 @@ fn drawn_tabs(world: &World) -> Vec<Tab> {
         .collect()
 }
 
+fn drawn_groups(world: &World) -> Vec<&'static str> {
+    world
+        .layout
+        .borrow()
+        .groups
+        .iter()
+        .map(|(label, _)| *label)
+        .collect()
+}
+
 #[test]
 fn inline_tabs_wrap_in_grouped_order_and_stay_clickable() {
     let mut screen = Screen::new();
@@ -108,26 +120,20 @@ fn inline_tabs_wrap_in_grouped_order_and_stay_clickable() {
 }
 
 #[test]
-fn equipment_and_characters_dropdowns_open_on_hover_and_click() {
+fn group_dropdowns_open_on_hover_and_click() {
     let mut screen = Screen::new();
     let mut w = world(Game::Sas2, true, 14.0);
     screen.settle(&mut w, &run);
 
-    let groups: Vec<&'static str> = w
-        .layout
-        .borrow()
-        .groups
-        .iter()
-        .map(|(label, _)| *label)
-        .collect();
-    assert_eq!(groups, vec!["Equipment", "Characters"]);
-    assert!(!drawn_tabs(&w).contains(&Tab::Items));
-    assert!(!drawn_tabs(&w).contains(&Tab::Monsters));
-    assert!(drawn_tabs(&w).contains(&Tab::Projectiles));
+    assert_eq!(drawn_groups(&w), GROUPS);
+    assert_eq!(
+        drawn_tabs(&w),
+        vec![Tab::Manager, Tab::PresetInfo, Tab::Textures]
+    );
 
-    // Hovering Equipment opens its dropdown without a click.
-    let equipment = group_rect(&w, "Equipment").center();
-    screen.frame(vec![egui::Event::PointerMoved(equipment)], &mut w, &run);
+    // Hovering Items opens its dropdown without a click.
+    let items = group_rect(&w, "Items").center();
+    screen.frame(vec![egui::Event::PointerMoved(items)], &mut w, &run);
     screen.settle(&mut w, &run);
     let hovered_members = drawn_tabs(&w);
     assert!(hovered_members.contains(&Tab::Items));
@@ -140,20 +146,15 @@ fn equipment_and_characters_dropdowns_open_on_hover_and_click() {
     assert_eq!(w.active, Tab::Talismans);
     assert!(!drawn_tabs(&w).contains(&Tab::Talismans));
 
-    // Clicking the Characters parent opens its dropdown too.
-    let characters = group_rect(&w, "Characters").center();
-    screen.click(characters, &mut w, &run);
+    // Clicking the Creatures parent opens its dropdown too.
+    let creatures = group_rect(&w, "Creatures").center();
+    screen.click(creatures, &mut w, &run);
     screen.settle(&mut w, &run);
-    let character_members = drawn_tabs(&w);
-    for tab in [
-        Tab::Monsters,
-        Tab::Animations,
-        Tab::CharClasses,
-        Tab::HazeburntSpawns,
-    ] {
+    let creature_members = drawn_tabs(&w);
+    for tab in [Tab::Monsters, Tab::Animations, Tab::HazeburntSpawns] {
         assert!(
-            character_members.contains(&tab),
-            "{tab:?} should be in the Characters dropdown"
+            creature_members.contains(&tab),
+            "{tab:?} should be in the Creatures dropdown"
         );
     }
     let animations = tab_rect(&w, Tab::Animations).center();
@@ -162,52 +163,29 @@ fn equipment_and_characters_dropdowns_open_on_hover_and_click() {
     assert_eq!(w.active, Tab::Animations);
 
     // Ungrouped tabs remain direct buttons.
-    let projectiles = tab_rect(&w, Tab::Projectiles).center();
-    screen.click(projectiles, &mut w, &run);
-    assert_eq!(w.active, Tab::Projectiles);
+    let textures = tab_rect(&w, Tab::Textures).center();
+    screen.click(textures, &mut w, &run);
+    assert_eq!(w.active, Tab::Textures);
 }
 
 #[test]
-fn sas1_uses_only_the_characters_dropdown_and_keeps_items_direct() {
+fn sas1_keeps_map_direct_and_filters_group_members() {
     let mut screen = Screen::new();
     let mut w = world(Game::Sas1, true, 14.0);
     screen.settle(&mut w, &run);
 
-    let groups: Vec<&'static str> = w
-        .layout
-        .borrow()
-        .groups
-        .iter()
-        .map(|(label, _)| *label)
-        .collect();
-    assert_eq!(groups, vec!["Characters"]);
+    assert_eq!(drawn_groups(&w), GROUPS);
     assert_eq!(
         drawn_tabs(&w),
-        vec![
-            Tab::Manager,
-            Tab::PresetInfo,
-            Tab::Items,
-            Tab::Textures,
-            Tab::SkillTree,
-            Tab::Map,
-            Tab::Images,
-            Tab::Shop,
-            Tab::Spells,
-            Tab::CreedItems,
-            Tab::Helpers,
-            Tab::Globals,
-            Tab::HitTable,
-            Tab::CharacterSheet,
-        ]
+        vec![Tab::Manager, Tab::PresetInfo, Tab::Map, Tab::Textures]
     );
 
-    let characters = group_rect(&w, "Characters").center();
-    screen.click(characters, &mut w, &run);
+    let creatures = group_rect(&w, "Creatures").center();
+    screen.click(creatures, &mut w, &run);
     screen.settle(&mut w, &run);
     let open = drawn_tabs(&w);
     assert!(open.contains(&Tab::Monsters));
     assert!(open.contains(&Tab::Animations));
-    assert!(open.contains(&Tab::CharClasses));
     assert!(!open.contains(&Tab::HazeburntSpawns));
 
     let monsters = tab_rect(&w, Tab::Monsters).center();

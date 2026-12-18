@@ -74,7 +74,7 @@ impl Tab {
             Tab::Monsters => "Monsters",
             Tab::Textures => "Textures",
             Tab::Animations => "Animations",
-            Tab::Images => "Images",
+            Tab::Images => "Item Icons",
             Tab::Shop => "Shop",
             Tab::Spells => "Spells",
             Tab::CharClasses => "CharClasses",
@@ -85,7 +85,7 @@ impl Tab {
             Tab::Projectiles => "Projectiles",
             Tab::HazeburntSpawns => "HazeburntSpawns",
             Tab::CreedItems => "CreedItems",
-            Tab::Helpers => "Helpers",
+            Tab::Helpers => "Scaling & Upgrades",
             Tab::Globals => "Globals",
             Tab::HitTable => "HitTable",
             Tab::CharacterSheet => "CharacterSheet",
@@ -94,10 +94,14 @@ impl Tab {
     }
 }
 
-/// Group label for the Items, Talisman Boosts and Artifact Boosts tabs.
-pub const EQUIPMENT_TAB_GROUP: &str = "Equipment";
-/// Group label for the Monsters, Animations, Character Classes and Hazeburnt Spawns tabs.
-pub const CHARACTERS_TAB_GROUP: &str = "Characters";
+/// Group label for the item, gear, shop, scaling and icon tabs.
+pub const ITEMS_TAB_GROUP: &str = "Items";
+/// Group label for the player character tabs.
+pub const PLAYER_TAB_GROUP: &str = "Player";
+/// Group label for the monster and animation tabs.
+pub const CREATURES_TAB_GROUP: &str = "Creatures";
+/// Group label for the spell, projectile, hit and global rule tabs.
+pub const COMBAT_TAB_GROUP: &str = "Combat";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TabEntry {
@@ -136,52 +140,92 @@ const TAB_ENTRIES: [TabEntry; 22] = [
     TabEntry {
         tab: Tab::Items,
         label: "Items",
-        group: Some(EQUIPMENT_TAB_GROUP),
-    },
-    TabEntry {
-        tab: Tab::Talismans,
-        label: "Talisman Boosts",
-        group: Some(EQUIPMENT_TAB_GROUP),
-    },
-    TabEntry {
-        tab: Tab::Artifacts,
-        label: "Artifact Boosts",
-        group: Some(EQUIPMENT_TAB_GROUP),
+        group: Some(ITEMS_TAB_GROUP),
     },
     TabEntry {
         tab: Tab::WeaponClasses,
         label: "Weapon Classes",
-        group: Some(EQUIPMENT_TAB_GROUP),
+        group: Some(ITEMS_TAB_GROUP),
     },
     TabEntry {
-        tab: Tab::Monsters,
-        label: "Monsters",
-        group: Some(CHARACTERS_TAB_GROUP),
+        tab: Tab::Talismans,
+        label: "Talisman Boosts",
+        group: Some(ITEMS_TAB_GROUP),
     },
     TabEntry {
-        tab: Tab::Animations,
-        label: "Animations",
-        group: Some(CHARACTERS_TAB_GROUP),
+        tab: Tab::Artifacts,
+        label: "Artifact Boosts",
+        group: Some(ITEMS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::CreedItems,
+        label: "Creed Items",
+        group: Some(ITEMS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Shop,
+        label: "Shop",
+        group: Some(ITEMS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Helpers,
+        label: "Scaling & Upgrades",
+        group: Some(ITEMS_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Images,
+        label: "Item Icons",
+        group: Some(ITEMS_TAB_GROUP),
     },
     TabEntry {
         tab: Tab::CharClasses,
         label: "Character Classes",
-        group: Some(CHARACTERS_TAB_GROUP),
-    },
-    TabEntry {
-        tab: Tab::HazeburntSpawns,
-        label: "Hazeburnt Spawns",
-        group: Some(CHARACTERS_TAB_GROUP),
-    },
-    TabEntry {
-        tab: Tab::Textures,
-        label: "Textures",
-        group: None,
+        group: Some(PLAYER_TAB_GROUP),
     },
     TabEntry {
         tab: Tab::SkillTree,
         label: "Skill Tree",
-        group: None,
+        group: Some(PLAYER_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::CharacterSheet,
+        label: "Character Sheet",
+        group: Some(PLAYER_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Monsters,
+        label: "Monsters",
+        group: Some(CREATURES_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Animations,
+        label: "Animations",
+        group: Some(CREATURES_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::HazeburntSpawns,
+        label: "Hazeburnt Spawns",
+        group: Some(CREATURES_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Spells,
+        label: "Spells",
+        group: Some(COMBAT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Projectiles,
+        label: "Projectiles",
+        group: Some(COMBAT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::HitTable,
+        label: "Hit Table",
+        group: Some(COMBAT_TAB_GROUP),
+    },
+    TabEntry {
+        tab: Tab::Globals,
+        label: "Globals",
+        group: Some(COMBAT_TAB_GROUP),
     },
     TabEntry {
         tab: Tab::Map,
@@ -189,48 +233,8 @@ const TAB_ENTRIES: [TabEntry; 22] = [
         group: None,
     },
     TabEntry {
-        tab: Tab::Images,
-        label: "Images",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::Shop,
-        label: "Shop",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::Spells,
-        label: "Spells",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::Projectiles,
-        label: "Projectiles",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::CreedItems,
-        label: "Creed Items",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::Helpers,
-        label: "Helpers",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::Globals,
-        label: "Globals",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::HitTable,
-        label: "Hit Table",
-        group: None,
-    },
-    TabEntry {
-        tab: Tab::CharacterSheet,
-        label: "Character Sheet",
+        tab: Tab::Textures,
+        label: "Textures",
         group: None,
     },
 ];
@@ -305,7 +309,7 @@ struct TabBarState {
 /// `ui.horizontal_wrapped`) so inline tabs flow onto additional lines.
 ///
 /// With `use_dropdown_tabs` on, grouped tabs collapse under one parent button
-/// ("Equipment" and "Characters") whose dropdown opens on hover or click.
+/// ("Items", "Player", "Creatures" and "Combat") whose dropdown opens on hover or click.
 /// With it off, every tab is shown inline in the same grouped order.
 pub fn tab_bar(
     ui: &mut eframe::egui::Ui,
@@ -453,22 +457,22 @@ mod tests {
                 "Manager",
                 "Preset Info",
                 "Items",
+                "Weapon Classes",
                 "Talisman Boosts",
                 "Artifact Boosts",
-                "Weapon Classes",
+                "Shop",
+                "Scaling & Upgrades",
+                "Item Icons",
+                "Character Classes",
+                "Skill Tree",
+                "Character Sheet",
                 "Monsters",
                 "Animations",
-                "Character Classes",
                 "Hazeburnt Spawns",
-                "Textures",
-                "Skill Tree",
-                "Images",
-                "Shop",
                 "Spells",
                 "Projectiles",
-                "Helpers",
                 "Globals",
-                "Character Sheet",
+                "Textures",
             ]
         );
     }
@@ -481,20 +485,20 @@ mod tests {
                 "Manager",
                 "Preset Info",
                 "Items",
+                "Creed Items",
+                "Shop",
+                "Scaling & Upgrades",
+                "Item Icons",
+                "Character Classes",
+                "Skill Tree",
+                "Character Sheet",
                 "Monsters",
                 "Animations",
-                "Character Classes",
-                "Textures",
-                "Skill Tree",
-                "Map",
-                "Images",
-                "Shop",
                 "Spells",
-                "Creed Items",
-                "Helpers",
-                "Globals",
                 "Hit Table",
-                "Character Sheet",
+                "Globals",
+                "Map",
+                "Textures",
             ]
         );
     }
@@ -516,23 +520,17 @@ mod tests {
             vec![
                 "Manager",
                 "Preset Info",
-                "Equipment: Items, Talisman Boosts, Artifact Boosts, Weapon Classes",
-                "Characters: Monsters, Animations, Character Classes, Hazeburnt Spawns",
+                "Items: Items, Weapon Classes, Talisman Boosts, Artifact Boosts, Shop, Scaling & Upgrades, Item Icons",
+                "Player: Character Classes, Skill Tree, Character Sheet",
+                "Creatures: Monsters, Animations, Hazeburnt Spawns",
+                "Combat: Spells, Projectiles, Globals",
                 "Textures",
-                "Skill Tree",
-                "Images",
-                "Shop",
-                "Spells",
-                "Projectiles",
-                "Helpers",
-                "Globals",
-                "Character Sheet",
             ]
         );
     }
 
     #[test]
-    fn sas1_dropdown_controls_keep_lone_equipment_item_as_a_tab() {
+    fn sas1_dropdown_controls_filter_group_members() {
         let controls = tab_controls(&game_tabs(Game::Sas1));
         let summary: Vec<String> = controls
             .iter()
@@ -548,19 +546,12 @@ mod tests {
             vec![
                 "Manager",
                 "Preset Info",
-                "Items",
-                "Characters: Monsters, Animations, Character Classes",
-                "Textures",
-                "Skill Tree",
+                "Items: Items, Creed Items, Shop, Scaling & Upgrades, Item Icons",
+                "Player: Character Classes, Skill Tree, Character Sheet",
+                "Creatures: Monsters, Animations",
+                "Combat: Spells, Hit Table, Globals",
                 "Map",
-                "Images",
-                "Shop",
-                "Spells",
-                "Creed Items",
-                "Helpers",
-                "Globals",
-                "Hit Table",
-                "Character Sheet",
+                "Textures",
             ]
         );
     }
