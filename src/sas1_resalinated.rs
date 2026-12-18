@@ -1317,6 +1317,23 @@ impl Sas1State {
         }
     }
 
+    /// Add a blank cell to the sheet at `index`: reuse the first empty slot, otherwise append a
+    /// new cell at the end. Returns the new cell index.
+    pub(crate) fn add_sheet_cell(&mut self, index: usize) -> Option<usize> {
+        let sheet = self.sheets.as_mut()?.sheets.get_mut(index)?;
+        let cell_index = if let Some(slot) = sheet.cells.iter().position(|cell| cell.is_none()) {
+            sheet.cells[slot] = Some(sas_parser::sas1::texture_sheet::SpriteCell::default());
+            slot
+        } else {
+            sheet
+                .cells
+                .push(Some(sas_parser::sas1::texture_sheet::SpriteCell::default()));
+            sheet.cells.len() - 1
+        };
+        self.sheets_dirty = true;
+        Some(cell_index)
+    }
+
     pub(crate) fn rename_sheet(&mut self, index: usize, new_name: &str) -> Result<(), String> {
         let new_name = new_name.trim();
         if new_name.is_empty() {
@@ -2019,6 +2036,27 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn add_sheet_cell_reuses_empty_slots_then_appends() {
+        let mut state = Sas1State::default();
+        let mut catalog = sas_parser::sas1::TextureSheetCatalog::default();
+        catalog.sheets.push(sas_parser::sas1::texture_sheet::TextureSheet {
+            name: "test_sheet".to_string(),
+            kind: 2,
+            cells: vec![None, Some(sas_parser::sas1::texture_sheet::SpriteCell::default()), None],
+        });
+        catalog.by_name.insert("test_sheet".to_string(), 0);
+        state.sheets = Some(catalog);
+        assert_eq!(state.add_sheet_cell(0), Some(0));
+        assert!(state.sheets_dirty);
+        assert_eq!(state.add_sheet_cell(0), Some(2));
+        assert_eq!(state.add_sheet_cell(0), Some(3));
+        let sheet = state.sheets.as_ref().unwrap().sheets.first().unwrap();
+        assert_eq!(sheet.cells.len(), 4);
+        assert!(sheet.cells.iter().all(|cell| cell.is_some()));
+        assert!(state.add_sheet_cell(9).is_none());
+    }
 }
 
 impl Sas1State {
@@ -2413,4 +2451,5 @@ impl Sas1State {
         }
         self.keyframe_selected = Some(index);
     }
+
 }

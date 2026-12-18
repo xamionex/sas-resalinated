@@ -296,6 +296,18 @@ fn show_cell_editor(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path
 
     ui.separator();
 
+    // Cell list actions.
+    ui.heading("Cells");
+    if ui
+        .button("Add Cell")
+        .on_hover_text("Reuse the first empty slot, or append a new blank cell at the end")
+        .clicked()
+        && let Some(new_index) = app.texture_editor.add_cell(tex_idx)
+    {
+        app.texture_editor.status = Some(format!("Added cell {} to '{}'", new_index, name));
+    }
+    ui.separator();
+
     // Cell editor.
     ui.heading("Cell");
     let Some(cell_idx) = app.texture_editor.selected_cell else {
@@ -618,6 +630,19 @@ pub mod sas1 {
                 }
             }
 
+            ui.separator();
+
+            // Cell list actions.
+            ui.heading("Cells");
+            if ui
+                .button("Add Cell")
+                .on_hover_text("Reuse the first empty slot, or append a new blank cell at the end")
+                .clicked()
+                && let Some(new_index) = self.add_sheet_cell(index)
+            {
+                self.cell_selected = Some(new_index);
+                self.status = format!("Added cell {new_index} to '{name}'");
+            }
             ui.separator();
 
             // Cell editor.

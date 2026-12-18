@@ -1,7 +1,7 @@
 use egui::TextureHandle;
 use sas_parser::subflags::SubFlagDefCatalog;
 use sas_parser::xnb_loader::load_texture_from_path;
-use sas_parser::xtexture::{MasterTextures, XTextureRaw};
+use sas_parser::xtexture::{MasterTextures, XSpriteRaw, XTextureRaw};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -133,6 +133,23 @@ impl TextureEditor {
         self.selected_texture = Some(idx);
         self.selected_cell = None;
         Some(idx)
+    }
+
+    /// Add a blank cell to the texture at `idx`: reuse the first empty slot, otherwise append
+    /// a new cell at the end, and select it.
+    pub fn add_cell(&mut self, idx: usize) -> Option<usize> {
+        let master = self.master.as_mut()?;
+        let (_, tex) = master.entries.get_mut(idx)?;
+        let cell_index = if let Some(slot) = tex.cells.iter().position(|cell| cell.is_none()) {
+            tex.cells[slot] = Some(XSpriteRaw::default());
+            slot
+        } else {
+            tex.cells.push(Some(XSpriteRaw::default()));
+            tex.cells.len() - 1
+        };
+        self.selected_cell = Some(cell_index);
+        self.dirty = true;
+        Some(cell_index)
     }
 
     /// Duplicate the texture at `idx` (cell metadata + sheet pixels) under a new unique name.
@@ -488,5 +505,42 @@ fn unique_texture_name(master: &MasterTextures, base: &str) -> String {
             return candidate;
         }
         i += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_cell_reuses_empty_slots_then_appends() {
+        let mut editor = TextureEditor::default();
+        let mut master = MasterTextures::default();
+        master.entries.push((
+            b"tex".to_vec(),
+            XTextureRaw {
+                texture_type: 2,
+                cells: vec![None, Some(XSpriteRaw::default()), None],
+            },
+        ));
+        editor.master = Some(master);
+        assert_eq!(editor.add_cell(0), Some(0));
+        assert_eq!(editor.selected_cell, Some(0));
+        assert!(editor.dirty);
+        assert_eq!(editor.add_cell(0), Some(2));
+        assert_eq!(editor.add_cell(0), Some(3));
+        assert_eq!(editor.master.as_ref().unwrap().entries[0].1.cells.len(), 4);
+        assert!(
+            editor
+                .master
+                .as_ref()
+                .unwrap()
+                .entries[0]
+                .1
+                .cells
+                .iter()
+                .all(|cell| cell.is_some())
+        );
+        assert_eq!(editor.add_cell(9), None);
     }
 }

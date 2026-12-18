@@ -45,7 +45,8 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   Shops, All Transmutes and All Upgrades. Transmute and upgrade menu nodes link to the matching
   editor. Command entries stay read-only.
 - Textures: browse `texturesheet/data/master.zcm`, view the sheet, select a cell and edit its
-  rectangle, origin, char_ref and flags. Import a PNG override for a texture and open the override
+  rectangle, origin, char_ref and flags. Add Cell (both games) fills the first empty cell slot or
+  appends a new blank cell and selects it. Import a PNG override for a texture and open the override
   in an external editor. Preset Info saves the cell metadata and PNGs with the preset assets, and
   Manager Apply writes them to the loader. Export any sheet to PNG.
 - Animations: the same three-panel editor as Salt and Sacrifice: character list, animation list,
