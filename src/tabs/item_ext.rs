@@ -468,7 +468,7 @@ fn show_affix_editor(ui: &mut Ui, ext: &mut ItemExt, category: i32) {
         sas_parser::sas1::loot_names::CATEGORY_MAGIC => "Magic affixes",
         _ => "Affixes",
     };
-    ui.label(egui::RichText::new(format!("{label} ({})", ext.affixes.len())).strong());
+    ui.label(format!("{label} ({})", ext.affixes.len()));
     let mut remove_affix = None;
     for (index, affix) in ext.affixes.iter_mut().enumerate() {
         ui.group(|ui| {
@@ -565,7 +565,7 @@ fn show_affix_editor(ui: &mut Ui, ext: &mut ItemExt, category: i32) {
 
 pub fn show_section(ui: &mut Ui, def: &LootDef, ext: &mut ItemExt) {
     let modified = !item_ext_is_empty(ext);
-    let title = egui::RichText::new("Extended Item Fields (item_ext.json)").strong();
+    let title = egui::RichText::new("Extended Item Fields (item_ext.json)");
     let title = if modified { title.color(CHANGED_COLOR) } else { title };
     egui::CollapsingHeader::new(title)
         .id_salt("sas1_item_ext_section")
