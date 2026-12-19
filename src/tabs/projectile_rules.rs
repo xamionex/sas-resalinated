@@ -58,6 +58,8 @@ fn item_info(app: &ResalinatedApp, name: &str) -> Option<(String, i32)> {
 
 fn title_of(app: &ResalinatedApp, builtin: &Builtin) -> String {
     match builtin.icon {
+        // The item only lends its icon there.
+        _ if builtin.sas2 => builtin.name.to_string(),
         Icon::Item(item) => item_info(app, item)
             .map(|(title, _)| title)
             .unwrap_or_else(|| builtin.name.to_string()),
@@ -67,9 +69,21 @@ fn title_of(app: &ResalinatedApp, builtin: &Builtin) -> String {
 
 fn draw_icon(app: &ResalinatedApp, ui: &mut Ui, icon: Option<Icon>, size: f32) -> egui::Response {
     let size_vec = egui::vec2(size, size);
-    // The sprite sheet cells and item icons are Salt and Sanctuary's.
-    let icon = icon.filter(|_| app.active_game != Some(sas_parser::Game::Sas2));
+    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
     match icon {
+        Some(Icon::Item(name)) if sas2 => {
+            if let Some(catalog) = app.working_catalog.as_ref()
+                && let Some(def) = catalog.loot_defs.iter().find(|def| def.name == name)
+                && let Some(atlas) = app.item_atlas.as_ref()
+                && let Some(uv) = atlas.icon_uv_for_img(def.img)
+            {
+                return ui.add(egui::Button::image(
+                    egui::Image::from_texture(&atlas.texture)
+                        .fit_to_exact_size(size_vec)
+                        .uv(uv),
+                ));
+            }
+        }
         Some(Icon::Item(name)) => {
             if let Some((_, img)) = item_info(app, name)
                 && let Some(atlas) = app.sas1.item_atlas.as_ref()

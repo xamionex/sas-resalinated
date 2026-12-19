@@ -14,7 +14,7 @@ pub const SAS2: Catalog = Catalog {
 const RANGED: i32 = 17;
 
 const fn entry(
-    id: &'static str,
+    id: &'static str, icon: &'static str,
     name: &'static str,
     group: &'static str,
     player: bool,
@@ -37,55 +37,55 @@ const fn entry(
         layer: "normal",
         speed,
         gravity,
-        icon: Icon::Sprite(0, [255, 255, 255]),
+        icon: Icon::Item(icon),
         sas2: true,
     }
 }
 
-const fn shot(id: &'static str, name: &'static str, player: bool, aux: i32, gravity: f32) -> Builtin {
+const fn shot(id: &'static str, icon: &'static str, name: &'static str, player: bool, aux: i32, gravity: f32) -> Builtin {
     let group = if player { "Weapon shots" } else { "Shots" };
-    entry(id, name, group, player, RANGED, Some(aux), 1600.0, gravity)
+    entry(id, icon, name, group, player, RANGED, Some(aux), 1600.0, gravity)
 }
 
-const fn spell(id: &'static str, name: &'static str, player: bool, particle: i32) -> Builtin {
-    entry(id, name, "Spells", player, particle, None, 500.0, 0.0)
+const fn spell(id: &'static str, icon: &'static str, name: &'static str, player: bool, particle: i32) -> Builtin {
+    entry(id, icon, name, "Spells", player, particle, None, 500.0, 0.0)
 }
 
 pub const BUILTINS: &[Builtin] = &[
-    shot("player:arrow", "Bow arrows", true, 0, 1200.0),
-    shot("player:bolt", "Crossbow bolts", true, 2, 1200.0),
-    shot("player:throwing_dagger", "Throwing daggers", true, 5, 1200.0),
-    shot("player:throwing_axe", "Throwing axes", true, 6, 2000.0),
-    shot("player:channel", "Channeled shot", true, 10, 0.0),
-    shot("player:runed_throw", "Runed throwing weapons", true, 12, 2000.0),
-    entry("player:bomb", "Bombs", "Thrown items", true, 52, None, 1600.0, 2000.0),
-    spell("player:blast", "Blast spells", true, 30),
-    spell("player:seeker", "Seeker spells", true, 33),
-    spell("player:area", "Area spells", true, 26),
-    spell("player:bomb_spell", "Bomb spells", true, 23),
-    spell("player:column", "Column spells", true, 88),
-    spell("player:nova", "Nova spells", true, 100),
-    spell("player:meteor", "Meteor spells", true, 110),
-    spell("player:laser", "Laser spells", true, 106),
-    spell("player:stream", "Stream spells", true, 22),
-    shot("enemy:arrow", "Arrows", false, 0, 1200.0),
-    shot("enemy:bolt", "Crossbow bolts", false, 2, 1200.0),
-    shot("enemy:heavy_arrow", "Goatman and skeleton shots", false, 8, 1200.0),
-    shot("enemy:dart", "Sackboy darts", false, 9, 1200.0),
-    shot("enemy:blowgun", "Blowgun darts", false, 11, 1200.0),
-    entry("enemy:magic_shot", "Magic shots", "Spells", false, 55, None, 1600.0, 0.0),
-    entry("enemy:lobbed", "Lobbed spells", "Spells", false, 71, None, 1000.0, 2000.0),
-    entry("enemy:potion", "Thrown potions", "Thrown items", false, 82, None, 1000.0, 2000.0),
-    entry("enemy:breath", "Breath", "Spells", false, 120, None, 50.0, 700.0),
-    spell("enemy:blast", "Blast spells", false, 30),
-    spell("enemy:seeker", "Seeker spells", false, 33),
-    spell("enemy:area", "Area spells", false, 26),
-    spell("enemy:bomb_spell", "Bomb spells", false, 23),
-    spell("enemy:column", "Column spells", false, 88),
-    spell("enemy:nova", "Nova spells", false, 100),
-    spell("enemy:meteor", "Meteor spells", false, 110),
-    spell("enemy:laser", "Laser spells", false, 106),
-    spell("enemy:stream", "Stream spells", false, 22),
+    shot("player:arrow", "arrow", "Bow arrows", true, 0, 1200.0),
+    shot("player:bolt", "crossbow_simple", "Crossbow bolts", true, 2, 1200.0),
+    shot("player:throwing_dagger", "throwing_dagger", "Throwing daggers", true, 5, 1200.0),
+    shot("player:throwing_axe", "throwing_axe", "Throwing axes", true, 6, 2000.0),
+    shot("player:channel", "channeler_sage", "Channeled shot", true, 10, 0.0),
+    shot("player:runed_throw", "mech_thrown", "Runed throwing weapons", true, 12, 2000.0),
+    entry("player:bomb", "firebomb", "Bombs", "Thrown items", true, 52, None, 1600.0, 2000.0),
+    spell("player:blast", "magic_blast", "Blast spells", true, 30),
+    spell("player:seeker", "magic_seekers", "Seeker spells", true, 33),
+    spell("player:area", "elem_fungal_column", "Area spells", true, 26),
+    spell("player:bomb_spell", "elem_terra_blast", "Bomb spells", true, 23),
+    spell("player:column", "magic_column", "Column spells", true, 88),
+    spell("player:nova", "elem_neuro_explosion", "Nova spells", true, 100),
+    spell("player:meteor", "elem_pyro_column", "Meteor spells", true, 110),
+    spell("player:laser", "elem_lumini_wave", "Laser spells", true, 106),
+    spell("player:stream", "elem_dragon_blast", "Stream spells", true, 22),
+    shot("enemy:arrow", "arrow", "Arrows", false, 0, 1200.0),
+    shot("enemy:bolt", "crossbow_wood", "Crossbow bolts", false, 2, 1200.0),
+    shot("enemy:heavy_arrow", "bow_simple", "Goatman and skeleton shots", false, 8, 1200.0),
+    shot("enemy:dart", "dark_dagger", "Sackboy darts", false, 9, 1200.0),
+    shot("enemy:blowgun", "venom_dagger", "Blowgun darts", false, 11, 1200.0),
+    entry("enemy:magic_shot", "magic_orbs", "Magic shots", "Spells", false, 55, None, 1600.0, 0.0),
+    entry("enemy:lobbed", "elem_pyro_explosion", "Lobbed spells", "Spells", false, 71, None, 1000.0, 2000.0),
+    entry("enemy:potion", "poisonbomb", "Thrown potions", "Thrown items", false, 82, None, 1000.0, 2000.0),
+    entry("enemy:breath", "elem_pyro_wave", "Breath", "Spells", false, 120, None, 50.0, 700.0),
+    spell("enemy:blast", "magic_blast", "Blast spells", false, 30),
+    spell("enemy:seeker", "magic_seekers", "Seeker spells", false, 33),
+    spell("enemy:area", "elem_fungal_column", "Area spells", false, 26),
+    spell("enemy:bomb_spell", "elem_terra_blast", "Bomb spells", false, 23),
+    spell("enemy:column", "magic_column", "Column spells", false, 88),
+    spell("enemy:nova", "elem_neuro_explosion", "Nova spells", false, 100),
+    spell("enemy:meteor", "elem_pyro_column", "Meteor spells", false, 110),
+    spell("enemy:laser", "elem_lumini_wave", "Laser spells", false, 106),
+    spell("enemy:stream", "elem_dragon_blast", "Stream spells", false, 22),
 ];
 
 /// Particles that only place a spell's hits.

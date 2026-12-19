@@ -26,6 +26,7 @@ pub const BONUS_GROUPS: [(&str, &[Bonus]); 7] = [
             ("MULT_RUNIC_ATK_DAM", "+% runic damage", true),
             ("MULT_ALCHEMY_DAM", "+% alchemy damage", true),
             ("MULT_ATK_SPEED", "+% attack speed", true),
+            ("MULT_ATK_SLIDE", "Slide forward on attack", true),
             ("MULT_STAGGER_ATK", "+% poise damage", true),
             ("MULT_MELEE_ATK_REACH", "+% melee reach", true),
             ("MULT_STAM_COST", "+% attack stamina cost", true),
