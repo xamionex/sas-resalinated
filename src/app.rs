@@ -162,6 +162,8 @@ pub struct ResalinatedApp {
     pub game_path: Option<PathBuf>,
     pub preset_manager: PresetManager,
     pub active_tab: Tab,
+    tab_history: sas_ui::TabHistory<Tab>,
+    tab_history_game: Option<Game>,
     /// Talisman boost ranges: flag id -> {min, max, static, static_boost}.
     /// Written to charm_boosts.json on apply; read by the loader's CharmBoostsPatch.
     pub charm_boosts: HashMap<i32, CharmBoostRange>,
@@ -416,6 +418,8 @@ impl ResalinatedApp {
             game_path,
             preset_manager,
             active_tab: Tab::Manager,
+            tab_history: Default::default(),
+            tab_history_game: None,
             charm_boosts: HashMap::new(),
             artifact_boosts: HashMap::new(),
             pierce_player: HashSet::new(),
@@ -638,6 +642,36 @@ impl ResalinatedApp {
             self.pending_preset_tab = None;
             self.active_tab = requested;
         }
+    }
+
+    /// True while the node editor covers the tabs. Modal popups are handled by the history itself.
+    fn tab_history_blocked(&self) -> bool {
+        self.spell_editor.open && matches!(self.active_tab, Tab::Spells | Tab::Projectiles)
+    }
+
+    /// The back and forward buttons at the start of the tab bar.
+    fn show_tab_history_buttons(&mut self, ui: &mut egui::Ui) {
+        if let Some(tab) = self.tab_history.buttons(ui, self.config.tabs_font_size) {
+            self.apply_tab_bar_request(tab);
+        }
+    }
+
+    fn handle_tab_history_mouse(&mut self, ctx: &egui::Context) {
+        if !self.tab_history_blocked()
+            && let Some(tab) = self.tab_history.mouse(ctx)
+        {
+            self.apply_tab_bar_request(tab);
+        }
+    }
+
+    /// Runs at the end of a frame, so tab changes made by the editor itself are recorded too.
+    fn record_tab_history(&mut self) {
+        if self.tab_history_game != self.active_game {
+            self.tab_history.clear();
+            self.tab_history_game = self.active_game;
+        }
+        self.tab_history
+            .observe(self.active_tab, self.pending_preset_tab.is_some());
     }
 
     /// Show the warning popup for a guarded tab click.
@@ -4334,6 +4368,7 @@ impl eframe::App for ResalinatedApp {
         self.update_runtime(ctx);
         self.update_window_state(ctx);
         self.poll_cell_edits(ctx);
+        self.handle_tab_history_mouse(ui.ctx());
 
         if self.active_game != Some(Game::Sas1) && self.item_atlas.is_none() {
             if let Some(game_path) = self.config.sas2_game_path.clone() {
@@ -4422,6 +4457,7 @@ impl eframe::App for ResalinatedApp {
                 }
 
                 ui.horizontal_wrapped(|ui| {
+                    self.show_tab_history_buttons(ui);
                     let mut requested_tab = self.active_tab;
                     crate::tabs::tab_bar(
                         ui,
@@ -4490,6 +4526,7 @@ impl eframe::App for ResalinatedApp {
             } else {
             // Tab bar
             ui.horizontal_wrapped(|ui| {
+                self.show_tab_history_buttons(ui);
                 let mut requested_tab = self.active_tab;
                 crate::tabs::tab_bar(
                     ui,
@@ -4544,6 +4581,7 @@ impl eframe::App for ResalinatedApp {
             self.show_sas1_mode_switch_popup(ui.ctx());
             self.show_preset_tab_warning_popup(ui.ctx());
         });
+        self.record_tab_history();
 
         if frame_log {
             let ms = frame_start.elapsed().as_secs_f64() * 1000.0;
