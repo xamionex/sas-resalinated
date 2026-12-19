@@ -2116,7 +2116,7 @@ fn show_lootdef_editor(
             if def.name != selected_name {
                 crate::tabs::item_bonus_sas2::rename(&mut app.item_ext, &selected_name, &def.name);
             }
-            crate::tabs::item_bonus_sas2::show(ui, &mut app.item_ext, &def.name, def.type_);
+            crate::tabs::item_bonus_sas2::show(ui, &mut app.item_ext, &def.name, def.type_, def.sub_type);
 
             ui.separator();
             if ui

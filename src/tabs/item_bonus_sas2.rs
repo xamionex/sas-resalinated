@@ -29,6 +29,7 @@ const VARIABLES: [Variable; 14] = [
 
 const TYPE_CONSUMABLE: i32 = 3;
 const TYPE_RANGED: i32 = 2;
+const TYPE_WEAPON: i32 = 1;
 
 /// Item types with bonuses: armor, weapons, ranged weapons and charms (talismans and artifacts) while worn, consumables after use.
 pub fn supports(item_type: i32) -> bool {
@@ -59,7 +60,66 @@ pub fn rename(file: &mut ItemExtFile, from: &str, to: &str) {
     }
 }
 
-pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
+/// Own values of one weapon: field key, label, default when switched on and the multiplier flag.
+fn weapon_rows(item_type: i32, sub_type: i32) -> Vec<(&'static str, &'static str, f64, bool)> {
+    let melee = item_type == TYPE_WEAPON;
+    let stamina = if melee {
+        crate::weapon_classes::vanilla_weapon(sub_type).0
+    } else {
+        crate::weapon_classes::vanilla_ranged(sub_type)
+    };
+    let mut rows = vec![("stamina_cost", "Stamina cost", f64::from(stamina), false)];
+    if melee {
+        let poise = crate::weapon_classes::vanilla_weapon(sub_type).1;
+        rows.push(("poise_damage", "Poise damage", f64::from(poise), false));
+    }
+    rows.push(("attack_speed", "Attack speed", 1.0, true));
+    if melee {
+        rows.push(("reach", "Melee reach", 1.0, true));
+        rows.push(("cast_speed", "Runic cast speed", 1.0, true));
+    }
+    rows
+}
+
+fn show_weapon_stats(ui: &mut Ui, ext: &mut ItemExt, item_type: i32, sub_type: i32) {
+    let rows = weapon_rows(item_type, sub_type);
+    let set = rows.iter().filter(|row| ext.fields.contains_key(row.0)).count();
+    let title = match set {
+        0 => "Weapon stats".to_string(),
+        set => format!("Weapon stats ({set} set)"),
+    };
+    egui::CollapsingHeader::new(title)
+        .id_salt("sas2_weapon_stats")
+        .show(ui, |ui| {
+            ui.label("Unticked values stay as the game has them. Speed and reach are multipliers, so 1.2 is 20% more. Reach does not change how long the weapon looks.");
+            egui::Grid::new("sas2_weapon_stats_grid").num_columns(2).show(ui, |ui| {
+                for (key, label, default, multiplier) in rows {
+                    let mut value = ext.fields.get(key).and_then(|value| value.as_f64());
+                    let mut own = value.is_some();
+                    if ui.checkbox(&mut own, label).changed() {
+                        value = own.then_some(default);
+                        match value {
+                            Some(value) => ext.fields.insert(key.to_string(), value.into()),
+                            None => ext.fields.remove(key),
+                        };
+                    }
+                    if let Some(mut number) = value {
+                        let (speed, range) = if multiplier {
+                            (0.01, 0.25..=3.0)
+                        } else {
+                            (0.5, 0.0..=1000.0)
+                        };
+                        if ui.add(egui::DragValue::new(&mut number).speed(speed).range(range)).changed() {
+                            ext.fields.insert(key.to_string(), number.into());
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+}
+
+pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32, sub_type: i32) {
     if !supports(item_type) {
         return;
     }
@@ -80,6 +140,9 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
             });
             show_bonus_groups(ui, &mut ext, item, timed);
         });
+    if matches!(item_type, TYPE_WEAPON | TYPE_RANGED) {
+        show_weapon_stats(ui, &mut ext, item_type, sub_type);
+    }
     if matches!(item_type, TYPE_RANGED | TYPE_CONSUMABLE) {
         show_shot(ui, &mut ext, timed_hint(item_type));
     }
