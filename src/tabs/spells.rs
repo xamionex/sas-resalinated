@@ -608,6 +608,53 @@ fn show_spell_details(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &
     }
 }
 
+/// The script a consumable runs when used. It is edited on the Spells tab.
+pub(crate) fn show_use_effect(
+    ui: &mut Ui,
+    defs: &mut crate::spells::SpellDefsFile,
+    scripts: &mut crate::spells::SpellScriptsFile,
+    item: &str,
+) {
+    let current = defs.spells.get(item).map(|def| def.script_id.clone()).unwrap_or_default();
+    let mut chosen = current.clone();
+    let mut new_script = false;
+    ui.horizontal(|ui| {
+        ui.label("Use effect");
+        egui::ComboBox::from_id_salt("sas2_use_effect")
+            .width(220.0)
+            .selected_text(if current.is_empty() { "Game default" } else { &current })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, String::new(), "Game default");
+                for id in scripts.scripts.keys() {
+                    ui.selectable_value(&mut chosen, id.clone(), id);
+                }
+            });
+        new_script = ui
+            .button("New script")
+            .on_hover_text("Make a script for this item, then edit it on the Spells tab.")
+            .clicked();
+    })
+    .response
+    .on_hover_text("A script that runs when the item is used, next to the item's own effect.");
+    if new_script {
+        chosen = format!("{item}_script");
+        scripts
+            .scripts
+            .entry(chosen.clone())
+            .or_insert_with(|| starter_graph_script(&chosen, &format!("{item} script")));
+    }
+    if chosen == current {
+        return;
+    }
+    let mut def = defs.spells.get(item).cloned().unwrap_or_default();
+    def.script_id = chosen;
+    if def == SpellDef::default() {
+        defs.spells.remove(item);
+    } else {
+        defs.spells.insert(item.to_string(), def);
+    }
+}
+
 fn is_vanilla_spell(app: &ResalinatedApp, game: Game, name: &str) -> bool {
     match game {
         Game::Sas1 => app.sas1.vanilla_loot_index.contains_key(name),

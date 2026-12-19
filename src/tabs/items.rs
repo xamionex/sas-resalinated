@@ -2115,6 +2115,13 @@ fn show_lootdef_editor(
 
             if def.name != selected_name {
                 crate::tabs::item_bonus_sas2::rename(&mut app.item_ext, &selected_name, &def.name);
+                if let Some(binding) = app.spell_defs.spells.remove(&selected_name) {
+                    app.spell_defs.spells.insert(def.name.clone(), binding);
+                }
+            }
+            // Consumables run a bound script when used, so this is the same binding the Spells tab edits.
+            if def.type_ == 3 {
+                crate::tabs::spells::show_use_effect(ui, &mut app.spell_defs, &mut app.spell_scripts, &def.name);
             }
             crate::tabs::item_bonus_sas2::show(ui, &mut app.item_ext, &def.name, def.type_, def.sub_type);
 
