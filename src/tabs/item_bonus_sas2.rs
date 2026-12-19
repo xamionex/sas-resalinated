@@ -83,7 +83,9 @@ fn weapon_rows(item_type: i32, sub_type: i32) -> Vec<(&'static str, &'static str
 
 fn show_weapon_stats(ui: &mut Ui, ext: &mut ItemExt, item_type: i32, sub_type: i32) {
     let rows = weapon_rows(item_type, sub_type);
-    let set = rows.iter().filter(|row| ext.fields.contains_key(row.0)).count();
+    let parry = item_type == TYPE_WEAPON;
+    let set = rows.iter().filter(|row| ext.fields.contains_key(row.0)).count()
+        + usize::from(ext.fields.contains_key("attack_on_parry"));
     let title = match set {
         0 => "Weapon stats".to_string(),
         set => format!("Weapon stats ({set} set)"),
@@ -116,6 +118,20 @@ fn show_weapon_stats(ui: &mut Ui, ext: &mut ItemExt, item_type: i32, sub_type: i
                     ui.end_row();
                 }
             });
+            if parry {
+                let mut attack = ext.fields.contains_key("attack_on_parry");
+                if ui
+                    .checkbox(&mut attack, "Attack on parry")
+                    .on_hover_text("A successful parry starts this weapon's light attack at once.")
+                    .changed()
+                {
+                    if attack {
+                        ext.fields.insert("attack_on_parry".to_string(), true.into());
+                    } else {
+                        ext.fields.remove("attack_on_parry");
+                    }
+                }
+            }
         });
 }
 
