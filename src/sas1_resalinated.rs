@@ -402,6 +402,22 @@ pub fn texture_sheet_working_path() -> PathBuf {
 }
 
 /// Where a texture pixel override lives in the shared preset working folder.
+/// Image of a texture sheet, from the edited preset when it replaces the game's.
+pub(crate) fn sheet_image(root: &Path, name: &str) -> Option<image::RgbaImage> {
+    let override_png = texture_override_path(name);
+    if override_png.exists() {
+        return Some(image::open(&override_png).ok()?.to_rgba8());
+    }
+    let path = root.join("Content").join("gfx").join(format!("{name}.xnb"));
+    sas_parser::xnb_loader::load_texture_from_path(&path.display().to_string()).ok()
+}
+
+pub(crate) fn upload_sheet(ctx: &egui::Context, name: &str, image: image::RgbaImage) -> TextureHandle {
+    let size = [image.width() as usize, image.height() as usize];
+    let color = ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    ctx.load_texture(format!("map_sheet_{name}"), color, TextureOptions::LINEAR)
+}
+
 pub fn texture_override_path(name: &str) -> PathBuf {
     crate::assets::working_root_for(sas_parser::Game::Sas1)
         .join("textures")
@@ -1242,23 +1258,8 @@ impl Sas1State {
         if let Some(handle) = self.sheet_textures.get(name) {
             return Some(handle.clone());
         }
-        let root = self.root.clone()?;
-        let override_png = texture_override_path(name);
-        let image = if override_png.exists() {
-            image::open(&override_png)
-                .ok()
-                .map(|image| image.to_rgba8())
-        } else {
-            let path = root.join("Content").join("gfx").join(format!("{name}.xnb"));
-            sas_parser::xnb_loader::load_texture_from_path(&path.display().to_string()).ok()
-        }?;
-        let width = image.width();
-        let height = image.height();
-        let color = ColorImage::from_rgba_unmultiplied(
-            [width as usize, height as usize],
-            &image.into_vec(),
-        );
-        let handle = ctx.load_texture(format!("sas1_sheet_{name}"), color, TextureOptions::LINEAR);
+        let image = sheet_image(self.root.as_ref()?, name)?;
+        let handle = upload_sheet(ctx, name, image);
         self.sheet_textures.insert(name.to_string(), handle.clone());
         Some(handle)
     }

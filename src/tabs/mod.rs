@@ -19,6 +19,7 @@ pub mod item_picker;
 pub mod items;
 pub mod manager;
 pub mod map;
+pub mod map_sas2;
 pub mod monster_grid;
 pub mod monsters;
 pub mod multisel;
@@ -255,9 +256,7 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
         ),
         sas_parser::Game::Sas2 => !matches!(
             tab,
-            Tab::CreedItems
-                | Tab::HitTable
-                | Tab::Map
+            Tab::CreedItems | Tab::HitTable
         ),
     }
 }
@@ -476,6 +475,7 @@ mod tests {
                 "Spells",
                 "Projectiles",
                 "Globals",
+                "Map",
                 "Textures",
             ]
         );
@@ -529,6 +529,7 @@ mod tests {
                 "Player: Character Sheet, Character Classes, Skill Tree",
                 "Creatures: Monsters, Animations, Hazeburnt Spawns",
                 "Combat: Spells, Projectiles, Globals",
+                "Map",
                 "Textures",
             ]
         );

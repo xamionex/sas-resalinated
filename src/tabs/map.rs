@@ -1,11 +1,12 @@
-//! Salt and Sanctuary map tab: layers, sprite segs, entities, collision and area painting and
-//! sequence recording for `map/data/<variant>/fortress.zax`.
+//! Map tab: layers, sprite segs, entities, collision and area painting and sequence recording.
+//! Both games use it, see `map_sas2.rs` for the Salt and Sacrifice side.
 
 use crate::anim_history::ui_history_signature;
 use crate::map_editor::{
-    COLLISION_NAMES, EditKind, LAYER_INFO, MapOverlay, MapTool, begin_recording, collision_name,
-    delete_object, duplicate_object, fill_rect, finish_recording, map_working_path, move_object,
-    paint_cells, parallax_scale, record_node, validate_map,
+    EditKind, LAYER_INFO, MapEditor, MapFile, MapOverlay, MapTool, begin_recording, cell_height,
+    collision_count, collision_name, delete_object, duplicate_object, fill_rect, finish_recording,
+    flag_pairs, layer_depth, move_object, paint_cells, parallax_scale, read_map_file, record_node,
+    validate_map,
 };
 use crate::sas1_resalinated::Sas1State;
 use eframe::egui;
@@ -14,9 +15,10 @@ use egui::{
     Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle,
     TextureId, Ui, Vec2, pos2, vec2,
 };
+use sas_parser::Game;
 use sas_parser::sas1::map::{
-    CELL_HEIGHT, CELL_WIDTH, ENTITY_LAYER, LAYER_COUNT, MapEntity, MapSeg, MapSequence, Sas1Map,
-    SegFlags, SequenceState, seg_has_flags,
+    CELL_WIDTH, ENTITY_LAYER, LAYER_COUNT, MapEntity, MapSeg, MapSequence, Sas1Map,
+    SegFlags, SequenceState,
 };
 use sas_parser::sas1::texture_sheet::{SpriteCell, TextureSheetCatalog};
 use std::collections::{HashMap, HashSet};
@@ -33,8 +35,13 @@ macro_rules! touch {
 const MAX_SPRITES: usize = 9000;
 /// Sheet images loaded per frame, so panning into new areas does not stall the UI.
 const TEXTURE_LOADS_PER_FRAME: usize = 2;
-/// Area ids listed in the area brush palette (Findings section 38: 0..26).
-const AREA_IDS: u8 = 27;
+/// Area ids listed in the area brush palette, as many as the game's own maps use.
+fn area_count(game: Game) -> u8 {
+    match game {
+        Game::Sas1 => 27,
+        Game::Sas2 => 39,
+    }
+}
 
 fn code_color(code: u8, area: bool) -> Color32 {
     if code == 0 {
@@ -63,7 +70,12 @@ fn grid_image(map: &Sas1Map, area: bool, x0: i32, y0: i32, x1: i32, y1: i32) -> 
 
 /// Seg corners relative to its location, before rotation: the cell origin sits at `loc`.
 fn seg_local_corners(cell: &SpriteCell, seg: &MapSeg) -> [Vec2; 4] {
-    let origin_x = (cell.origin_x - cell.x as f32) * seg.scale_x;
+    // A mirrored sprite keeps its place and measures the origin from its right edge.
+    let origin_x = if seg.flip != 0 {
+        (cell.x + cell.width) as f32 - cell.origin_x
+    } else {
+        cell.origin_x - cell.x as f32
+    } * seg.scale_x;
     let origin_y = (cell.origin_y - cell.y as f32) * seg.scale_y;
     let width = cell.width as f32 * seg.scale_x;
     let height = cell.height as f32 * seg.scale_y;
@@ -171,12 +183,13 @@ struct View {
     center: Vec2,
     zoom: f32,
     parallax: bool,
+    game: Game,
 }
 
 impl View {
     fn layer_scale(&self, layer: usize) -> f32 {
         if self.parallax {
-            parallax_scale(LAYER_INFO[layer].1)
+            parallax_scale(layer_depth(self.game, layer))
         } else {
             1.0
         }
@@ -194,7 +207,7 @@ impl View {
         let world = self.to_world(screen, ENTITY_LAYER);
         (
             (world.x / CELL_WIDTH).floor() as i32,
-            (world.y / CELL_HEIGHT).floor() as i32,
+            (world.y / cell_height(self.game)).floor() as i32,
         )
     }
 }
@@ -229,15 +242,19 @@ fn object_at(
         .map(|(index, _)| index)
 }
 
-fn sync_flags(sheets: Option<&TextureSheetCatalog>, seg: &mut MapSeg) {
+fn sync_flags(game: Game, sheets: Option<&TextureSheetCatalog>, seg: &mut MapSeg) {
     let Some(sheets) = sheets else { return };
-    if let Ok(needs) = seg_has_flags(sheets, &seg.texture, seg.idx) {
-        if needs && seg.flags.is_none() {
-            seg.flags = Some(SegFlags::default());
-        } else if !needs {
-            seg.flags = None;
-        }
+    if let Ok(needs) = flag_pairs(game, sheets, &seg.texture, seg.idx) {
+        seg.flags.resize(needs, SegFlags::default());
     }
+}
+
+/// The map tab of either game, borrowing what it needs from the app.
+pub struct MapTab<'a> {
+    pub map_editor: &'a mut MapEditor,
+    pub sheet_textures: &'a mut HashMap<String, TextureHandle>,
+    pub load_sheet: &'a dyn Fn(&str) -> Option<image::RgbaImage>,
+    pub monsters: &'a dyn Fn() -> Vec<String>,
 }
 
 impl Sas1State {
@@ -246,12 +263,39 @@ impl Sas1State {
             ui.label("Set the Salt and Sanctuary game folder to edit the map.");
             return;
         };
-        let Some(sheets) = self.sheets.clone() else {
+        let Some(sheets) = self.sheets.as_ref() else {
             ui.label("Texture sheets are not loaded.");
             return;
         };
-        if self.map_editor.loaded_for.as_ref() != Some(&(root.clone(), self.classic)) {
-            self.map_editor.load(&root, self.classic, &sheets);
+        let monsters = &self.monsters;
+        MapTab {
+            map_editor: &mut self.map_editor,
+            sheet_textures: &mut self.sheet_textures,
+            load_sheet: &|name| crate::sas1_resalinated::sheet_image(&root, name),
+            monsters: &|| {
+                monsters
+                    .iter()
+                    .flat_map(|catalog| &catalog.monsters)
+                    .map(|monster| monster.name.clone())
+                    .collect()
+            },
+        }
+        .show(
+            ui,
+            ctx,
+            MapFile::Sas1 {
+                root: root.clone(),
+                classic: self.classic,
+            },
+            sheets,
+        );
+    }
+}
+
+impl MapTab<'_> {
+    pub fn show(&mut self, ui: &mut Ui, ctx: &egui::Context, file: MapFile, sheets: &TextureSheetCatalog) {
+        if self.map_editor.file.as_ref() != Some(&file) {
+            self.map_editor.load(file, sheets);
         }
 
         if !ctx.text_edit_focused() {
@@ -269,7 +313,7 @@ impl Sas1State {
 
         egui::Panel::top("sas1_map_toolbar")
             .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
-            .show(ui, |ui| self.show_map_toolbar(ui, &root, &sheets));
+            .show(ui, |ui| self.show_map_toolbar(ui, sheets));
 
         if self.map_editor.map.is_none() {
             egui::CentralPanel::default().show(ui, |ui| {
@@ -283,7 +327,7 @@ impl Sas1State {
             .resizable(true)
             .default_size(270.0)
             .min_size(220.0)
-            .show(ui, |ui| self.show_map_left(ui, &sheets));
+            .show(ui, |ui| self.show_map_left(ui, sheets));
         egui::Panel::right("sas1_map_inspector")
             .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
             .resizable(true)
@@ -293,24 +337,21 @@ impl Sas1State {
                 egui::ScrollArea::vertical()
                     .id_salt("sas1_map_inspector_scroll")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| self.show_map_inspector(ui, &sheets));
+                    .show(ui, |ui| self.show_map_inspector(ui, sheets));
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(0)))
-            .show(ui, |ui| self.show_map_canvas(ui, ctx, &sheets));
+            .show(ui, |ui| self.show_map_canvas(ui, ctx, sheets));
 
         let pointer_down = ctx.input(|input| input.pointer.any_down());
         if !pointer_down && ui_history_signature(ctx).focused == 0 {
             self.map_editor.history.end_edit();
         }
         if !pointer_down && self.map_editor.issues_revision != self.map_editor.revision {
-            let monsters: HashSet<String> = self
-                .monsters
-                .as_ref()
-                .map(|catalog| catalog.monsters.iter().map(|m| m.name.clone()).collect())
-                .unwrap_or_default();
+            let monsters: HashSet<String> = (self.monsters)().into_iter().collect();
             if let Some(map) = self.map_editor.map.as_ref() {
-                self.map_editor.issues = validate_map(map, Some(&sheets), &monsters);
+                self.map_editor.issues =
+                    validate_map(self.map_editor.game(), map, Some(sheets), &monsters);
             }
             self.map_editor.issues_revision = self.map_editor.revision;
         }
@@ -357,15 +398,12 @@ impl Sas1State {
         }
     }
 
-    fn show_map_toolbar(
-        &mut self,
-        ui: &mut Ui,
-        root: &std::path::Path,
-        sheets: &TextureSheetCatalog,
-    ) {
-        let variant = if self.classic { "classic" } else { "enhanced" };
+    fn show_map_toolbar(&mut self, ui: &mut Ui, sheets: &TextureSheetCatalog) {
+        let Some(file) = self.map_editor.file.clone() else {
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Map ({variant})"));
+            ui.strong(format!("Map ({})", file.label()));
             ui.separator();
             let editor = &self.map_editor;
             let (can_undo, can_redo) = (editor.history.can_undo(), editor.history.can_redo());
@@ -435,7 +473,7 @@ impl Sas1State {
                 )
                 .clicked()
             {
-                editor.load(root, self.classic, sheets);
+                editor.load(file.clone(), sheets);
             }
             if ui
                 .button("Revert to game map")
@@ -444,11 +482,11 @@ impl Sas1State {
                 )
                 .clicked()
             {
-                editor.revert_to_game(root, self.classic, sheets);
+                editor.revert_to_game(sheets);
             }
             if editor.dirty {
                 ui.colored_label(Color32::YELLOW, "Modified (saved with the preset)");
-            } else if map_working_path(self.classic).exists() {
+            } else if file.working_path().exists() {
                 ui.colored_label(Color32::LIGHT_GREEN, "Preset map override");
             }
         });
@@ -464,6 +502,7 @@ impl Sas1State {
 
     fn show_map_left(&mut self, ui: &mut Ui, sheets: &TextureSheetCatalog) {
         let editor = &mut self.map_editor;
+        let game = editor.game();
         let Some(map) = editor.map.as_ref() else {
             return;
         };
@@ -489,7 +528,8 @@ impl Sas1State {
             .max_height(layers_height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for (layer, (name, depth)) in LAYER_INFO.iter().enumerate() {
+                for (layer, (name, _)) in LAYER_INFO.iter().enumerate() {
+                    let depth = layer_depth(game, layer);
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut editor.layer_visible[layer], "");
                         let label = format!("{layer} {name}  d{depth}  ({})", counts[layer]);
@@ -527,6 +567,7 @@ impl Sas1State {
     fn show_map_brush(&mut self, ui: &mut Ui) {
         let editor = &mut self.map_editor;
         let area = editor.tool == MapTool::Area;
+        let game = editor.game();
         ui.heading(if area {
             "Area brush"
         } else {
@@ -545,15 +586,15 @@ impl Sas1State {
             "sas1_map_brush_list",
             |ui| {
                 let count = if area {
-                    AREA_IDS
+                    area_count(game)
                 } else {
-                    COLLISION_NAMES.len() as u8
+                    collision_count(game)
                 };
                 for code in 0..count {
                     let label = if area {
                         format!("area {code}")
                     } else {
-                        format!("{code} {}", collision_name(code))
+                        format!("{code} {}", collision_name(game, code))
                     };
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -569,12 +610,10 @@ impl Sas1State {
                 }
             },
             |ui| {
-                if !area {
-                    ui.horizontal(|ui| {
-                        ui.label("Other code");
-                        ui.add(egui::DragValue::new(&mut other_code));
-                    });
-                }
+                ui.horizontal(|ui| {
+                    ui.label("Other code");
+                    ui.add(egui::DragValue::new(&mut other_code));
+                });
             },
         );
         editor.brush_value = if other_code != editor.brush_value {
@@ -667,6 +706,7 @@ impl Sas1State {
         }
         if replace {
             let editor = &mut self.map_editor;
+            let game = editor.game();
             if let (Some(map), Some(index), Some(cell)) =
                 (editor.map.as_mut(), editor.selected, editor.palette_cell)
             {
@@ -676,7 +716,7 @@ impl Sas1State {
                     seg.idx = cell;
                     seg.scale_x = 1.0;
                     seg.scale_y = 1.0;
-                    sync_flags(Some(sheets), seg);
+                    sync_flags(game, Some(sheets), seg);
                 }
                 editor.history.end_edit();
                 touch!(editor);
@@ -686,6 +726,7 @@ impl Sas1State {
 
     fn map_place_seg(&mut self, world: Vec2, sheets: Option<&TextureSheetCatalog>) {
         let editor = &mut self.map_editor;
+        let game = editor.game();
         let (Some(map), Some(cell)) = (editor.map.as_mut(), editor.palette_cell) else {
             return;
         };
@@ -701,11 +742,12 @@ impl Sas1State {
             scale_x: 1.0,
             scale_y: 1.0,
             texture: editor.palette_sheet.clone(),
-            flags: None,
+            flip: 0,
+            flags: Vec::new(),
         };
-        sync_flags(sheets, &mut seg);
+        sync_flags(game, sheets, &mut seg);
         // Smash sheets (type 3) store the cell name as the string flag, like MapEdit.
-        if let (Some(sheets), Some(flags)) = (sheets, seg.flags.as_mut())
+        if let (Some(sheets), Some(flags)) = (sheets, seg.flags.first_mut())
             && let Some(sheet) = sheets.get(&seg.texture)
             && sheet.kind == 3
             && let Some(Some(sprite)) = sheet.cells.get(cell as usize)
@@ -720,11 +762,7 @@ impl Sas1State {
     }
 
     fn show_map_monster_palette(&mut self, ui: &mut Ui) {
-        let names: Vec<String> = self
-            .monsters
-            .as_ref()
-            .map(|catalog| catalog.monsters.iter().map(|m| m.name.clone()).collect())
-            .unwrap_or_default();
+        let names = (self.monsters)();
         let editor = &mut self.map_editor;
         ui.heading("Monster palette");
         ui.horizontal(|ui| {
@@ -819,6 +857,7 @@ impl Sas1State {
 
     fn show_map_selection(&mut self, ui: &mut Ui, sheets: &TextureSheetCatalog) {
         let editor = &mut self.map_editor;
+        let game = editor.game();
         let layer = editor.selected_layer;
         let Some(map) = editor.map.as_mut() else {
             return;
@@ -860,7 +899,10 @@ impl Sas1State {
                     changed |= ui.add(egui::DragValue::new(&mut entity.idx)).changed();
                     ui.end_row();
                 });
-            ui.label("Script (str flag): npcstyle, boss, flag, trap, deadin, chest, drop, switch, plat ...");
+            ui.label(match game {
+                Game::Sas1 => "Script (str flag): npcstyle, boss, flag, trap, deadin, chest, drop, switch, plat ...",
+                Game::Sas2 => "Script (str flag): flag, enabledflag, disabledflag, missionshow, missionhide, boss, drop, idle, uptier, lock, zip, candelabra",
+            });
             changed |= ui
                 .add(
                     egui::TextEdit::multiline(&mut entity.str_flag)
@@ -905,6 +947,15 @@ impl Sas1State {
                         .add(egui::DragValue::new(&mut seg.scale_y).speed(0.01))
                         .changed();
                     ui.end_row();
+                    if game == Game::Sas2 {
+                        ui.label("mirrored");
+                        let mut mirrored = seg.flip != 0;
+                        if ui.checkbox(&mut mirrored, "").changed() {
+                            seg.flip = mirrored.into();
+                            changed = true;
+                        }
+                        ui.end_row();
+                    }
                 });
             if let Some(cell) = seg_cell(sheets, seg) {
                 ui.small(format!(
@@ -915,10 +966,12 @@ impl Sas1State {
                 ui.colored_label(Color32::YELLOW, "Cell not found in the texture sheet.");
             }
             if changed {
-                sync_flags(Some(sheets), seg);
+                sync_flags(game, Some(sheets), seg);
             }
-            if let Some(flags) = seg.flags.as_mut() {
+            if !seg.flags.is_empty() {
                 ui.label("Flags (stored for this texture and cell)");
+            }
+            for flags in &mut seg.flags {
                 ui.horizontal(|ui| {
                     ui.label("str");
                     changed |= ui.text_edit_singleline(&mut flags.str_flag).changed();
@@ -1031,6 +1084,7 @@ impl Sas1State {
                                 seg.scale_x *= 0.5;
                                 seg.scale_y *= 0.5;
                             }
+                            _ if game == Game::Sas2 => seg.flip = u8::from(seg.flip == 0),
                             _ => seg.scale_x = -seg.scale_x,
                         }
                     }
@@ -1201,6 +1255,7 @@ impl Sas1State {
 
     fn show_map_file_tools(&mut self, ui: &mut Ui, sheets: &TextureSheetCatalog) {
         let editor = &mut self.map_editor;
+        let game = editor.game();
         let Some(map) = editor.map.as_mut() else {
             return;
         };
@@ -1210,7 +1265,7 @@ impl Sas1State {
             map.x_units,
             map.y_units,
             map.x_units as f32 * CELL_WIDTH,
-            map.y_units as f32 * CELL_HEIGHT,
+            map.y_units as f32 * cell_height(game),
             map.layers.iter().map(Vec::len).sum::<usize>(),
             map.entities.len(),
             map.sequences.len()
@@ -1236,7 +1291,7 @@ impl Sas1State {
                 .clicked();
             new_map = ui
                 .add_enabled(!recording, egui::Button::new("New blank map"))
-                .on_hover_text("Replace the map with an empty one of this size; the game still loads it as fortress")
+                .on_hover_text("Replace the map with an empty one of this size; the game still loads it under the same name")
                 .clicked();
         });
         if resize {
@@ -1274,12 +1329,12 @@ impl Sas1State {
                 egui::Button::new("Import map"),
             )
             .on_hover_text(
-                "Replace the map with the file, for example the Sodium Enriched fortress.zax",
+                "Replace the map with the file, for example one from another mod",
             )
             .clicked()
         {
             let path = std::path::PathBuf::from(editor.import_path.trim());
-            match Sas1Map::load(&path, sheets) {
+            match read_map_file(game, &path, sheets) {
                 Ok(map) => {
                     editor.set_map(map, format!("Imported {}", path.display()));
                     touch!(editor);
@@ -1295,6 +1350,8 @@ impl Sas1State {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(18, 18, 22));
+        let game = self.map_editor.game();
+        let cell_height = cell_height(game);
 
         // Frame the whole map once the canvas size is known.
         {
@@ -1305,7 +1362,7 @@ impl Sas1State {
             if editor.frame_requested {
                 editor.frame_requested = false;
                 let width = (map.x_units as f32 * CELL_WIDTH).max(1.0);
-                let height = (map.y_units as f32 * CELL_HEIGHT).max(1.0);
+                let height = (map.y_units as f32 * cell_height).max(1.0);
                 editor.center = vec2(width * 0.5, height * 0.5);
                 editor.zoom = ((rect.width() - 20.0) / width)
                     .min((rect.height() - 20.0) / height)
@@ -1320,6 +1377,7 @@ impl Sas1State {
             center: self.map_editor.center,
             zoom: self.map_editor.zoom,
             parallax: self.map_editor.parallax,
+            game,
         };
         let drawn = self.map_draw_segs(&painter, ctx, &view, sheets);
         let editor = &self.map_editor;
@@ -1338,7 +1396,7 @@ impl Sas1State {
             view.to_screen(
                 vec2(
                     map.x_units as f32 * CELL_WIDTH,
-                    map.y_units as f32 * CELL_HEIGHT,
+                    map.y_units as f32 * cell_height,
                 ),
                 ENTITY_LAYER,
             ),
@@ -1357,33 +1415,33 @@ impl Sas1State {
             Stroke::new(1.0, Color32::from_gray(90)),
             StrokeKind::Outside,
         );
-        let cell_px = CELL_HEIGHT * view.zoom;
+        let cell_px = cell_height * view.zoom;
         if cell_px >= 10.0 && editor.tool != MapTool::Select {
             let stroke = Stroke::new(1.0, Color32::from_white_alpha(25));
             let top_left = view.to_world(rect.min, ENTITY_LAYER);
             let bottom_right = view.to_world(rect.max, ENTITY_LAYER);
             let x0 = (top_left.x / CELL_WIDTH).floor().max(0.0) as i32;
             let x1 = ((bottom_right.x / CELL_WIDTH).ceil() as i32).min(map.x_units);
-            let y0 = (top_left.y / CELL_HEIGHT).floor().max(0.0) as i32;
-            let y1 = ((bottom_right.y / CELL_HEIGHT).ceil() as i32).min(map.y_units);
+            let y0 = (top_left.y / cell_height).floor().max(0.0) as i32;
+            let y1 = ((bottom_right.y / cell_height).ceil() as i32).min(map.y_units);
             for x in x0..=x1 {
                 let a = view.to_screen(
-                    vec2(x as f32 * CELL_WIDTH, y0 as f32 * CELL_HEIGHT),
+                    vec2(x as f32 * CELL_WIDTH, y0 as f32 * cell_height),
                     ENTITY_LAYER,
                 );
                 let b = view.to_screen(
-                    vec2(x as f32 * CELL_WIDTH, y1 as f32 * CELL_HEIGHT),
+                    vec2(x as f32 * CELL_WIDTH, y1 as f32 * cell_height),
                     ENTITY_LAYER,
                 );
                 painter.line_segment([a, b], stroke);
             }
             for y in y0..=y1 {
                 let a = view.to_screen(
-                    vec2(x0 as f32 * CELL_WIDTH, y as f32 * CELL_HEIGHT),
+                    vec2(x0 as f32 * CELL_WIDTH, y as f32 * cell_height),
                     ENTITY_LAYER,
                 );
                 let b = view.to_screen(
-                    vec2(x1 as f32 * CELL_WIDTH, y as f32 * CELL_HEIGHT),
+                    vec2(x1 as f32 * CELL_WIDTH, y as f32 * cell_height),
                     ENTITY_LAYER,
                 );
                 painter.line_segment([a, b], stroke);
@@ -1509,11 +1567,11 @@ impl Sas1State {
                 ),
             };
             let a = view.to_screen(
-                vec2(x0 as f32 * CELL_WIDTH, y0 as f32 * CELL_HEIGHT),
+                vec2(x0 as f32 * CELL_WIDTH, y0 as f32 * cell_height),
                 ENTITY_LAYER,
             );
             let b = view.to_screen(
-                vec2((x1 + 1) as f32 * CELL_WIDTH, (y1 + 1) as f32 * CELL_HEIGHT),
+                vec2((x1 + 1) as f32 * CELL_WIDTH, (y1 + 1) as f32 * cell_height),
                 ENTITY_LAYER,
             );
             painter.rect_stroke(
@@ -1565,7 +1623,7 @@ impl Sas1State {
             if let Some(index) = map.cell_index(cx, cy) {
                 info.push_str(&format!(
                     "  {}  area {}",
-                    collision_name(map.collision[index]),
+                    collision_name(game, map.collision[index]),
                     map.area[index]
                 ));
             }
@@ -1596,6 +1654,7 @@ impl Sas1State {
             center: editor.center,
             zoom: editor.zoom,
             parallax: editor.parallax,
+            game: editor.game(),
         };
         let hovered = response.hovered() || response.is_pointer_button_down_on();
         let pointer = ui.input(|input| input.pointer.hover_pos());
@@ -1842,8 +1901,14 @@ impl Sas1State {
                 break;
             }
             loads += 1;
-            if self.sheet_texture(ctx, name).is_none() {
-                self.map_editor.missing_textures.insert(name.clone());
+            match (self.load_sheet)(name) {
+                Some(image) => {
+                    let handle = crate::sas1_resalinated::upload_sheet(ctx, name, image);
+                    self.sheet_textures.insert(name.clone(), handle);
+                }
+                None => {
+                    self.map_editor.missing_textures.insert(name.clone());
+                }
             }
         }
         if pending {
@@ -1897,13 +1962,16 @@ impl Sas1State {
             if size.x <= 0.0 || size.y <= 0.0 {
                 continue;
             }
-            let uv = Rect::from_min_max(
+            let mut uv = Rect::from_min_max(
                 pos2(cell.x as f32 / size.x, cell.y as f32 / size.y),
                 pos2(
                     (cell.x + cell.width) as f32 / size.x,
                     (cell.y + cell.height) as f32 / size.y,
                 ),
             );
+            if seg.flip != 0 {
+                std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+            }
             let id = texture.id();
             if mesh.as_ref().is_some_and(|(current, _)| *current != id) {
                 flush(&mut mesh);
@@ -1939,14 +2007,14 @@ fn draw_patch(painter: &egui::Painter, view: &View, state: &SequenceState, color
     let a = view.to_screen(
         vec2(
             state.col_x as f32 * CELL_WIDTH,
-            state.col_y as f32 * CELL_HEIGHT,
+            state.col_y as f32 * cell_height(view.game),
         ),
         ENTITY_LAYER,
     );
     let b = view.to_screen(
         vec2(
             (state.col_x + state.col_width) as f32 * CELL_WIDTH,
-            (state.col_y + state.col_height) as f32 * CELL_HEIGHT,
+            (state.col_y + state.col_height) as f32 * cell_height(view.game),
         ),
         ENTITY_LAYER,
     );
@@ -2080,6 +2148,14 @@ mod tests {
             vec2(1000.0 - 49.0, 500.0 - 24.0)
         ));
         assert!(!point_in_seg(&catalog, &seg, vec2(1000.0 - 51.0, 500.0)));
+        // Mirroring swaps the distances to the left and right edges.
+        let mut catalog = catalog;
+        catalog.sheets[0].cells[0].as_mut().unwrap().origin_x = 30.0;
+        assert!(!point_in_seg(&catalog, &seg, vec2(1000.0 - 70.0, 500.0)));
+        seg.flip = 1;
+        assert!(point_in_seg(&catalog, &seg, vec2(1000.0 - 70.0, 500.0)));
+        seg.flip = 0;
+        catalog.sheets[0].cells[0].as_mut().unwrap().origin_x = 60.0;
         seg.scale_x = 2.0;
         assert!(point_in_seg(&catalog, &seg, vec2(1000.0 - 99.0, 500.0)));
         seg.scale_x = 1.0;
@@ -2094,6 +2170,7 @@ mod tests {
             center: vec2(500.0, 300.0),
             zoom: 0.5,
             parallax: true,
+            game: Game::Sas1,
         };
         let world = vec2(700.0, 100.0);
         for layer in [0, 7, ENTITY_LAYER] {

@@ -1,8 +1,9 @@
-//! Salt and Sanctuary map editor state, undo history and map edit operations.
+//! Map editor state, undo history and map edit operations for both games.
 
 use eframe::egui::{TextureHandle, Vec2};
+use sas_parser::Game;
 use sas_parser::sas1::map::{
-    ENTITY_LAYER, LAYER_COUNT, MapEntity, MapSeg, MapSequence, Sas1Map, SequenceSeg, SequenceState,
+    CELL_HEIGHT, CELL_WIDTH, ENTITY_LAYER, LAYER_COUNT, MapEntity, MapSeg, MapSequence, Sas1Map, SequenceSeg, SequenceState,
     seg_has_flags,
 };
 use sas_parser::sas1::texture_sheet::TextureSheetCatalog;
@@ -61,8 +62,46 @@ pub const LAYER_INFO: [(&str, f32); LAYER_COUNT] = [
     ("Entities", 1.0),
 ];
 
-pub fn collision_name(code: u8) -> String {
-    COLLISION_NAMES
+/// Collision codes after [`COLLISION_NAMES`] that only SaS2 has.
+const SAS2_COLLISION_NAMES: [&str; 4] = [
+    "COL_GRAPPLE_POINT",
+    "COL_LUNA_LEDGE",
+    "COL_LUNA_GRAPPLE",
+    "COL_ETHER_VENT",
+];
+
+fn collision_names(game: Game) -> Vec<&'static str> {
+    let mut names = COLLISION_NAMES.to_vec();
+    if game == Game::Sas2 {
+        names.extend(SAS2_COLLISION_NAMES);
+    }
+    names
+}
+
+/// Codes offered in the brush list.
+pub fn collision_count(game: Game) -> u8 {
+    collision_names(game).len() as u8
+}
+
+/// Height of a grid cell in world units. The width is the same in both games.
+pub fn cell_height(game: Game) -> f32 {
+    match game {
+        Game::Sas1 => CELL_HEIGHT,
+        Game::Sas2 => 48.0,
+    }
+}
+
+/// Parallax depth of a layer. SaS2 moves the two farthest layers further back.
+pub fn layer_depth(game: Game, layer: usize) -> f32 {
+    match (game, layer) {
+        (Game::Sas2, 0) => 30.0,
+        (Game::Sas2, 1) => 16.0,
+        _ => LAYER_INFO[layer].1,
+    }
+}
+
+pub fn collision_name(game: Game, code: u8) -> String {
+    collision_names(game)
         .get(code as usize)
         .map(|name| name.to_string())
         .unwrap_or_else(|| format!("code {code}"))
@@ -75,18 +114,77 @@ pub fn parallax_scale(depth: f32) -> f32 {
 }
 
 pub fn map_working_path(classic: bool) -> PathBuf {
-    crate::assets::working_root_for(sas_parser::Game::Sas1)
+    crate::assets::working_root_for(Game::Sas1)
         .join("map")
         .join("data")
         .join(crate::sas1_resalinated::variant_name(classic))
         .join(MAP_FILE)
 }
 
-pub fn map_game_path(root: &Path, classic: bool) -> PathBuf {
-    root.join("map")
-        .join("data")
-        .join(crate::sas1_resalinated::variant_name(classic))
-        .join(MAP_FILE)
+/// The map being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MapFile {
+    Sas1 { root: PathBuf, classic: bool },
+    /// `name` is the file name in the game's map folder.
+    Sas2 { root: PathBuf, name: String },
+}
+
+impl MapFile {
+    pub fn game(&self) -> Game {
+        match self {
+            MapFile::Sas1 { .. } => Game::Sas1,
+            MapFile::Sas2 { .. } => Game::Sas2,
+        }
+    }
+
+    /// Copy that belongs to the preset being edited.
+    pub fn working_path(&self) -> PathBuf {
+        match self {
+            MapFile::Sas1 { classic, .. } => map_working_path(*classic),
+            MapFile::Sas2 { name, .. } => crate::custom_map_sas2::working_dir().join(name),
+        }
+    }
+
+    pub fn game_path(&self) -> PathBuf {
+        match self {
+            MapFile::Sas1 { root, classic } => root
+                .join("map")
+                .join("data")
+                .join(crate::sas1_resalinated::variant_name(*classic))
+                .join(MAP_FILE),
+            MapFile::Sas2 { root, name } => root.join(crate::custom_map_sas2::MAP_DIR).join(name),
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            MapFile::Sas1 { classic: true, .. } => "classic",
+            MapFile::Sas1 { classic: false, .. } => "enhanced",
+            MapFile::Sas2 { name, .. } => name.trim_end_matches(".zax"),
+        }
+    }
+}
+
+/// Read a map file of either game into the editor's model.
+pub fn read_map_file(game: Game, path: &Path, sheets: &TextureSheetCatalog) -> Result<Sas1Map, String> {
+    let data = fs::read(path).map_err(|error| error.to_string())?;
+    match game {
+        Game::Sas1 => Sas1Map::from_bytes(&data, sheets).map_err(|error| error.to_string()),
+        Game::Sas2 => crate::map_editor_sas2::read_map(&data, sheets),
+    }
+}
+
+/// Text and number pairs the game reads after a seg with this texture and cell.
+pub fn flag_pairs(
+    game: Game,
+    sheets: &TextureSheetCatalog,
+    texture: &str,
+    idx: i32,
+) -> Result<usize, String> {
+    match game {
+        Game::Sas1 => seg_has_flags(sheets, texture, idx).map(usize::from),
+        Game::Sas2 => Ok(crate::map_editor_sas2::flag_pairs(sheets, texture, idx)),
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -524,6 +622,7 @@ pub struct MapIssue {
 /// Checks that would crash or misbehave in game: sequence IDs past the layer, unpaired states,
 /// seg flag layout and unknown entity monsters.
 pub fn validate_map(
+    game: Game,
     map: &Sas1Map,
     sheets: Option<&TextureSheetCatalog>,
     monsters: &HashSet<String>,
@@ -577,8 +676,8 @@ pub fn validate_map(
     if let Some(sheets) = sheets {
         for (layer, segs) in map.layers.iter().enumerate() {
             for (index, seg) in segs.iter().enumerate() {
-                match seg_has_flags(sheets, &seg.texture, seg.idx) {
-                    Ok(needs) if needs != seg.flags.is_some() => issues.push(MapIssue {
+                match flag_pairs(game, sheets, &seg.texture, seg.idx) {
+                    Ok(needs) if needs != seg.flags.len() => issues.push(MapIssue {
                         error: true,
                         message: format!(
                             "Layer {layer} seg {index} ({} cell {}) has the wrong flag layout; selecting it fixes the layout.",
@@ -636,8 +735,7 @@ pub enum MapOverlay {
 
 pub struct MapEditor {
     pub map: Option<Sas1Map>,
-    /// (game root, classic) the map was loaded for.
-    pub loaded_for: Option<(PathBuf, bool)>,
+    pub file: Option<MapFile>,
     pub dirty: bool,
     pub status: String,
     pub center: Vec2,
@@ -682,7 +780,7 @@ impl Default for MapEditor {
     fn default() -> Self {
         Self {
             map: None,
-            loaded_for: None,
+            file: None,
             dirty: false,
             status: String::new(),
             center: Vec2::ZERO,
@@ -724,6 +822,10 @@ impl Default for MapEditor {
 }
 
 impl MapEditor {
+    pub fn game(&self) -> Game {
+        self.file.as_ref().map_or(Game::Sas1, MapFile::game)
+    }
+
     /// Mark the map changed after an edit.
     pub fn touch(&mut self) {
         self.dirty = true;
@@ -733,8 +835,8 @@ impl MapEditor {
     /// Replace the map (load, import or new) and reset per-map state.
     pub fn set_map(&mut self, map: Sas1Map, status: String) {
         self.center = Vec2::new(
-            map.x_units as f32 * sas_parser::sas1::map::CELL_WIDTH * 0.5,
-            map.y_units as f32 * sas_parser::sas1::map::CELL_HEIGHT * 0.5,
+            map.x_units as f32 * CELL_WIDTH * 0.5,
+            map.y_units as f32 * cell_height(self.game()) * 0.5,
         );
         self.new_size = (map.x_units, map.y_units);
         self.map = Some(map);
@@ -752,17 +854,17 @@ impl MapEditor {
     }
 
     /// Load the working override when present, otherwise the game map.
-    pub fn load(&mut self, root: &Path, classic: bool, sheets: &TextureSheetCatalog) {
-        self.loaded_for = Some((root.to_path_buf(), classic));
+    pub fn load(&mut self, file: MapFile, sheets: &TextureSheetCatalog) {
         self.dirty = false;
-        let working = map_working_path(classic);
-        let game = map_game_path(root, classic);
+        let working = file.working_path();
+        let game = file.game_path();
+        self.file = Some(file);
         let (path, label) = if working.exists() {
             (working, "working override")
         } else {
             (game, "game file")
         };
-        match Sas1Map::load(&path, sheets) {
+        match read_map_file(self.game(), &path, sheets) {
             Ok(map) => self.set_map(map, format!("Loaded {} ({label})", path.display())),
             Err(error) => {
                 self.map = None;
@@ -772,11 +874,11 @@ impl MapEditor {
     }
 
     /// Write the edited map into the preset working folder.
-    pub fn flush_to_working(&mut self, classic: bool) -> Result<(), String> {
+    pub fn flush_to_working(&mut self) -> Result<(), String> {
         if !self.dirty {
             return Ok(());
         }
-        let Some(map) = self.map.as_ref() else {
+        let (Some(map), Some(file)) = (self.map.as_ref(), self.file.as_ref()) else {
             return Ok(());
         };
         let errors: Vec<&str> = self
@@ -791,8 +893,11 @@ impl MapEditor {
                 errors.join(" ")
             ));
         }
-        let bytes = map.to_bytes().map_err(|error| error.to_string())?;
-        let path = map_working_path(classic);
+        let bytes = match file.game() {
+            Game::Sas1 => map.to_bytes().map_err(|error| error.to_string())?,
+            Game::Sas2 => crate::map_editor_sas2::write_map(map)?,
+        };
+        let path = file.working_path();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -803,15 +908,18 @@ impl MapEditor {
     }
 
     /// Delete the working override so the next load and preset save use the game map.
-    pub fn revert_to_game(&mut self, root: &Path, classic: bool, sheets: &TextureSheetCatalog) {
-        let working = map_working_path(classic);
+    pub fn revert_to_game(&mut self, sheets: &TextureSheetCatalog) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let working = file.working_path();
         if working.exists()
             && let Err(error) = fs::remove_file(&working)
         {
             self.status = format!("Failed to remove {}: {error}", working.display());
             return;
         }
-        self.load(root, classic, sheets);
+        self.load(file, sheets);
         self.status = "Reverted to the game map; save the preset to store the change.".into();
     }
 }
@@ -941,7 +1049,7 @@ mod tests {
         assert_eq!(sequence.states[0].col, vec![0]);
         assert_eq!(sequence.states[1].col, vec![1]);
         map.sequences.push(sequence);
-        assert!(validate_map(&map, None, &HashSet::new()).is_empty());
+        assert!(validate_map(Game::Sas1, &map, None, &HashSet::new()).is_empty());
         finish_recording(&mut map, baseline);
         assert_eq!(map.layers[7][2].loc_y, 0.0);
         assert_eq!(map.collision[4], 0);
@@ -957,7 +1065,7 @@ mod tests {
             ..Default::default()
         });
         let monsters: HashSet<String> = ["knight".to_string()].into_iter().collect();
-        let issues = validate_map(&map, None, &monsters);
+        let issues = validate_map(Game::Sas1, &map, None, &monsters);
         assert!(
             issues
                 .iter()
@@ -977,11 +1085,23 @@ mod tests {
 
     #[test]
     fn working_and_game_paths_use_the_variant_folder() {
-        assert!(map_game_path(Path::new("g"), true).ends_with("map/data/classic/fortress.zax"));
-        assert!(map_working_path(false).ends_with("map/data/enhanced/fortress.zax"));
+        let file = |classic| MapFile::Sas1 {
+            root: "g".into(),
+            classic,
+        };
+        assert!(file(true).game_path().ends_with("map/data/classic/fortress.zax"));
+        assert!(file(false).working_path().ends_with("map/data/enhanced/fortress.zax"));
+        let sas2 = MapFile::Sas2 {
+            root: "g".into(),
+            name: "camp.zax".into(),
+        };
+        assert_eq!(sas2.game_path(), Path::new("g/Map/data/camp.zax"));
+        assert!(sas2.working_path().ends_with("Map/data/camp.zax"));
+        assert_eq!((cell_height(Game::Sas2), layer_depth(Game::Sas2, 0)), (48.0, 30.0));
+        assert_eq!(collision_name(Game::Sas2, 23), "COL_ETHER_VENT");
         assert!((parallax_scale(1.0) - 1.0).abs() < 1e-6);
         assert!(parallax_scale(20.0) < parallax_scale(0.0));
-        assert_eq!(collision_name(1), "COL_FULL");
-        assert_eq!(collision_name(95), "code 95");
+        assert_eq!(collision_name(Game::Sas1, 1), "COL_FULL");
+        assert_eq!(collision_name(Game::Sas1, 95), "code 95");
     }
 }

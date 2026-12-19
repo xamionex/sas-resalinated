@@ -862,7 +862,7 @@ Only `seed` and `items` are used. Apply shuffles the `drop` lines of map entitie
 loader folder. Entities that share a flag get the same items. Key items, tools and names that are not
 items stay.
 
-Custom maps are part of the preset assets, in `assets/Map/data/<name>.zax`. The last enabled preset
+Custom maps are part of the preset assets, in `assets/Map/data/<name>.zax`. The Map tab and Preset Info write them. The last enabled preset
 with a map wins, and the randomizer shuffles the custom map. `applied_maps.json` in the loader folder
 lists the maps Apply wrote, so the next Apply can remove them. Apply stops with an error when a map it
 wants to write already has an override that is not on that list.

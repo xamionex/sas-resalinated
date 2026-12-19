@@ -14,17 +14,23 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         return;
     };
     ui.strong("Custom maps");
+    ui.label("Edit a map in the Map tab or replace it with a file here.");
     let dir = maps::working_dir();
     let custom = maps::map_names(&dir);
     if custom.is_empty() {
         ui.label("This preset uses the game maps.");
     }
     let mut result = Ok(());
+    let mut changed = false;
+    let editor = &mut app.map_sas2.editor;
     for name in &custom {
         ui.horizontal(|ui| {
             ui.label(name);
             if ui.button("Use game map").clicked() {
-                result = std::fs::remove_file(dir.join(name)).map_err(|error| format!("{name}: {error}"));
+                changed = true;
+                result = editor.flush_to_working().and_then(|()| {
+                    std::fs::remove_file(dir.join(name)).map_err(|error| format!("{name}: {error}"))
+                });
             }
         });
     }
@@ -42,19 +48,29 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             .clicked()
             && let Some(path) = rfd::FileDialog::new().add_filter("Map", &["zax"]).pick_file()
         {
-            result = maps::add_to_working(&root, replaced, &path);
+            changed = true;
+            result = editor
+                .flush_to_working()
+                .and_then(|()| maps::add_to_working(&root, replaced, &path));
         }
         egui::ComboBox::from_id_salt("sas2_copy_maps")
             .selected_text("Copy maps from preset")
             .show_ui(ui, |ui| {
                 for preset in maps::presets_with_maps(&app.preset_manager) {
                     if ui.selectable_label(false, preset.display_name()).clicked() {
-                        result = maps::copy_from_preset(&app.preset_manager, &root, &preset.folder_name);
+                        changed = true;
+                        result = editor.flush_to_working().and_then(|()| {
+                            maps::copy_from_preset(&app.preset_manager, &root, &preset.folder_name)
+                        });
                     }
                 }
             });
     });
     ui.label("Save the preset to keep the maps. Everyone online needs the same maps.");
+    // Unsaved map edits that could not be written stay open in the Map tab.
+    if changed && !app.map_sas2.editor.dirty {
+        app.map_sas2.reload();
+    }
     if let Err(error) = result {
         app.error_message = Some(error);
     }

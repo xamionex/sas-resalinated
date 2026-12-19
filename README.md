@@ -219,7 +219,11 @@ Preset Info has custom maps and an item randomizer. **Custom maps** replaces sin
 your own `.zax` files or with the maps of another preset. **Randomizer** shuffles the items of one
 time pickups between all maps from a seed. Keys, tomes and traversal tools stay in place, and the
 number of each item in the world is unchanged. Enemies and bosses are not randomized. Both are
-written on Apply, and everyone online needs the same preset. There is no map editor for this game.
+written on Apply, and everyone online needs the same preset.
+
+The **Map** tab edits any of the game's maps with the same tools as the Salt and Sanctuary one.
+Pick a map at the top. Edits stay with the preset when you switch to another map, and saving the
+preset stores every changed map. Sprites can also be mirrored here.
 
 ## Presets
 
@@ -275,7 +279,7 @@ artifacts.
 Each value is a number until its Formula button switches it to an expression, and Formula help
 lists the variables.
 
-Salt and Sanctuary only: Map, Creed Items and Hit Table.
+Salt and Sanctuary only: Creed Items and Hit Table.
 
 Scaling & Upgrades is in both games. Both edit letter scaling thresholds, with each game's own vanilla
 values, saved in `rules/letterscaling.json`. In SaS2 it also binds spell scripts to

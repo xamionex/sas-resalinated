@@ -67,7 +67,7 @@ impl TextureEditor {
         crate::assets::working_root().join(crate::assets::MASTER_REL)
     }
 
-    fn png_override_path(game_path: &Path, name: &str) -> PathBuf {
+    pub(crate) fn png_override_path(game_path: &Path, name: &str) -> PathBuf {
         Self::textures_dir(game_path).join(format!("{}.png", name))
     }
 

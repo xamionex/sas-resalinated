@@ -376,6 +376,7 @@ pub struct ResalinatedApp {
     /// Seed and toggles of the SaS1 randomizer for the edited preset.
     pub randomizer: crate::randomizer::RandomizerSettings,
     pub custom_maps_ui: crate::tabs::custom_maps_sas2::CustomMapsUi,
+    pub map_sas2: crate::tabs::map_sas2::MapTabSas2,
     pub templates_ui: crate::tabs::templates::TemplatesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
     pub creed_items: sas_parser::sidecars::CreedItemsFile,
@@ -558,6 +559,7 @@ impl ResalinatedApp {
             creed_ui: Default::default(),
             randomizer: Default::default(),
             custom_maps_ui: Default::default(),
+            map_sas2: Default::default(),
             templates_ui: Default::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
             creed_items: sas_parser::sidecars::CreedItemsFile::default(),
@@ -1109,6 +1111,7 @@ impl ResalinatedApp {
         self.texture_editor = crate::texture_editor::TextureEditor::default();
         self.anim_editor = crate::anim_editor::AnimEditor::default();
         self.image_editor = crate::image_editor::ImageEditor::default();
+        self.map_sas2.reload();
         if let Some(game_path) = self.game_path.clone() {
             self.skilltree_sas2.reload(&game_path);
         } else {
@@ -2361,6 +2364,10 @@ impl ResalinatedApp {
         if self.active_game == Some(Game::Sas1) {
             return self.save_sas1_preset(folder_name, meta);
         }
+        self.map_sas2
+            .editor
+            .flush_to_working()
+            .map_err(|error| format!("Failed to save map edits: {error}"))?;
         let loot_delta = self.build_delta_catalog()?;
         self.preset_manager
             .save_preset_loot(folder_name, &loot_delta)?;
@@ -2969,10 +2976,9 @@ impl ResalinatedApp {
         self.sas1
             .flush_skilltree_to_working()
             .map_err(|error| format!("Failed to save skill tree edits: {error}"))?;
-        let classic = self.sas1.classic;
         self.sas1
             .map_editor
-            .flush_to_working(classic)
+            .flush_to_working()
             .map_err(|error| format!("Failed to save map edits: {error}"))?;
         let skilltree_ext_bytes = self
             .sas1
@@ -4667,14 +4673,14 @@ impl eframe::App for ResalinatedApp {
                 Tab::Globals => globals::show(self, ui),
                 Tab::CharacterSheet => character_sheet::show(self, ui),
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
+                Tab::Map => crate::tabs::map_sas2::show(self, ui),
                 Tab::SkillTree => {
                     let ctx = ui.ctx().clone();
                     self.show_sas2_tree_templates(ui);
                     self.skilltree_sas2.show_skilltree(ui, &ctx);
                 }
                 Tab::CreedItems
-                | Tab::HitTable
-                | Tab::Map => {}
+                | Tab::HitTable => {}
             }
             }
             self.show_sas1_mode_switch_popup(ui.ctx());
