@@ -166,10 +166,10 @@ impl RandomizerSettings {
 }
 
 /// SplitMix64, kept local so a seed gives the same world with every build.
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u32, stream: u64) -> Self {
+    pub(crate) fn new(seed: u32, stream: u64) -> Self {
         Self(u64::from(seed) ^ (stream << 32))
     }
 
@@ -181,7 +181,7 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    fn shuffle<T>(&mut self, values: &mut [T]) {
+    pub(crate) fn shuffle<T>(&mut self, values: &mut [T]) {
         for i in (1..values.len()).rev() {
             values.swap(i, (self.next() % (i as u64 + 1)) as usize);
         }

@@ -145,7 +145,7 @@ pub fn show_manager(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
             });
         ui.push_id("template_randomizer", |ui| {
-            crate::tabs::randomizer::show(&mut state.randomizer, ui);
+            crate::tabs::randomizer::show(&mut state.randomizer, false, ui);
         });
 
         if ui.button("Create preset").clicked() {

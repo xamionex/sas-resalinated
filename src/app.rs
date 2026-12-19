@@ -2002,6 +2002,68 @@ impl ResalinatedApp {
         Ok(())
     }
 
+    fn load_randomizer_from_preset(&mut self, folder_name: &str) {
+        self.randomizer = Default::default();
+        if let Some(data) = self
+            .preset_manager
+            .get_preset_file(folder_name, crate::randomizer::RANDOMIZER_FILE)
+            && !data.iter().all(|b| b.is_ascii_whitespace())
+        {
+            match serde_json::from_slice(&data)
+                .map_err(|error| error.to_string())
+                .and_then(|value| crate::randomizer::RandomizerSettings::from_value(&value))
+            {
+                Ok(settings) => self.randomizer = settings,
+                Err(error) => {
+                    self.error_message = Some(format!("Failed to load randomizer: {error}"));
+                }
+            }
+        }
+    }
+
+    fn save_randomizer_to_preset(&self, folder_name: &str) -> Result<(), String> {
+        // A preset without a randomizer must not carry the file, or it would switch off the
+        // randomizer of another enabled preset.
+        if self.randomizer.is_enabled() {
+            let bytes = serde_json::to_vec_pretty(&self.randomizer)
+                .map_err(|e| format!("Failed to save randomizer: {e}"))?;
+            self.preset_manager.save_preset_file(
+                folder_name,
+                crate::randomizer::RANDOMIZER_FILE,
+                &bytes,
+            )?;
+        } else {
+            let path = self
+                .preset_manager
+                .presets_dir()
+                .join(folder_name)
+                .join(crate::randomizer::RANDOMIZER_FILE);
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to remove randomizer settings: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Write or clear the randomized Salt and Sacrifice maps of the enabled presets.
+    fn apply_sas2_randomizer(&self) -> Result<(), String> {
+        let (Some(root), Some(loot)) = (&self.game_path, &self.vanilla_catalog) else {
+            return Ok(());
+        };
+        let sidecars = self.merged_generic_sidecars()?;
+        let settings = sidecars
+            .get(crate::randomizer::RANDOMIZER_FILE)
+            .map(crate::randomizer::RandomizerSettings::from_value)
+            .transpose()?;
+        crate::randomizer_sas2::write_randomized_maps(
+            root,
+            &crate::assets::config_root(root),
+            loot,
+            settings.as_ref(),
+        )
+    }
+
     fn merged_creed_items(&self) -> Result<sas_parser::sidecars::CreedItemsFile, String> {
         let mut merged = sas_parser::sidecars::CreedItemsFile::default();
         for folder in self.preset_manager.enabled_presets() {
@@ -2373,6 +2435,7 @@ impl ResalinatedApp {
         )?;
 
         self.save_sas2_rules(folder_name)?;
+        self.save_randomizer_to_preset(folder_name)?;
 
         let charm_bytes = serde_json::to_vec(&self.charm_boosts)
             .map_err(|e| format!("Failed to serialize charm boosts: {}", e))?;
@@ -2736,22 +2799,7 @@ impl ResalinatedApp {
         }
         // The map reloads lazily from the new working assets when the Map tab opens.
         self.sas1.map_editor = crate::map_editor::MapEditor::default();
-        self.randomizer = Default::default();
-        if let Some(data) = self
-            .preset_manager
-            .get_preset_file(folder_name, crate::randomizer::RANDOMIZER_FILE)
-            && !data.iter().all(|b| b.is_ascii_whitespace())
-        {
-            match serde_json::from_slice(&data)
-                .map_err(|error| error.to_string())
-                .and_then(|value| crate::randomizer::RandomizerSettings::from_value(&value))
-            {
-                Ok(settings) => self.randomizer = settings,
-                Err(error) => {
-                    self.error_message = Some(format!("Failed to load randomizer: {error}"));
-                }
-            }
-        }
+        self.load_randomizer_from_preset(folder_name);
         self.charclasses = crate::charclass::CharacterClassesFile::default();
         self.charclasses_ui = Default::default();
         if let Some(data) = self
@@ -2898,27 +2946,7 @@ impl ResalinatedApp {
             &charclass_bytes,
         )?;
 
-        // A preset without a randomizer must not carry the file, or it would switch off the
-        // randomizer of another enabled preset.
-        if self.randomizer.is_enabled() {
-            let bytes = serde_json::to_vec_pretty(&self.randomizer)
-                .map_err(|e| format!("Failed to save randomizer: {e}"))?;
-            self.preset_manager.save_preset_file(
-                folder_name,
-                crate::randomizer::RANDOMIZER_FILE,
-                &bytes,
-            )?;
-        } else {
-            let path = self
-                .preset_manager
-                .presets_dir()
-                .join(folder_name)
-                .join(crate::randomizer::RANDOMIZER_FILE);
-            if path.exists() {
-                std::fs::remove_file(&path)
-                    .map_err(|e| format!("Failed to remove randomizer settings: {e}"))?;
-            }
-        }
+        self.save_randomizer_to_preset(folder_name)?;
 
         // Shop edits are a delta of the store scripts, so a preset keeps the game's dialog text.
         if let (Some(vanilla), Some(working)) = (&self.sas1.vanilla_dialog, &self.sas1.dialog) {
@@ -3890,6 +3918,10 @@ impl ResalinatedApp {
 
         // Merge binary assets (textures, master.zcm, char defs, custom icons) into the config.
         self.merge_assets_to_config();
+
+        if let Err(error) = self.apply_sas2_randomizer() {
+            self.error_message = Some(format!("Failed to randomize: {error}"));
+        }
     }
 
     /// Merge per-item additions (shop or craft) from all enabled presets into the loader's line format.
@@ -4172,6 +4204,7 @@ impl ResalinatedApp {
         // Load spell definitions and scripts from the preset sidecars.
         self.load_spell_sidecars_from_preset(folder_name);
         self.load_sas2_rules(folder_name);
+        self.load_randomizer_from_preset(folder_name);
 
         self.charclasses_sas2 = sas_parser::charclass_sas2::Sas2CharacterClassesFile::default();
         self.charclasses_ui = Default::default();
