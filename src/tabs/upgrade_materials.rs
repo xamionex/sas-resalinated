@@ -5,8 +5,9 @@ use eframe::egui;
 use egui::Ui;
 use sas_parser::sidecars::{LootUpgradeGroup, LootUpgradeMaterial};
 
-/// Upgrades run from +0 to +10.
+/// The game upgrades from +0 to +10. A longer group raises the limit of its items.
 const LEVELS: usize = 10;
+const MAX_LEVELS: usize = 99;
 const MATERIAL_TYPE: i32 = 4;
 
 fn vanilla_level() -> LootUpgradeMaterial {
@@ -151,11 +152,27 @@ fn show_levels(ui: &mut Ui, group: &mut LootUpgradeGroup, materials: &[String]) 
             ui.label("Material");
             ui.label("Count");
             ui.end_row();
-            for (level, entry) in group.materials.iter_mut().take(LEVELS).enumerate() {
+            for (level, entry) in group.materials.iter_mut().enumerate() {
                 ui.label(format!("+{} to +{}", level, level + 1));
                 ui.horizontal(|ui| name_field(ui, &mut entry.name, materials, "vanilla"));
                 ui.add(egui::DragValue::new(&mut entry.req_count).range(0..=999));
                 ui.end_row();
             }
         });
+    ui.horizontal(|ui| {
+        let count = group.materials.len();
+        if ui
+            .add_enabled(count < MAX_LEVELS, egui::Button::new("Add level"))
+            .on_hover_text("Let the items of this group go above +10. A blank level uses the material of +9 to +10. Without the loader the game counts such an item as +10.")
+            .clicked()
+        {
+            group.materials.push(vanilla_level());
+        }
+        if ui
+            .add_enabled(count > LEVELS, egui::Button::new("Remove level"))
+            .clicked()
+        {
+            group.materials.pop();
+        }
+    });
 }

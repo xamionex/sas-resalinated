@@ -476,9 +476,11 @@ upgrade compare preview.
 
 ### Salt and Sacrifice
 
-SaS2 uses the same file under `BepInEx/config/amione.SaS2Resalter/` with its own meaning. The
-game has a fixed range of +0 to +10, so `materials[n]` is the upgrade from +n to +n+1 and
-entries past the tenth are ignored. A blank `name` keeps the game's material, `req_count` 0
+SaS2 uses the same file under `BepInEx/config/amione.SaS2Resalter/` with its own meaning. `materials[n]`
+is the upgrade from +n to +n+1. The game stops at +10. A group with more than ten entries raises the
+limit of its items to the number of entries. Above +10 a blank entry repeats the material and count
+of +9 to +10. Saves stay valid without the loader, which then counts such an item as +10. Online,
+both players need the same loader and preset. A blank `name` keeps the game's material, `req_count` 0
 keeps the game's count, and an omitted `req_count` is 1. `salt_cost` is ignored because SaS2
 upgrades take materials only. A group that lists an item wins over groups with no items, which
 apply to every weapon, armor and ranged item. Among matching groups the first name in ordinal
