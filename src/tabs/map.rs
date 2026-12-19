@@ -4,8 +4,8 @@
 use crate::anim_history::ui_history_signature;
 use crate::map_editor::{
     EditKind, LAYER_INFO, MapEditor, MapFile, MapOverlay, MapTool, begin_recording, cell_height,
-    collision_count, collision_name, delete_object, duplicate_object, fill_rect, finish_recording,
-    flag_pairs, layer_depth, move_object, paint_cells, parallax_scale, read_map_file, record_node,
+    collision_count, collision_name, delete_object, draw_order, duplicate_object, fill_rect, finish_recording,
+    flag_pairs, is_underground, layer_depth, move_object, paint_cells, parallax_scale, read_map_file, record_node,
     validate_map,
 };
 use crate::sas1_resalinated::Sas1State;
@@ -212,13 +212,14 @@ impl View {
     }
 }
 
-fn object_at(
+/// Objects of a layer under the pointer, topmost first.
+fn objects_at(
     map: &Sas1Map,
-    sheets: Option<&TextureSheetCatalog>,
+    sheets: &TextureSheetCatalog,
     layer: usize,
     view: &View,
     screen: Pos2,
-) -> Option<usize> {
+) -> Vec<usize> {
     let world = view.to_world(screen, layer);
     if layer == ENTITY_LAYER {
         let radius = 28.0 / (view.zoom * view.layer_scale(layer));
@@ -227,19 +228,31 @@ fn object_at(
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, entity)| {
+            .filter(|(_, entity)| {
                 (world - vec2(entity.loc_x, entity.loc_y - 40.0)).length() <= radius.max(40.0)
             })
-            .map(|(index, _)| index);
+            .map(|(index, _)| index)
+            .collect();
     }
-    let sheets = sheets?;
-    map.layers
-        .get(layer)?
+    map.layers[layer]
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, seg)| point_in_seg(sheets, seg, world))
+        .filter(|(_, seg)| point_in_seg(sheets, seg, world))
         .map(|(index, _)| index)
+        .collect()
+}
+
+/// What a press selects and what a click moves on to, from the objects under the pointer.
+/// A selected object stays selected on press, so it can be dragged from below others.
+fn pick_object(
+    hits: &[(usize, usize)],
+    current: Option<(usize, usize)>,
+) -> (Option<(usize, usize)>, Option<(usize, usize)>) {
+    match hits.iter().position(|hit| Some(*hit) == current) {
+        Some(at) => (current, Some(hits[(at + 1) % hits.len()])),
+        None => (hits.first().copied(), None),
+    }
 }
 
 fn sync_flags(game: Game, sheets: Option<&TextureSheetCatalog>, seg: &mut MapSeg) {
@@ -435,7 +448,11 @@ impl MapTab<'_> {
             ui.checkbox(&mut editor.parallax, "Parallax").on_hover_text(
                 "Scale back and fore layers around the view center like the game camera",
             );
-            ui.separator();
+            ui.checkbox(&mut editor.underground, "Show underground view")
+                .on_hover_text("Draw the inside layers (11 to 18) in front. Off draws the outside layers (0 to 10) in front.");
+            ui.checkbox(&mut editor.dim_other_view, "Dim other view")
+                .on_hover_text("Dim the outside layers in the underground view, and the inside layers in the outside view");
+            ui.end_row();
             ui.label("Tool:");
             ui.selectable_value(&mut editor.tool, MapTool::Select, "Select");
             // Picking a paint tool also shows its grid, so strokes are visible.
@@ -1585,7 +1602,7 @@ impl MapTab<'_> {
         // Hints and cursor info.
         let hint = match editor.tool {
             MapTool::Select => {
-                "Select: click an object on the selected layer (Ctrl+click any visible layer), drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms"
+                "Select: click an object on the selected layer (Ctrl+click any visible layer), click again for the one below, drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms"
             }
             MapTool::Collision | MapTool::Area => {
                 "Paint: left drag paints the brush value, right drag clears to 0, middle drag pans, wheel zooms"
@@ -1606,7 +1623,7 @@ impl MapTab<'_> {
                 hint_rect.left_bottom() + vec2(0.0, 4.0),
                 false,
                 format!(
-                    "{} sprites in view, showing the first {MAX_SPRITES}. Zoom in or hide layers to see all.",
+                    "{} sprites in view, showing the front {MAX_SPRITES}. Zoom in or hide layers to see all.",
                     drawn.0
                 ),
                 Color32::YELLOW,
@@ -1696,25 +1713,36 @@ impl MapTab<'_> {
                         self.map_place_seg(world, Some(sheets));
                         return;
                     }
-                    if ctrl {
-                        // Ctrl+click picks the topmost object on any visible layer.
-                        let hit = (0..LAYER_COUNT).rev().find_map(|candidate| {
-                            if !editor.layer_visible[candidate] {
-                                return None;
+                    // Ctrl+click picks from every visible layer.
+                    let hits: Vec<(usize, usize)> = std::iter::once(ENTITY_LAYER)
+                        .chain(draw_order(editor.underground).into_iter().rev())
+                        .filter(|candidate| {
+                            if ctrl {
+                                editor.layer_visible[*candidate]
+                            } else {
+                                *candidate == layer
                             }
-                            object_at(map, Some(sheets), candidate, &view, p)
-                                .map(|index| (candidate, index))
-                        });
-                        if let Some((hit_layer, index)) = hit {
-                            editor.selected_layer = hit_layer;
-                            editor.selected = Some(index);
-                        } else {
-                            editor.selected = None;
-                        }
-                    } else {
-                        editor.selected = object_at(map, Some(sheets), layer, &view, p);
+                        })
+                        .flat_map(|candidate| {
+                            objects_at(map, sheets, candidate, &view, p)
+                                .into_iter()
+                                .map(move |index| (candidate, index))
+                        })
+                        .collect();
+                    let (pressed, next) =
+                        pick_object(&hits, editor.selected.map(|index| (layer, index)));
+                    if let Some((hit_layer, _)) = pressed {
+                        editor.selected_layer = hit_layer;
                     }
+                    editor.selected = pressed.map(|(_, index)| index);
+                    editor.click_next = next;
                     editor.dragging = editor.selected.is_some();
+                }
+                if response.clicked_by(egui::PointerButton::Primary)
+                    && let Some((next_layer, index)) = editor.click_next.take()
+                {
+                    editor.selected_layer = next_layer;
+                    editor.selected = Some(index);
                 }
                 let layer = editor.selected_layer;
                 if let Some(index) = editor.selected
@@ -1747,6 +1775,7 @@ impl MapTab<'_> {
                 }
                 if released {
                     editor.dragging = false;
+                    editor.click_next = None;
                 }
             }
             MapTool::Collision | MapTool::Area => {
@@ -1857,7 +1886,7 @@ impl MapTab<'_> {
                 return (0, false);
             };
             let mut seen = HashSet::new();
-            for layer in 0..ENTITY_LAYER {
+            for layer in draw_order(editor.underground) {
                 if !editor.layer_visible[layer] {
                     continue;
                 }
@@ -1885,7 +1914,8 @@ impl MapTab<'_> {
         }
         let total = visible.len();
         let truncated = total > MAX_SPRITES;
-        visible.truncate(MAX_SPRITES);
+        // Keep the front sprites, so the shown view is never the part left out.
+        visible.drain(..total.saturating_sub(MAX_SPRITES));
 
         // Load a few missing sheet images per frame.
         let mut loads = 0;
@@ -1946,7 +1976,13 @@ impl MapTab<'_> {
             let corners =
                 seg_local_corners(cell, seg).map(|c| anchor + rotate(c, seg.rotation) * scale);
             let dim = editor.dim_other_layers && layer != editor.selected_layer;
-            let alpha = if dim { 150 } else { 255 };
+            let alpha = if editor.dim_other_view && is_underground(layer) != editor.underground {
+                60
+            } else if dim {
+                150
+            } else {
+                255
+            };
             let Some(texture) = texture else {
                 flush(&mut mesh);
                 painter.add(Shape::closed_line(
@@ -2161,6 +2197,16 @@ mod tests {
         seg.scale_x = 1.0;
         seg.rotation = std::f32::consts::FRAC_PI_2;
         assert!(point_in_seg(&catalog, &seg, vec2(1000.0, 500.0 + 49.0)));
+    }
+
+    #[test]
+    fn clicking_again_cycles_through_stacked_objects() {
+        let hits = [(14, 5), (14, 2), (6, 9)];
+        assert_eq!(pick_object(&hits, None), (Some((14, 5)), None));
+        assert_eq!(pick_object(&hits, Some((3, 1))), (Some((14, 5)), None));
+        assert_eq!(pick_object(&hits, Some((14, 5))), (Some((14, 5)), Some((14, 2))));
+        assert_eq!(pick_object(&hits, Some((6, 9))), (Some((6, 9)), Some((14, 5))));
+        assert_eq!(pick_object(&[], Some((6, 9))), (None, None));
     }
 
     #[test]

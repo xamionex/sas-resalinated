@@ -100,6 +100,18 @@ pub fn layer_depth(game: Game, layer: usize) -> f32 {
     }
 }
 
+/// Whether the games show a layer only while the camera is indoors. Entities belong to both views.
+pub fn is_underground(layer: usize) -> bool {
+    (11..ENTITY_LAYER).contains(&layer)
+}
+
+/// Visual layers from back to front, with the shown view in front of the other one.
+pub fn draw_order(underground: bool) -> Vec<usize> {
+    let mut layers: Vec<usize> = (0..ENTITY_LAYER).collect();
+    layers.sort_by_key(|layer| is_underground(*layer) == underground);
+    layers
+}
+
 pub fn collision_name(game: Game, code: u8) -> String {
     collision_names(game)
         .get(code as usize)
@@ -743,6 +755,9 @@ pub struct MapEditor {
     pub parallax: bool,
     pub layer_visible: [bool; LAYER_COUNT],
     pub dim_other_layers: bool,
+    /// Show the inside layers in front instead of the outside ones.
+    pub underground: bool,
+    pub dim_other_view: bool,
     pub overlay: MapOverlay,
     pub overlay_alpha: f32,
     pub tool: MapTool,
@@ -764,6 +779,8 @@ pub struct MapEditor {
     /// Painted cell bounds waiting for a partial overlay texture update: (area, x0, y0, x1, y1).
     pub pending_overlay: Vec<(bool, (i32, i32, i32, i32))>,
     pub dragging: bool,
+    /// Object (layer, index) below the pressed one, selected when the press ends as a click instead of a drag.
+    pub click_next: Option<(usize, usize)>,
     pub selected_sequence: Option<usize>,
     pub recording: Option<(usize, RecordingBaseline)>,
     pub new_size: (i32, i32),
@@ -788,6 +805,8 @@ impl Default for MapEditor {
             parallax: false,
             layer_visible: [true; LAYER_COUNT],
             dim_other_layers: true,
+            underground: false,
+            dim_other_view: true,
             overlay: MapOverlay::Collision,
             overlay_alpha: 0.35,
             tool: MapTool::Select,
@@ -808,6 +827,7 @@ impl Default for MapEditor {
             overlay_dirty: true,
             pending_overlay: Vec::new(),
             dragging: false,
+            click_next: None,
             selected_sequence: None,
             recording: None,
             new_size: (200, 200),
@@ -1081,6 +1101,14 @@ mod tests {
                 .iter()
                 .any(|i| !i.error && i.message.contains("ghost"))
         );
+    }
+
+    #[test]
+    fn the_shown_view_is_drawn_last() {
+        let outside = draw_order(false);
+        assert_eq!((outside[0], outside[7], outside[8], outside[18]), (11, 18, 0, 10));
+        assert_eq!(draw_order(true), (0..ENTITY_LAYER).collect::<Vec<_>>());
+        assert!(!is_underground(ENTITY_LAYER));
     }
 
     #[test]

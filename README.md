@@ -81,9 +81,12 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
 - Map: edits `map/data/<variant>/fortress.zax` (the only map the game loads). Canvas with pan,
   wheel zoom, optional parallax preview, culled sprite drawing from the real sheets and a
   collision or area overlay. Shift+click places the selected palette cell. Layers 0 to 18 hold sprite segs and layer 19 holds entities; click
-  selects on the selected layer, Ctrl+click picks from any visible layer, drag moves, right drag
+  selects on the selected layer, Ctrl+click picks from any visible layer, clicking the same spot
+  again goes to the object below, drag moves, right drag
   rotates (Shift scales). Segs and entities can be placed from the sheet palette or monster list,
   replaced, duplicated, deleted and reordered; sequence seg IDs follow deletes and reorders.
+  Show underground view draws the inside layers in front instead of the outside ones, and Dim
+  other view (on by default) fades the rest.
   Collision and area brushes paint with a radius or a rectangle. Sequences can be renamed,
   scripted, cleared and recorded as off/on node pairs. Maps can be resized, replaced by a blank
   map or imported from a `.zax` file (for example the Sodium Enriched map). Undo/redo and a
