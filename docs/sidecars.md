@@ -606,6 +606,19 @@ The passive ids are:
 | Recovery | `MULT_SP_REGEN`, `MULT_POISE_REGEN` |
 | Loot | `ADD_MORE_ITEMS`, `MULT_MORE_GOLD` (silver), `MULT_MORE_SALT`, `MULT_SILVER_SAVE`, `MULT_SALT_SAVE` |
 
+### Damage variation (both games)
+
+The affixes `MULT_DAM_VAR_PLUS` and `MULT_DAM_VAR_MINUS` (fractions) and `ADD_DAM_VAR_PLUS` and `ADD_DAM_VAR_MINUS` (damage points) set how far one hit may roll above and below its damage.
+Each value takes a number or an expression, and values from several items add up.
+The roll happens once per hit and target, before the target's defense, and not on lingering damage ticks.
+On Salt and Sanctuary an item with variation replaces the global weapon variance for that hit.
+
+### Salt and Sacrifice weapon stats
+
+`fields` of a melee or ranged weapon may also hold `stamina_cost` and `poise_damage` (absolute values that win over `rules/weaponclasses.json`), `attack_speed`, `reach` and `cast_speed` (multipliers from 0.25 to 3) and `attack_on_parry` (true starts the weapon's light attack after a parry).
+Ranged weapons use only `stamina_cost` and `attack_speed`.
+An absent field keeps the game's value.
+
 ## rules/charactersheet.json (schema version 1)
 
 Desalinated character sheet groups keyed by group name. The editor includes `charStats`,
