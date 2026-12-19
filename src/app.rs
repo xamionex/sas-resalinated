@@ -610,6 +610,11 @@ impl Default for ResalinatedApp {
     }
 }
 
+type TreeTemplate = fn(
+    &mut sas_parser::skilltree::SkillTreeCatalog,
+    &mut sas_parser::loot_catalog::LootCatalog,
+) -> Result<usize, String>;
+
 impl ResalinatedApp {
     /// Clear the preset being edited, so a mode or game switch can never save the new base over it.
     fn reset_preset_editor(&mut self) {
@@ -1729,20 +1734,35 @@ impl ResalinatedApp {
 
     fn show_sas2_tree_templates(&mut self, ui: &mut egui::Ui) {
         let ready = self.working_catalog.is_some() && self.skilltree_sas2.catalog.is_some();
-        let clicked = ui
-            .add_enabled(ready, egui::Button::new("Template: three class ranks"))
-            .on_hover_text(
+        let mut template: Option<TreeTemplate> = None;
+        ui.horizontal(|ui| {
+            let mut button = |ui: &mut egui::Ui, label: &str, hint: &str, apply: TreeTemplate| {
+                let button = ui.add_enabled(ready, egui::Button::new(label)).on_hover_text(hint);
+                if button.clicked() {
+                    template = Some(apply);
+                }
+            };
+            button(
+                ui,
+                "Template: three class ranks",
                 "Class 4 and 5 nodes become stat nodes that give the same points, and item rank requirements 1 to 5 become 1, 1, 2, 2, 3. Save the preset to keep it. Undo restores the tree only, so reload the preset to restore the items.",
-            )
-            .clicked();
-        if !clicked {
+                crate::templates_sas2::three_class_ranks,
+            );
+            button(
+                ui,
+                "Template: stats only",
+                "Every class node becomes a stat node that gives the same points, and item rank requirements are removed. Existing saves keep their nodes, so back up first. Save the preset to keep it. Undo restores the tree only, so reload the preset to restore the items.",
+                crate::templates_sas2::stats_only,
+            );
+        });
+        let Some(template) = template else {
             return;
-        }
+        };
         let (Some(tree), Some(loot)) = (&mut self.skilltree_sas2.catalog, &mut self.working_catalog)
         else {
             return;
         };
-        match crate::templates_sas2::three_class_ranks(tree, loot) {
+        match template(tree, loot) {
             Ok(count) => {
                 self.skilltree_sas2.dirty = true;
                 self.skilltree_sas2.status = format!("Turned {count} nodes into stat nodes.");

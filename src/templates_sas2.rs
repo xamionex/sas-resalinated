@@ -35,6 +35,27 @@ fn requirement_field(item_type: i32) -> Option<i32> {
 /// Turn the class 4 and 5 nodes into stat nodes and make item requirements 1 to 5 into 1, 1, 2, 2, 3.
 /// Each converted node gives the same stat points as before and keeps its slot, cost and parents, so existing saves load unchanged.
 pub fn three_class_ranks(tree: &mut SkillTreeCatalog, loot: &mut LootCatalog) -> Result<usize, String> {
+    let count = convert_class_nodes(tree, HIGHEST_KEPT_RANK)?;
+    if count == 0 {
+        return Err("The skill tree has no class 4 or 5 nodes. The template may already be applied.".into());
+    }
+    set_requirements(loot, |rank| (rank + 1) / 2);
+    Ok(count)
+}
+
+/// Turn every class node into a stat node in place and remove the class rank requirements of items.
+/// Starting classes keep their nodes, which now give stat points.
+pub fn stats_only(tree: &mut SkillTreeCatalog, loot: &mut LootCatalog) -> Result<usize, String> {
+    let count = convert_class_nodes(tree, i32::MIN)?;
+    if count == 0 {
+        return Err("The skill tree has no class nodes. The template may already be applied.".into());
+    }
+    set_requirements(loot, |_| 0);
+    Ok(count)
+}
+
+/// Convert the class nodes above `keep_rank`. Nothing changes when a needed stat node is missing.
+fn convert_class_nodes(tree: &mut SkillTreeCatalog, keep_rank: i32) -> Result<usize, String> {
     let stats: Vec<Option<SkillNode>> = (0..=8)
         .map(|stat| tree.nodes.iter().find(|node| node.node_type == stat).cloned())
         .collect();
@@ -43,7 +64,7 @@ pub fn three_class_ranks(tree: &mut SkillTreeCatalog, loot: &mut LootCatalog) ->
         let Some(stat) = class_stat_type(node.node_type) else {
             continue;
         };
-        if node.value <= HIGHEST_KEPT_RANK {
+        if node.value <= keep_rank {
             continue;
         }
         let source = stats[stat as usize]
@@ -57,14 +78,14 @@ pub fn three_class_ranks(tree: &mut SkillTreeCatalog, loot: &mut LootCatalog) ->
         converted.base_descriptions = source.base_descriptions.clone();
         changes.push((index, converted));
     }
-    if changes.is_empty() {
-        return Err("The skill tree has no class 4 or 5 nodes. The template may already be applied.".into());
-    }
     let count = changes.len();
     for (index, node) in changes {
         tree.nodes[index] = node;
     }
+    Ok(count)
+}
 
+fn set_requirements(loot: &mut LootCatalog, new_rank: impl Fn(i32) -> i32) {
     for item in &mut loot.loot_defs {
         let Some(id) = requirement_field(item.type_) else {
             continue;
@@ -73,10 +94,9 @@ pub fn three_class_ranks(tree: &mut SkillTreeCatalog, loot: &mut LootCatalog) ->
             && let LootFieldValue::Int(rank) = &mut field.value
             && *rank > 0
         {
-            *rank = (*rank + 1) / 2;
+            *rank = new_rank(*rank);
         }
     }
-    Ok(count)
 }
 
 #[cfg(test)]
@@ -133,5 +153,10 @@ mod tests {
         assert_eq!(tree.nodes[2].titles, tree.nodes[0].titles);
         assert!(matches!(loot.loot_defs[0].fields[0].value, LootFieldValue::Int(3)));
         assert!(three_class_ranks(&mut tree, &mut loot).is_err());
+
+        assert_eq!(stats_only(&mut tree, &mut loot), Ok(1));
+        assert_eq!((tree.nodes.len(), tree.nodes[1].node_type), (3, 0));
+        assert!(matches!(loot.loot_defs[0].fields[0].value, LootFieldValue::Int(0)));
+        assert!(stats_only(&mut tree, &mut loot).is_err());
     }
 }

@@ -289,6 +289,13 @@ pub const SAS2_SHEET_GROUPS: &[SheetGroup] = &[
         ],
     },
     SheetGroup {
+        key: "levelRules",
+        label: "LevelRules",
+        fields: &[
+            number("MaxLevel", 999.0),
+        ],
+    },
+    SheetGroup {
         key: "fallDamage",
         label: "FallDamage",
         fields: &[
@@ -365,7 +372,7 @@ mod tests {
                 && field.default == SheetValue::Point(3377.0, 4951.0)
         }));
         let sas2: usize = SAS2_SHEET_GROUPS.iter().map(|group| group.fields.len()).sum();
-        assert_eq!(sas2, 23);
+        assert_eq!(sas2, 24);
         assert_eq!(default_char_affixes()[0].eid, "NONE");
         assert_eq!(FORMULA_DEFS.len(), 16);
     }
