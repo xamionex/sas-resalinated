@@ -2,8 +2,8 @@
 
 use crate::app::ResalinatedApp;
 use crate::sidecars::{
-    CHARACTER_SHEET_FILE, GLOBALS_FILE, LETTER_SCALING_FILE, LOOT_UPGRADES_FILE, write_character_sheet,
-    write_globals, write_letter_scaling, write_loot_upgrades,
+    CHARACTER_SHEET_FILE, GLOBALS_FILE, ITEM_EXT_FILE, LETTER_SCALING_FILE, LOOT_UPGRADES_FILE,
+    write_character_sheet, write_globals, write_item_ext, write_letter_scaling, write_loot_upgrades,
 };
 use crate::weapon_classes::{WEAPON_CLASSES_FILE, merge_weapon_classes, write_weapon_classes};
 use sas_parser::sas1::skilltree_ext::{SKILLTREE_EXT_FILE, SkillTreeExtFile, merge_skilltree_ext};
@@ -18,6 +18,7 @@ impl ResalinatedApp {
         self.save_rule_file(folder_name, WEAPON_CLASSES_FILE, &self.weapon_classes)?;
         self.save_rule_file(folder_name, CHARACTER_SHEET_FILE, &self.character_sheet)?;
         self.save_rule_file(folder_name, GLOBALS_FILE, &self.globals)?;
+        self.save_rule_file(folder_name, ITEM_EXT_FILE, &self.item_ext)?;
         self.save_rule_file(folder_name, SKILLTREE_EXT_FILE, &self.skilltree_sas2.ext)
     }
 
@@ -27,6 +28,7 @@ impl ResalinatedApp {
         self.weapon_classes = self.load_rule_file(folder_name, WEAPON_CLASSES_FILE);
         self.character_sheet = self.load_rule_file(folder_name, CHARACTER_SHEET_FILE);
         self.globals = self.load_rule_file(folder_name, GLOBALS_FILE);
+        self.item_ext = self.load_rule_file(folder_name, ITEM_EXT_FILE);
         self.skilltree_sas2.ext = self.load_rule_file(folder_name, SKILLTREE_EXT_FILE);
         self.skilltree_sas2.reset_history();
     }
@@ -90,6 +92,17 @@ impl ResalinatedApp {
             }
             Err(error) => {
                 self.error_message = Some(format!("Failed to merge globals: {error}"));
+            }
+        }
+        match self.merged_item_ext() {
+            Ok(file) => {
+                if let Err(error) = write_item_ext(&config_dir, &file) {
+                    self.error_message = Some(format!("Failed to write item bonuses: {error}"));
+                }
+                self.item_ext = file;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge item bonuses: {error}"));
             }
         }
         match self.merged_skill_ranks() {

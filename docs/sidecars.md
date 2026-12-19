@@ -565,6 +565,24 @@ action effects. Active potion and enchant buffs are tracked with their affix dur
 merged into affix totals while active. Item fields other than actionEffect still need
 dedicated game hooks.
 
+### Salt and Sacrifice
+
+SaS2Resalter reads only `affixes`, and only their `eid` and `value`. They are passive bonuses that
+count while the item is worn: armor, the melee weapon in hand, the ranged weapon, talismans and
+artifacts. The same item worn twice counts once, and bonuses add to talisman and artifact stats.
+`MULT_` and `CHANCE_` values are fractions, `ADD_` values are flat. Value keywords are limited to
+`lvl`, `str`, `dex`, `vit`, `will`, `end`, `mag`, `wis`, `luck`, `hp`, `mp`, `sp`, `gold` and `salt`.
+In online co-op both players need the same loader version and preset.
+
+| Group | Ids |
+|---|---|
+| Pools | `ADD_MAX_HP`, `ADD_MAX_MP`, `ADD_MAX_SP`, `MULT_MAX_HP`, `MULT_MAX_MP`, `MULT_MAX_SP`, `ADD_EQUIP_LOAD` |
+| Attack | `MULT_ALL_TYPE_ATK`, `MULT_MELEE_ATK_DAM`, `MULT_RANGED_ATK_DAM`, `MULT_RUNIC_ATK_DAM`, `MULT_ALCHEMY_DAM`, `MULT_ATK_SPEED`, `MULT_STAGGER_ATK`, `MULT_MELEE_ATK_REACH`, `MULT_STAM_COST` (negative is cheaper), `MULT_RAGE_GAIN`, `CHANCE_FREE_AMMO` |
+| Damage against | `MULT_DAM_VS_MAGES`, `_MINIONS`, `_UNDEAD`, `_MOBS`, `_GUARDIANS`, `_HAZEBURNT`, `_PLAYERS`. The game ignores these when the sum is a penalty. |
+| Defense | `ADD_PHYS_DEF`, `ADD_FIRE_DEF`, `ADD_COLD_DEF`, `ADD_POISON_DEF`, `ADD_LIGHT_DEF`, `ADD_DARK_DEF`, `ADD_ELEM_DEF`, `ADD_ALL_DEF`, `ADD_STAGGER_DEF` (poise), `MULT_DAM_REDUCTION` |
+| Recovery | `MULT_SP_REGEN`, `MULT_POISE_REGEN` |
+| Loot | `ADD_MORE_ITEMS`, `MULT_MORE_GOLD` (silver), `MULT_MORE_SALT`, `MULT_SILVER_SAVE`, `MULT_SALT_SAVE` |
+
 ## rules/charactersheet.json (schema version 1)
 
 Desalinated character sheet groups keyed by group name. The editor includes `charStats`,

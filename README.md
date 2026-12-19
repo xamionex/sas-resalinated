@@ -267,6 +267,10 @@ regen, run speed, parry window, death losses, sell ratio and fall damage) in
 Globals is in both games. SaS2 has the armor defense divisor and status effect ratios for
 damage, duration, buildup and threshold.
 
+Both Items tabs have a Bonus section stored in `item_ext.json`. In SaS2 it covers passive pool,
+damage, defense, recovery and loot bonuses of armor, weapons, ranged weapons, talismans and
+artifacts.
+
 Salt and Sanctuary only: Map, Creed Items and Hit Table.
 
 Scaling & Upgrades is in both games. Both edit letter scaling thresholds, with each game's own vanilla

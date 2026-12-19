@@ -254,3 +254,28 @@ fn skill_ranks_round_trip_apply_and_remove_stale_file() {
     fixture.app.apply_sas2_rules();
     assert!(!fixture.config_file("skilltree_ext.json").exists());
 }
+
+#[test]
+fn item_bonuses_round_trip_apply_and_remove_stale_file() {
+    let mut fixture = Fixture::new("item-bonuses");
+    fixture.preset("P1");
+    let ext = serde_json::from_value(serde_json::json!({
+        "affixes": [{ "eid": "ADD_MAX_HP", "value": "lvl * 2", "duration": "0", "property": "0" }]
+    }))
+    .unwrap();
+    fixture.app.item_ext.items.insert("ring".into(), ext);
+    fixture.app.save_sas2_rules("P1").unwrap();
+
+    fixture.app.item_ext = Default::default();
+    fixture.app.load_sas2_rules("P1");
+    assert_eq!(fixture.app.item_ext.items["ring"].affixes[0].value, "lvl * 2");
+
+    fixture.app.preset_manager.enable_preset("P1");
+    fixture.app.apply_sas2_rules();
+    let written = std::fs::read_to_string(fixture.config_file("item_ext.json")).unwrap();
+    assert!(written.contains("lvl * 2"), "{written}");
+
+    fixture.app.preset_manager.disable_preset("P1").unwrap();
+    fixture.app.apply_sas2_rules();
+    assert!(!fixture.config_file("item_ext.json").exists());
+}

@@ -103,7 +103,7 @@ fn sas2_item_modified(app: &ResalinatedApp, def: &LootDef) -> bool {
                     || (overrides.cooldown - 1.0).abs() > 0.001
             })
         });
-    bytes_changed || magic_changed
+    bytes_changed || magic_changed || app.item_ext.items.contains_key(&def.name)
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -857,6 +857,7 @@ fn delete_selected_item(app: &mut ResalinatedApp) {
         app.loot_disabled.remove(&name);
         app.shop_additions.remove(&name);
         app.craft_additions.remove(&name);
+        app.item_ext.items.remove(&name);
     }
     app.selected_item_idx = None;
 }
@@ -876,7 +877,7 @@ fn clone_selected_item(app: &mut ResalinatedApp) {
     }
 
     // Clone the sources and compute fresh names while only borrowing the catalog immutably.
-    let new_defs: Vec<LootDef> = {
+    let new_defs: Vec<(String, LootDef)> = {
         let Some(cat) = app.working_catalog.as_ref() else {
             return;
         };
@@ -886,11 +887,14 @@ fn clone_selected_item(app: &mut ResalinatedApp) {
                 let src = cat.loot_defs.get(idx)?;
                 let mut def = src.clone();
                 def.name = next_unique_name(cat, &format!("{}_copy", src.name));
-                Some(def)
+                Some((src.name.clone(), def))
             })
             .collect()
     };
-    for def in new_defs {
+    for (source, def) in new_defs {
+        if let Some(ext) = app.item_ext.items.get(&source).cloned() {
+            app.item_ext.items.insert(def.name.clone(), ext);
+        }
         add_item(app, def);
     }
 }
@@ -1291,7 +1295,8 @@ fn show_lootdef_editor(
             let changed = vanilla.as_ref().is_some_and(|vanilla| {
                 def.to_bytes().ok() != vanilla.to_bytes().ok()
             });
-            let modified = vanilla.is_none() || changed;
+            let has_bonus = app.item_ext.items.contains_key(&def.name);
+            let modified = vanilla.is_none() || changed || has_bonus;
             ui.horizontal(|ui| {
                 if modified {
                     ui.heading(
@@ -1303,7 +1308,7 @@ fn show_lootdef_editor(
                 }
                 if vanilla.is_some() {
                     if ui
-                        .add_enabled(changed, egui::Button::new("Reset item to vanilla"))
+                        .add_enabled(changed || has_bonus, egui::Button::new("Reset item to vanilla"))
                         .on_hover_text("Restore every field of this item from the game's vanilla data")
                         .clicked()
                     {
@@ -2106,6 +2111,11 @@ fn show_lootdef_editor(
                 });
             }
 
+            if def.name != selected_name {
+                crate::tabs::item_bonus_sas2::rename(&mut app.item_ext, &selected_name, &def.name);
+            }
+            crate::tabs::item_bonus_sas2::show(ui, &mut app.item_ext, &def.name, def.type_);
+
             ui.separator();
             if ui
                 .button("Clone")
@@ -2123,6 +2133,7 @@ fn show_lootdef_editor(
             let name = def.name.clone();
             *def = vdef.clone();
             app.magic_slot_overrides.remove(&name);
+            app.item_ext.items.remove(&name);
         }
     }
 

@@ -2100,7 +2100,7 @@ impl ResalinatedApp {
         Ok(merged)
     }
 
-    fn merged_item_ext(&self) -> Result<sas_parser::sidecars::ItemExtFile, String> {
+    pub(crate) fn merged_item_ext(&self) -> Result<sas_parser::sidecars::ItemExtFile, String> {
         let mut merged = sas_parser::sidecars::ItemExtFile::default();
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {

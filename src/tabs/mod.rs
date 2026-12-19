@@ -11,6 +11,7 @@ pub mod hit_table;
 pub mod icon_picker;
 pub mod images;
 pub mod item_bonus;
+pub mod item_bonus_sas2;
 pub mod item_ext;
 pub mod item_picker;
 pub mod items;
