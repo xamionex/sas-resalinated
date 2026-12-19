@@ -40,11 +40,19 @@ fn title_or_name(title: &[String], name: &str) -> String {
 }
 
 pub fn entries_from_sas1(loot: &sas_parser::sas1::LootCatalog) -> Vec<ItemPickerEntry> {
+    entries_from_sas1_where(loot, |_, _| true)
+}
+
+/// Entries of the items accepted by `keep`, which receives the category index and the item.
+pub fn entries_from_sas1_where(
+    loot: &sas_parser::sas1::LootCatalog,
+    keep: impl Fn(usize, &sas_parser::sas1::catalog::LootDef) -> bool,
+) -> Vec<ItemPickerEntry> {
     let mut entries = Vec::new();
     for (category_index, category) in loot.categories.iter().enumerate() {
         let category_name =
             sas_parser::sas1::loot_names::category_name(category_index as i32).to_string();
-        for item in &category.items {
+        for item in category.items.iter().filter(|item| keep(category_index, item)) {
             entries.push(ItemPickerEntry {
                 name: item.name.clone(),
                 title: title_or_name(&item.title, &item.name),

@@ -49,7 +49,7 @@ fn expression_context() -> BTreeMap<String, f64> {
     context
 }
 
-fn expression_status(text: &str) -> Result<f64, String> {
+pub(super) fn expression_status(text: &str) -> Result<f64, String> {
     if text.trim().is_empty() {
         return Err("value is empty".into());
     }
@@ -606,7 +606,6 @@ pub fn show_section(ui: &mut Ui, def: &LootDef, ext: &mut ItemExt) {
                 }
                 sas_parser::sas1::loot_names::CATEGORY_CONSUMABLE => {
                     show_text(ui, ext, "type", "", &CONSUME_TYPES);
-                    show_text(ui, ext, "actionEffect", "", &[]);
                     show_number(ui, ext, "missileSpeed", 0.0, 1.0);
                     show_number(ui, ext, "focusCost", 0.0, 0.1);
                     show_number(ui, ext, "staminaCost", 0.0, 0.1);

@@ -448,7 +448,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         );
     } else {
         ui.label(
-            "All Desalinated character sheet groups with vanilla defaults. Only values that differ from vanilla are stored in rules/charactersheet.json.",
+            "Values that differ from vanilla are stored in rules/charactersheet.json.",
         );
         ui.label(
             "Runtime consumption of these groups is handled by the SaS1Resalter rules patches. Formula strings are validated with the shared value expression evaluator.",

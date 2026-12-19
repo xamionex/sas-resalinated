@@ -3742,6 +3742,7 @@ pub mod sas1 {
                         .get(&source_name)
                         .cloned()
                         .unwrap_or_default();
+                    crate::tabs::item_bonus::show(ui, &def, &mut ext);
                     crate::tabs::item_ext::show_section(ui, &def, &mut ext);
                     if ext.fields.is_empty() && ext.affixes.is_empty() {
                         item_ext.items.remove(&source_name);

@@ -1,7 +1,10 @@
 use crate::app::ResalinatedApp;
+use crate::tabs::sheet_widgets::{
+    CellAction, ViewCell, cell_label, cell_list, edit_in_progress, geometry_fields, sheet_canvas,
+    undo_pressed,
+};
 use eframe::egui;
 use egui::{Color32, Ui};
-use sas_parser::xtexture::XSpriteRaw;
 
 /// Phase 3: texture / cell metadata editor.
 ///
@@ -24,6 +27,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         return;
     }
 
+    if undo_pressed(ui.ctx()) {
+        app.texture_editor.undo_cells();
+    }
+    let before = app.texture_editor.selected_cells();
+
     // Keep the preview in sync with the selection and with external edits.
     app.texture_editor.ensure_sheet(ui.ctx(), &game_path);
     app.texture_editor.poll_external_edit(ui.ctx(), &game_path);
@@ -37,7 +45,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         .default_size((full_width * 0.32).max(280.0))
         .min_size(260.0)
         .show(ui, |ui| {
-            show_cell_editor(app, ui, &game_path);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| show_cell_editor(app, ui, &game_path));
         });
 
     // Left panel: texture list.
@@ -54,8 +64,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
         .show(ui, |ui| {
-            show_sheet_viewer(app, ui);
+            show_sheet_viewer(app, ui, &game_path);
         });
+
+    app.texture_editor
+        .record_cells(before, edit_in_progress(ui.ctx()));
 
     // Keep polling for external edits while this tab is open.
     if app.texture_editor.selected_texture.is_some() {
@@ -116,17 +129,20 @@ fn show_texture_list(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::pat
     if let Some(idx) = crate::tabs::sheet_widgets::name_list(ui, &rows, selected) {
         app.texture_editor.selected_texture = Some(idx);
         app.texture_editor.selected_cell = None;
+        app.texture_editor.canvas.refit();
     }
 }
 
-fn show_sheet_viewer(app: &mut ResalinatedApp, ui: &mut Ui) {
+fn show_sheet_viewer(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path::Path) {
     let te = &mut app.texture_editor;
+    // The list may have changed the selection this frame, the view must be fitted to that sheet.
+    te.ensure_sheet(ui.ctx(), game_path);
     let Some(tex_idx) = te.selected_texture else {
         ui.label("Select a texture from the list.");
         return;
     };
 
-    let cells: Vec<crate::tabs::sheet_widgets::ViewCell> = te
+    let cells: Vec<ViewCell> = te
         .master
         .as_ref()
         .and_then(|m| m.entries.get(tex_idx))
@@ -135,26 +151,39 @@ fn show_sheet_viewer(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, cell)| {
-                    cell.as_ref()
-                        .map(|sprite| crate::tabs::sheet_widgets::ViewCell {
-                            index,
-                            rect: sprite.src_rect,
-                            origin: sprite.origin,
-                        })
+                    cell.as_ref().map(|sprite| ViewCell {
+                        index,
+                        rect: sprite.src_rect,
+                        origin: sprite.origin,
+                    })
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let name = te.texture_name(tex_idx);
     let handle = te.sheet_handle.clone();
-    crate::tabs::sheet_widgets::sheet_viewer(
+    let change = sheet_canvas(
         ui,
+        &mut te.canvas,
+        &name,
         handle.as_ref(),
         te.sheet_size,
         &cells,
-        &mut te.zoom,
         &mut te.selected_cell,
-        "No sprite sheet found for this texture (gfx/<n>.xnb missing). Cell rects can still be edited.",
+        "No sprite sheet found for this texture (gfx/<n>.xnb missing). Cells can still be edited.",
     );
+    if let Some(change) = change
+        && let Some(cell) = te
+            .master
+            .as_mut()
+            .and_then(|m| m.entries.get_mut(tex_idx))
+            .and_then(|(_, t)| t.cells.get_mut(change.index)?.as_mut())
+        && (cell.src_rect, cell.origin) != (change.rect, change.origin)
+    {
+        cell.src_rect = change.rect;
+        cell.origin = change.origin;
+        te.dirty = true;
+    }
 }
 
 fn show_cell_editor(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path::Path) {
@@ -208,7 +237,7 @@ fn show_cell_editor(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path
 
     // Pixel actions.
     ui.label("Pixels (PNG override):");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button("Import / Replace")
             .on_hover_text("Pick an image; it is copied to the config override as textures/<name>.png")
@@ -295,100 +324,83 @@ fn show_cell_editor(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path
     }
 
     ui.separator();
-
-    // Cell list actions.
-    ui.heading("Cells");
-    if ui
-        .button("Add Cell")
-        .on_hover_text("Reuse the first empty slot, or append a new blank cell at the end")
-        .clicked()
-        && let Some(new_index) = app.texture_editor.add_cell(tex_idx)
-    {
-        app.texture_editor.status = Some(format!("Added cell {} to '{}'", new_index, name));
-    }
-    ui.separator();
-
-    // Cell editor.
-    ui.heading("Cell");
-    let Some(cell_idx) = app.texture_editor.selected_cell else {
-        ui.label("Click a cell in the sheet to edit it.");
-        show_status(app, ui);
-        return;
-    };
-
-    ui.label(format!("Index: {}", cell_idx));
-
-    let mut dirty = false;
-    let mut remove = false;
-    let mut add = false;
-
-    if let Some(master) = app.texture_editor.master.as_mut() {
-        if let Some((_, tex)) = master.entries.get_mut(tex_idx) {
-            match tex.cells.get_mut(cell_idx) {
-                Some(Some(cell)) => {
-                    dirty |= cell_fields(ui, cell);
-                    ui.add_space(4.0);
-                    if ui.button("Remove sprite (set cell empty)").clicked() {
-                        remove = true;
-                    }
-                }
-                Some(None) => {
-                    ui.label("This cell is empty.");
-                    if ui.button("Add sprite here").clicked() {
-                        add = true;
-                    }
-                }
-                None => {
-                    ui.colored_label(Color32::RED, "Cell index out of range.");
-                }
-            }
-            if remove {
-                tex.cells[cell_idx] = None;
-                dirty = true;
-            } else if add {
-                tex.cells[cell_idx] = Some(XSpriteRaw::default());
-                dirty = true;
-            }
-        }
-    }
-
-    if dirty {
-        app.texture_editor.dirty = true;
-    }
-
+    show_cells(app, ui, game_path, tex_idx);
     show_status(app, ui);
 }
 
-/// Numeric editors for one sprite cell. Returns true if any value changed.
-fn cell_fields(ui: &mut Ui, cell: &mut XSpriteRaw) -> bool {
-    let mut changed = false;
+/// The cell list and the fields of the selected cell.
+fn show_cells(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path::Path, tex_idx: usize) {
+    let te = &mut app.texture_editor;
+    let rows: Vec<(usize, String)> = te
+        .selected_cells()
+        .map(|(_, cells)| {
+            cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, cell)| {
+                    let cell = cell.as_ref()?;
+                    let (_, _, w, h) = cell.src_rect;
+                    Some((index, cell_label(index, &cell.name(), w, h)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (action, picked) = cell_list(ui, &rows, &mut te.selected_cell);
+    if picked {
+        te.canvas.reveal_selected();
+    }
+    match (action, te.selected_cell) {
+        (Some(CellAction::Add), _) => match te.add_placed_cell(game_path, tex_idx) {
+            Ok(_) => te.canvas.reveal_selected(),
+            Err(error) => te.status = Some(error),
+        },
+        (Some(CellAction::Remove), Some(cell)) => {
+            if let Some(slot) = te
+                .master
+                .as_mut()
+                .and_then(|m| m.entries.get_mut(tex_idx))
+                .and_then(|(_, t)| t.cells.get_mut(cell))
+            {
+                *slot = None;
+                te.dirty = true;
+                te.selected_cell = None;
+            }
+        }
+        (Some(CellAction::EditPixels), Some(cell)) => {
+            let editor = app.config.external_image_editor.clone();
+            te.status = Some(match te.edit_cell(game_path, tex_idx, cell, &editor) {
+                Ok(path) => format!("Opened {}", path.display()),
+                Err(error) => error,
+            });
+        }
+        _ => {}
+    }
+
+    let Some(cell_idx) = te.selected_cell else {
+        ui.label("Click a cell in the sheet or list to edit it.");
+        return;
+    };
+    let Some(cell) = te
+        .master
+        .as_mut()
+        .and_then(|m| m.entries.get_mut(tex_idx))
+        .and_then(|(_, t)| t.cells.get_mut(cell_idx)?.as_mut())
+    else {
+        return;
+    };
+    ui.separator();
+    ui.label(format!("Cell {cell_idx}"));
+    let before = (cell.src_rect, cell.origin);
     egui::Grid::new("cell_fields")
         .num_columns(2)
         .show(ui, |ui| {
-            ui.label("src x");
-            changed |= ui.add(egui::DragValue::new(&mut cell.src_rect.0)).changed();
-            ui.end_row();
-            ui.label("src y");
-            changed |= ui.add(egui::DragValue::new(&mut cell.src_rect.1)).changed();
-            ui.end_row();
-            ui.label("width");
-            changed |= ui.add(egui::DragValue::new(&mut cell.src_rect.2)).changed();
-            ui.end_row();
-            ui.label("height");
-            changed |= ui.add(egui::DragValue::new(&mut cell.src_rect.3)).changed();
-            ui.end_row();
-            ui.label("origin x");
-            changed |= ui
-                .add(egui::DragValue::new(&mut cell.origin.0).speed(0.5))
-                .changed();
-            ui.end_row();
-            ui.label("origin y");
-            changed |= ui
-                .add(egui::DragValue::new(&mut cell.origin.1).speed(0.5))
-                .changed();
-            ui.end_row();
+            let (x, y, w, h) = &mut cell.src_rect;
+            let (ox, oy) = &mut cell.origin;
+            geometry_fields(ui, [x, y, w, h], [ox, oy]);
         });
-    changed
+    if before != (cell.src_rect, cell.origin) {
+        te.dirty = true;
+    }
 }
 
 fn show_status(app: &ResalinatedApp, ui: &mut Ui) {
@@ -400,7 +412,10 @@ fn show_status(app: &ResalinatedApp, ui: &mut Ui) {
 
 pub mod sas1 {
     use crate::sas1_resalinated::Sas1State;
-    use crate::tabs::sheet_widgets::{ViewCell, sheet_viewer};
+    use crate::tabs::sheet_widgets::{
+        CellAction, ViewCell, cell_label, cell_list, edit_in_progress, geometry_fields,
+        sheet_canvas, undo_pressed,
+    };
     use eframe::egui;
     use egui::Ui;
     use sas_parser::sas1::texture_sheet::SpriteCell;
@@ -412,13 +427,19 @@ pub mod sas1 {
                 return;
             }
             self.poll_texture_override();
+            if undo_pressed(ui.ctx()) {
+                self.undo_cells();
+            }
+            let before = self.selected_cells();
 
             egui::Panel::right("sas1_res_cell_editor")
                 .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
                 .resizable(true)
                 .default_size(320.0)
                 .show(ui, |ui| {
-                    self.show_cell_editor(ui, external_editor);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.show_cell_editor(ui, external_editor));
                 });
             egui::Panel::left("sas1_res_sheet_list")
                 .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
@@ -482,6 +503,7 @@ pub mod sas1 {
                     {
                         self.sheet_selected = Some(index);
                         self.cell_selected = None;
+                        self.sheet_canvas.refit();
                     }
                 });
             egui::CentralPanel::default()
@@ -489,6 +511,7 @@ pub mod sas1 {
                 .show(ui, |ui| {
                     self.show_sheet_view(ui, ctx);
                 });
+            self.record_cells(before, edit_in_progress(ui.ctx()));
         }
         fn show_sheet_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
             let Some(index) = self.sheet_selected else {
@@ -525,15 +548,33 @@ pub mod sas1 {
                     (size.x as u32, size.y as u32)
                 })
                 .unwrap_or((0, 0));
-            sheet_viewer(
+            let change = sheet_canvas(
                 ui,
+                &mut self.sheet_canvas,
+                &name,
                 handle.as_ref(),
                 (width, height),
                 &cells,
-                &mut self.sheet_zoom,
                 &mut self.cell_selected,
                 "Texture image missing. Import a PNG override or check the game folder.",
             );
+            if let Some(change) = change
+                && let Some(cell) = self
+                    .sheets
+                    .as_mut()
+                    .and_then(|catalog| catalog.sheets.get_mut(index))
+                    .and_then(|sheet| sheet.cells.get_mut(change.index)?.as_mut())
+            {
+                let old = (
+                    (cell.x, cell.y, cell.width, cell.height),
+                    (cell.origin_x, cell.origin_y),
+                );
+                if old != (change.rect, change.origin) {
+                    (cell.x, cell.y, cell.width, cell.height) = change.rect;
+                    (cell.origin_x, cell.origin_y) = change.origin;
+                    self.sheets_dirty = true;
+                }
+            }
         }
 
         fn show_cell_editor(&mut self, ui: &mut Ui, external_editor: &str) {
@@ -574,7 +615,7 @@ pub mod sas1 {
 
             // Pixel actions.
             ui.label("Pixels (PNG override):");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .button("Import / Replace")
                     .on_hover_text("Pick an image; it is copied to the config override as textures/<name>.png")
@@ -631,55 +672,72 @@ pub mod sas1 {
             }
 
             ui.separator();
+            self.show_cells(ui, index, external_editor);
+        }
 
-            // Cell list actions.
-            ui.heading("Cells");
-            if ui
-                .button("Add Cell")
-                .on_hover_text("Reuse the first empty slot, or append a new blank cell at the end")
-                .clicked()
-                && let Some(new_index) = self.add_sheet_cell(index)
-            {
-                self.cell_selected = Some(new_index);
-                self.status = format!("Added cell {new_index} to '{name}'");
+        /// The cell list and the fields of the selected cell.
+        fn show_cells(&mut self, ui: &mut Ui, index: usize, external_editor: &str) {
+            let rows: Vec<(usize, String)> = self
+                .selected_cells()
+                .map(|(_, cells)| {
+                    cells
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, cell)| {
+                            let cell = cell.as_ref()?;
+                            Some((
+                                index,
+                                cell_label(index, &cell.name, cell.width, cell.height),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (action, picked) = cell_list(ui, &rows, &mut self.cell_selected);
+            if picked {
+                self.sheet_canvas.reveal_selected();
             }
-            ui.separator();
-
-            // Cell editor.
-            ui.heading("Cell");
-            let Some(cell_idx) = self.cell_selected else {
-                ui.label("Click a cell in the sheet to edit it.");
-                return;
-            };
-            ui.label(format!("Index: {cell_idx}"));
-
-            let mut dirty = false;
-            if let Some(catalog) = self.sheets.as_mut()
-                && let Some(sheet) = catalog.sheets.get_mut(index)
-            {
-                match sheet.cells.get_mut(cell_idx) {
-                    Some(Some(cell)) => {
-                        dirty |= sprite_cell_fields(ui, cell);
-                        ui.add_space(4.0);
-                        if ui.button("Remove sprite (set cell empty)").clicked() {
-                            sheet.cells[cell_idx] = None;
-                            dirty = true;
-                        }
-                    }
-                    Some(None) => {
-                        ui.label("This cell is empty.");
-                        if ui.button("Add sprite here").clicked() {
-                            sheet.cells[cell_idx] = Some(SpriteCell::default());
-                            dirty = true;
-                        }
-                    }
-                    None => {
-                        ui.colored_label(egui::Color32::RED, "Cell index out of range.");
+            match (action, self.cell_selected) {
+                (Some(CellAction::Add), _) => match self.add_placed_cell(index) {
+                    Ok(_) => self.sheet_canvas.reveal_selected(),
+                    Err(error) => self.status = error,
+                },
+                (Some(CellAction::Remove), Some(cell)) => {
+                    if let Some(slot) = self
+                        .sheets
+                        .as_mut()
+                        .and_then(|catalog| catalog.sheets.get_mut(index))
+                        .and_then(|sheet| sheet.cells.get_mut(cell))
+                    {
+                        *slot = None;
+                        self.sheets_dirty = true;
+                        self.cell_selected = None;
                     }
                 }
+                (Some(CellAction::EditPixels), Some(cell)) => {
+                    self.status = match self.edit_cell(index, cell, external_editor) {
+                        Ok(path) => format!("Opened {}", path.display()),
+                        Err(error) => error,
+                    };
+                }
+                _ => {}
             }
 
-            if dirty {
+            let Some(cell_idx) = self.cell_selected else {
+                ui.label("Click a cell in the sheet or list to edit it.");
+                return;
+            };
+            let Some(cell) = self
+                .sheets
+                .as_mut()
+                .and_then(|catalog| catalog.sheets.get_mut(index))
+                .and_then(|sheet| sheet.cells.get_mut(cell_idx)?.as_mut())
+            else {
+                return;
+            };
+            ui.separator();
+            ui.label(format!("Cell {cell_idx}"));
+            if sprite_cell_fields(ui, cell) {
                 self.sheets_dirty = true;
             }
         }
@@ -743,8 +801,11 @@ pub mod sas1 {
             };
             let dir = Self::add_override_dir(&root).ok()?;
             let png = dir.join(format!("{name}.png"));
-            if !png.exists() {
-                let _ = image::RgbaImage::new(128, 128).save(&png);
+            if !png.exists()
+                && let Err(error) = crate::sheet_edit::save_blank_sheet(&png)
+            {
+                self.status = error;
+                return None;
             }
             let catalog = self.sheets.as_mut()?;
             catalog.sheets.push(sheet);
@@ -803,6 +864,7 @@ pub mod sas1 {
             for (position, sheet) in catalog.sheets.iter().enumerate() {
                 catalog.by_name.insert(sheet.name.clone(), position);
             }
+            self.cell_edits.forget(&removed.name);
             if let Ok(dir) = Self::add_override_dir(&root) {
                 let _ = std::fs::remove_file(dir.join(format!("{}.png", removed.name)));
             }
@@ -812,44 +874,28 @@ pub mod sas1 {
         }
     }
 
+    /// Returns true if any value changed.
     fn sprite_cell_fields(ui: &mut Ui, cell: &mut SpriteCell) -> bool {
-        let mut changed = false;
+        let before = cell.clone();
         ui.horizontal(|ui| {
             ui.label("Name:");
-            changed |= ui.text_edit_singleline(&mut cell.name).changed();
+            ui.text_edit_singleline(&mut cell.name);
         });
         egui::Grid::new("sas1_sprite_cell_fields")
             .num_columns(2)
             .show(ui, |ui| {
-                ui.label("x");
-                changed |= ui.add(egui::DragValue::new(&mut cell.x)).changed();
-                ui.end_row();
-                ui.label("y");
-                changed |= ui.add(egui::DragValue::new(&mut cell.y)).changed();
-                ui.end_row();
-                ui.label("width");
-                changed |= ui.add(egui::DragValue::new(&mut cell.width)).changed();
-                ui.end_row();
-                ui.label("height");
-                changed |= ui.add(egui::DragValue::new(&mut cell.height)).changed();
-                ui.end_row();
-                ui.label("origin x");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut cell.origin_x).speed(0.5))
-                    .changed();
-                ui.end_row();
-                ui.label("origin y");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut cell.origin_y).speed(0.5))
-                    .changed();
-                ui.end_row();
+                geometry_fields(
+                    ui,
+                    [&mut cell.x, &mut cell.y, &mut cell.width, &mut cell.height],
+                    [&mut cell.origin_x, &mut cell.origin_y],
+                );
                 ui.label("char ref");
-                changed |= ui.add(egui::DragValue::new(&mut cell.char_ref)).changed();
+                ui.add(egui::DragValue::new(&mut cell.char_ref));
                 ui.end_row();
                 ui.label("flags");
-                changed |= ui.add(egui::DragValue::new(&mut cell.flags)).changed();
+                ui.add(egui::DragValue::new(&mut cell.flags));
                 ui.end_row();
             });
-        changed
+        *cell != before
     }
 }

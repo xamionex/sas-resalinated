@@ -1,3 +1,5 @@
+use crate::sheet_edit::{self, CellEdits, CellHistory};
+use crate::tabs::sheet_widgets::SheetCanvas;
 use egui::TextureHandle;
 use sas_parser::subflags::SubFlagDefCatalog;
 use sas_parser::xnb_loader::load_texture_from_path;
@@ -37,7 +39,10 @@ pub struct TextureEditor {
     pub sheet_for: Option<usize>,
     pub sheet_size: (u32, u32),
 
-    pub zoom: f32,
+    pub canvas: SheetCanvas,
+    pub history: CellHistory<XSpriteRaw>,
+    /// Single cells open in the external editor.
+    pub cell_edits: CellEdits,
     pub status: Option<String>,
 
     /// Edit buffer for renaming the selected texture, and the index it tracks.
@@ -73,10 +78,6 @@ impl TextureEditor {
             return;
         }
         self.load_attempted = true;
-        if self.zoom == 0.0 {
-            self.zoom = 1.0;
-        }
-
         let flagdefs_path = game_path.join("Content").join("gfx").join("flagdefs.zfd");
         let flag_defs = match SubFlagDefCatalog::load_from_path(&flagdefs_path) {
             Ok(d) => d,
@@ -115,8 +116,8 @@ impl TextureEditor {
             .map_or(false, |v| v.get(&name).is_some())
     }
 
-    /// Append a blank texture entry (no cells) and select it.
-    /// The user imports a PNG and adds cells afterwards.
+    /// Append a texture with a blank image and no cells, and select it.
+    /// The user imports a PNG or adds cells afterwards.
     /// Returns the new index.
     pub fn create_blank_texture(&mut self) -> Option<usize> {
         let master = self.master.as_mut()?;
@@ -129,6 +130,10 @@ impl TextureEditor {
             },
         ));
         let idx = master.entries.len() - 1;
+        let png = Self::png_override_path(Path::new(""), &self.texture_name(idx));
+        if let Err(error) = sheet_edit::save_blank_sheet(&png) {
+            self.status = Some(error);
+        }
         self.dirty = true;
         self.selected_texture = Some(idx);
         self.selected_cell = None;
@@ -150,6 +155,123 @@ impl TextureEditor {
         self.selected_cell = Some(cell_index);
         self.dirty = true;
         Some(cell_index)
+    }
+
+    fn xnb_path(game_path: &Path, name: &str) -> PathBuf {
+        game_path
+            .join("Content")
+            .join("gfx")
+            .join(format!("{name}.xnb"))
+    }
+
+    fn cell_rect(&self, idx: usize, cell: usize) -> Option<sheet_edit::CellRect> {
+        let (_, tex) = self.master.as_ref()?.entries.get(idx)?;
+        Some(tex.cells.get(cell)?.as_ref()?.src_rect)
+    }
+
+    /// Name and cells of the selected texture.
+    pub fn selected_cells(&self) -> Option<(String, Vec<Option<XSpriteRaw>>)> {
+        let idx = self.selected_texture?;
+        let (_, tex) = self.master.as_ref()?.entries.get(idx)?;
+        Some((self.texture_name(idx), tex.cells.clone()))
+    }
+
+    /// Note this frame's cell edits for undo. `before` is what `selected_cells` gave at its start.
+    pub fn record_cells(&mut self, before: Option<(String, Vec<Option<XSpriteRaw>>)>, busy: bool) {
+        if let (Some((name, before)), Some((now, after))) = (before, self.selected_cells())
+            && name == now
+        {
+            self.history.record(&name, before, &after, busy);
+        }
+    }
+
+    pub fn undo_cells(&mut self) {
+        let Some(idx) = self.selected_texture else {
+            return;
+        };
+        let name = self.texture_name(idx);
+        if let Some((_, tex)) = self.master.as_mut().and_then(|m| m.entries.get_mut(idx))
+            && let Some(cells) = self.history.undo(&name)
+        {
+            tex.cells = cells;
+            self.dirty = true;
+            self.selected_cell = self
+                .selected_cell
+                .filter(|&cell| tex.cells.get(cell).is_some_and(Option::is_some));
+        }
+    }
+
+    /// Add a cell sized like the selected one in free space, with a centered origin, and select it.
+    pub fn add_placed_cell(&mut self, game_path: &Path, idx: usize) -> Result<usize, String> {
+        let name = self.texture_name(idx);
+        let selected = self.selected_cell.and_then(|cell| self.cell_rect(idx, cell));
+        let (w, h) = sheet_edit::new_cell_size(selected);
+        let (_, tex) = self
+            .master
+            .as_ref()
+            .and_then(|master| master.entries.get(idx))
+            .ok_or("Texture no longer exists")?;
+        let used: Vec<_> = tex.cells.iter().flatten().map(|c| c.src_rect).collect();
+        let placed = sheet_edit::place_new_cell(
+            &Self::png_override_path(game_path, &name),
+            &Self::xnb_path(game_path, &name),
+            &used,
+            w,
+            h,
+        )?;
+        let index = self.add_cell(idx).ok_or("Texture no longer exists")?;
+        if let Some(cell) = self
+            .master
+            .as_mut()
+            .and_then(|master| master.entries.get_mut(idx))
+            .and_then(|(_, tex)| tex.cells[index].as_mut())
+        {
+            cell.src_rect = (placed.x, placed.y, w, h);
+            cell.origin = (
+                placed.x as f32 + w as f32 / 2.0,
+                placed.y as f32 + h as f32 / 2.0,
+            );
+        }
+        self.status = Some(match placed.grown {
+            Some((width, height)) => {
+                self.sheet_for = None;
+                format!("Added cell {index}, the sheet grew to {width}x{height}")
+            }
+            None => format!("Added cell {index} to '{name}'"),
+        });
+        Ok(index)
+    }
+
+    /// Open one cell of the sheet in the external editor.
+    pub fn edit_cell(
+        &mut self,
+        game_path: &Path,
+        idx: usize,
+        cell: usize,
+        editor: &str,
+    ) -> Result<PathBuf, String> {
+        let name = self.texture_name(idx);
+        let rect = self.cell_rect(idx, cell).ok_or("Select a cell first")?;
+        let temp = self.cell_edits.export(
+            &sheet_edit::cell_temp_dir().join("sas2"),
+            &name,
+            cell,
+            rect,
+            Self::png_override_path(game_path, &name),
+            Self::xnb_path(game_path, &name),
+        )?;
+        sheet_edit::launch_editor(&temp, editor)?;
+        Ok(temp)
+    }
+
+    /// Pick up external cell saves. Runs on every tab.
+    pub fn poll_cell_edits(&mut self) {
+        for event in self.cell_edits.poll() {
+            if event.changed.is_some() {
+                self.sheet_for = None;
+            }
+            self.status = Some(event.message);
+        }
     }
 
     /// Duplicate the texture at `idx` (cell metadata + sheet pixels) under a new unique name.
@@ -195,6 +317,7 @@ impl TextureEditor {
     /// Saving writes the override master.zcm without the entry. Vanilla entries can be removed too.
     pub fn delete_texture(&mut self, game_path: &Path, idx: usize) {
         let name = self.texture_name(idx);
+        self.cell_edits.forget(&name);
         if let Some(master) = self.master.as_mut() {
             if idx < master.entries.len() {
                 master.entries.remove(idx);
@@ -264,6 +387,8 @@ impl TextureEditor {
             let _ = std::fs::rename(&old_png, &new_png);
         }
 
+        let new_png = Self::png_override_path(game_path, new_name);
+        self.cell_edits.rename(&old_name, new_name, new_png);
         self.dirty = true;
         self.sheet_for = None;
         self.rename_buffer = new_name.to_string();
@@ -294,6 +419,7 @@ impl TextureEditor {
             .cloned()
             .ok_or("This texture has no vanilla version to reset to")?;
 
+        self.cell_edits.forget(&name);
         if let Some(master) = self.master.as_mut() {
             if let Some(entry) = master.entries.get_mut(idx) {
                 entry.1 = van_tex;
@@ -449,15 +575,7 @@ impl TextureEditor {
                 .map_err(|e| format!("Failed to seed PNG: {}", e))?;
         }
 
-        let editor = editor.trim();
-        if editor.is_empty() {
-            open::that(&dest).map_err(|e| format!("Failed to open editor: {}", e))?;
-        } else {
-            std::process::Command::new(editor)
-                .arg(&dest)
-                .spawn()
-                .map_err(|e| format!("Failed to launch '{}': {}", editor, e))?;
-        }
+        sheet_edit::launch_editor(&dest, editor)?;
 
         self.watch_path = Some(dest.clone());
         self.watch_mtime = std::fs::metadata(&dest).and_then(|m| m.modified()).ok();
@@ -542,5 +660,27 @@ mod tests {
                 .all(|cell| cell.is_some())
         );
         assert_eq!(editor.add_cell(9), None);
+    }
+
+    #[test]
+    fn new_textures_and_cells_are_usable_right_away() {
+        let dir = std::env::temp_dir().join(format!("sas2-new-cell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::assets::set_test_working_root_override(Some(dir.clone()));
+        let mut editor = TextureEditor {
+            master: Some(MasterTextures::default()),
+            ..Default::default()
+        };
+        let idx = editor.create_blank_texture().unwrap();
+        let png = TextureEditor::png_override_path(&dir, "new_texture");
+        assert_eq!(image::open(&png).unwrap().to_rgba8().dimensions(), (256, 256));
+        assert_eq!(editor.add_placed_cell(&dir, idx), Ok(0));
+        assert_eq!(editor.add_placed_cell(&dir, idx), Ok(1));
+        let cells = &editor.master.as_ref().unwrap().entries[idx].1.cells;
+        let second = cells[1].as_ref().unwrap();
+        assert_eq!(second.src_rect, (65, 0, 64, 64));
+        assert_eq!(second.origin, (97.0, 32.0));
+        crate::assets::set_test_working_root_override(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

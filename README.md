@@ -39,17 +39,29 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   be added, cloned, reset to vanilla and deleted, and multi-selected items can be edited together.
   Missing icons draw a framed placeholder. Pick icon opens the vanilla atlas grouped by item type;
   Pick custom icon opens the imported custom icons grouped by atlas row.
+  In Salt and Sanctuary, equipment has a Bonus section for gold, salt and item find, gains per hit
+  and kill, and combat multipliers. Ranged weapons and consumables have a Shoots field, and ranged
+  weapons can be set to pierce enemies. These are stored in item_ext.json.
+- Projectiles: arrows, bolts, shot, thrown items and spells of the player, and the enemy
+  projectiles, each side set separately. Editable per projectile: speed, gravity, lifetime, size,
+  damage, element, pierce (Follow weapon, Pierce or Never pierce, with damage kept per extra
+  target) and effects on hit and on expiry. A field the game cannot honour is disabled with the
+  reason. A projectile can be cloned into a custom one, given node editor behavior (on spawn, in
+  flight, on hit, on expiry) and picked under Shoots. Presets store only changed values in
+  `rules/projectiles.json`, and Apply merges the enabled presets field by field.
 - Custom icons: the Item Icons tab imports PNG icons into a separate custom atlas. An item uses a
   custom icon with Image = 1024 + local index. Apply composites the merged icon set into
   `BepInEx/config/amione.SaS1Resalter/textures/custom_items.png`; SaS1Resalter redirects those draws.
 - Shops: the Shop tab edits per-merchant dialog nodes and their item shelves, with gates, plus All
   Shops, All Transmutes and All Upgrades. Transmute and upgrade menu nodes link to the matching
   editor. Command entries stay read-only.
-- Textures: browse `texturesheet/data/master.zcm`, view the sheet, select a cell and edit its
-  rectangle, origin, char_ref and flags. Add Cell (both games) fills the first empty cell slot or
-  appends a new blank cell and selects it. Import a PNG override for a texture and open the override
-  in an external editor. Preset Info saves the cell metadata and PNGs with the preset assets, and
-  Manager Apply writes them to the loader. Export any sheet to PNG.
+- Textures: browse the sheet metadata on a pan and zoom canvas. The wheel zooms, middle drag pans,
+  click selects a cell, left drag moves it, right drag resizes it, Shift+click sets its origin and
+  Ctrl+Z undoes cell edits. The cell list adds and removes cells and edits their fields. A new cell
+  goes into free space, growing the sheet downward when there is none. A single cell or the whole
+  sheet can be edited in an external image editor, and PNGs can be imported or exported. Preset
+  Info saves the cell metadata and PNGs with the preset assets, and Manager Apply writes them to
+  the loader.
 - Animations: the same three-panel editor as Salt and Sacrifice: character list, animation list,
   timeline, preview with part bounds, keyframe scripts and per-part resets. The part picker
   shows the character's sprite sheet with zoom and fit, clickable cell outlines and hover
@@ -143,15 +155,15 @@ the map and the randomizer: the last enabled one wins, and the randomizer shuffl
 ### Templates
 
 Manager, "New preset from template", creates a new preset from your own game files for the data
-set that is loaded (Enhanced or Classic). The templates are rules built into the app: no mod data
-is shipped, and the game folder is only read. The preset is not enabled automatically. It can
+set that is loaded (Enhanced or Classic). The templates are rules built into the app, the only mod
+content among them is the Dreamers Vision base, and the game folder is only read. The preset is not enabled automatically. It can
 also carry a custom map and randomizer settings. Picking a base template selects its recommended
 skill tree and weapon variance, which you can then change.
 
 | Base | Selects |
 | --- | --- |
 | Vanilla base | Vanilla skill tree, no variance |
-| Three ranks with weapon variance | Three class ranks, weapon variance |
+| Dreamers Vision | Three class ranks, weapon variance |
 
 | Skill tree | What it does |
 | --- | --- |
@@ -172,10 +184,34 @@ A SaS1 preset holds a full item catalog, so a later enabled preset with its own 
 vanilla item requirements back. Keep a template preset below such presets, or edit the template
 preset itself.
 
-Not reproduced from Desalinated: the Dreamers Vision items and balance, its exact 3 Tier tree,
-the Salt2 template (disabled there) and the RPG template with its Adv. Stats Only tree (marked
-work in progress there). Their data is not public or is theirs, so nothing is published here
-under those names.
+#### Dreamers Vision
+
+The Dreamers Vision base is the Dreamers Vision demo mod from Desalinated by Zephyrus Greene,
+included with their permission. It is rebuilt from your own game files and needs SaS1Resalter.
+Everything it changes is in fields you can see and edit in the preset afterwards:
+
+- `rules/globals.json` and `rules/charactersheet.json`: stagger, arcane, poison, charge attack,
+  bow, block, equip load, enemy variance and dual stat scaling rules, and a level cap of 600.
+- `loot.zlx`: weapon numbers, dual stat scaling, doubled shield defenses (the mod's shields add
+  to defense) and the custom items: Mjöllnir with its lightning pistol, and the Battle Staff with
+  its parry shield.
+- `item_ext.json`: weapon and armor affixes, the Battle Staff's attack on parry, spears that need
+  no higher class to be used in one hand and great weapons that are never one handed.
+
+With Three class ranks, this base lowers item tiers as the mod does: ranks 1 to 5 become
+1, 2, 2, 3, 3, and second ranks 2 and 3 become 1 and 2.
+
+Where it differs from the mod on Desalinated:
+
+- Only the demo mod's own changes are ported, not the rest of Desalinated's combat system.
+- Mjöllnir's lightning shot and the Tooth Fairy's gas use the loader's built in effects, whose
+  damage does not come from the weapon's numbers. The lightning pistol has no `actionEffect`,
+  since the loader reads none on weapons.
+- Damage blocked into stamina costs one stamina per point, not the block stagger multiplier.
+- The Desalinated 3 Tier tree is not copied. Three class ranks converts your own tree.
+
+Not included from Desalinated: the Salt2 template (disabled there) and the RPG template with its
+Adv. Stats Only tree (marked work in progress there).
 
 ### Salt and Sacrifice
 
@@ -281,8 +317,8 @@ Language selectors use short labels (EN, RU, and so on) and hide unused slots by
 
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
 Settings -> Configure -> Display) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
-Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Classes,
-Skill Tree, Character Sheet), Creatures (Monsters, Animations, Hazeburnt Spawns) and Combat
+Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Sheet,
+Character Classes, Skill Tree), Creatures (Monsters, Animations, Hazeburnt Spawns) and Combat
 (Spells, Projectiles, Hit Table, Globals). Each game lists only the tabs it has. Manager, Preset
 Info, Map and Textures stay direct buttons. Turning it off shows every tab inline in the same
 grouped order, wrapping across lines.
@@ -343,5 +379,7 @@ CLI options:
 - [Salt and Sanctuary: Desalinated](https://www.nexusmods.com/saltandsanctuary/mods/9) by
   ZephyrusGreene for the data format, affix and action effect reference, and the recompiled
   tools that informed this editor.
+- Zephyrus Greene for the Dreamers Vision demo mod, included as a preset template with their
+  permission.
 - Jamezila (Ska Studios) for sharing the original Skill Tree Editor, Character Animator and Map
   Editor tools used as reference.

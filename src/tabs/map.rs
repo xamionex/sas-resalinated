@@ -135,7 +135,7 @@ fn list_with_footer(
 
 /// Canvas text on a dark badge in the style of the icon count badges, wrapped to `max_width`.
 /// `anchor` is the badge's left top corner, or its left bottom corner when `bottom` is set.
-fn paint_canvas_badge(
+pub(crate) fn paint_canvas_badge(
     painter: &egui::Painter,
     anchor: Pos2,
     bottom: bool,

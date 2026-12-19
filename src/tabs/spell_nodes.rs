@@ -3208,16 +3208,28 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
     if !app.spell_editor.open {
         return;
     }
-    let Some(spell_name) = app.spells_ui.selected.clone() else {
+    // The Projectiles tab binds a custom projectile's script, the Spells tab the selected spell's.
+    let projectile = (app.active_tab == crate::tabs::Tab::Projectiles)
+        .then(|| app.sas1_projectiles.editing_script.clone())
+        .flatten();
+    let is_projectile = projectile.is_some();
+    let Some(spell_name) = projectile.or_else(|| app.spells_ui.selected.clone()) else {
         app.spell_editor.open = false;
         return;
     };
-    let script_id = app
-        .spell_defs
-        .spells
-        .get(&spell_name)
-        .map(|d| d.script_id.clone())
-        .unwrap_or_default();
+    let script_id = if is_projectile {
+        app.sas1_projectiles
+            .file
+            .custom
+            .get(&spell_name)
+            .map(|d| d.script_id.clone())
+    } else {
+        app.spell_defs
+            .spells
+            .get(&spell_name)
+            .map(|d| d.script_id.clone())
+    }
+    .unwrap_or_default();
     if script_id.is_empty() {
         app.spell_editor.open = false;
         return;
@@ -3276,6 +3288,11 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
                     ui.set_max_size(inner);
                     ui.set_width(inner.x);
                     ui.set_height(inner.y);
+                    if is_projectile {
+                        ui.label(
+                            "Projectile behavior: Cast runs on spawn, Tick in flight, Hit on hit, Expire on expiry.",
+                        );
+                    }
                     let (c, cl) =
                         overlay_ui(ui, &mut script, editor, &spell_name, &editor_theme);
                     changed = c;

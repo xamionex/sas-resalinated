@@ -2,6 +2,7 @@
 
 use crate::app::ResalinatedApp;
 use crate::sidecars::letter_rows;
+use crate::tabs::item_picker::{self, ItemPick, ItemPickerState};
 use eframe::egui;
 use egui::Ui;
 use sas_parser::sidecars::{LootUpgradeGroup, LootUpgradeMaterial};
@@ -11,6 +12,15 @@ pub struct HelpersUi {
     pub consumables: crate::tabs::consumable_scripts::ConsumableScriptsUi,
     pub selected_group: Option<String>,
     pub new_group: String,
+    picker: ItemPickerState,
+    picker_target: Option<PickTarget>,
+}
+
+/// The Loot Upgrades field the open item picker writes to.
+#[derive(Clone, Debug)]
+enum PickTarget {
+    Material { group: String, level: usize },
+    Item { group: String, index: usize },
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -173,6 +183,7 @@ fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
         return;
     };
 
+    let mut pick = None;
     let materials: Vec<(String, i32)> = app
         .sas1
         .loot
@@ -206,6 +217,12 @@ fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(format!("{}:", index + 1));
             ui.add(egui::TextEdit::singleline(item).desired_width(240.0));
+            if ui.button("Pick").clicked() {
+                pick = Some(PickTarget::Item {
+                    group: selected.clone(),
+                    index,
+                });
+            }
             if ui.button("Remove").clicked() {
                 remove_item = Some(index);
             }
@@ -244,18 +261,27 @@ fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
                 let entry = &mut group.materials[index];
                 ui.label(index.to_string());
                 let missing = !materials.iter().any(|(name, _)| *name == entry.name);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut entry.name)
-                        .desired_width(200.0)
-                        .text_color(if missing {
-                            egui::Color32::LIGHT_RED
-                        } else {
-                            ui.visuals().text_color()
-                        }),
-                );
-                if missing {
-                    response.on_hover_text("This material name does not exist in category 7.");
-                }
+                ui.horizontal(|ui| {
+                    let color = if missing {
+                        egui::Color32::LIGHT_RED
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut entry.name)
+                            .desired_width(200.0)
+                            .text_color(color),
+                    );
+                    if missing {
+                        response.on_hover_text("This material name does not exist in category 7.");
+                    }
+                    if ui.button("Pick").clicked() {
+                        pick = Some(PickTarget::Material {
+                            group: selected.clone(),
+                            level: index,
+                        });
+                    }
+                });
                 ui.add(
                     egui::DragValue::new(&mut entry.req_count)
                         .speed(1.0)
@@ -329,4 +355,110 @@ fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
         .small()
         .weak(),
     );
+    if let Some(target) = pick {
+        open_picker(app, target);
+    }
+    show_picker(app, ui);
+}
+
+/// The material family the level being picked has to match, taken from the group's other levels.
+fn other_levels_family(
+    group: &LootUpgradeGroup,
+    level: usize,
+    family_of: impl Fn(&str) -> Option<i32>,
+) -> Option<i32> {
+    group
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != level)
+        .find_map(|(_, entry)| family_of(&entry.name))
+}
+
+fn open_picker(app: &mut ResalinatedApp, target: PickTarget) {
+    let Some(loot) = app.sas1.loot.as_ref() else {
+        return;
+    };
+    let (entries, current) = match &target {
+        PickTarget::Material { group, level } => {
+            let Some(group) = app.loot_upgrades.groups.get(group) else {
+                return;
+            };
+            let family = other_levels_family(group, *level, |name| {
+                loot.categories
+                    .get(7)?
+                    .items
+                    .iter()
+                    .find(|def| def.name == name)
+                    .map(|def| def.loot_type)
+            });
+            (
+                item_picker::entries_from_sas1_where(loot, |category, def| {
+                    category == 7 && family.is_none_or(|family| def.loot_type == family)
+                }),
+                group.materials.get(*level).map(|entry| entry.name.clone()),
+            )
+        }
+        PickTarget::Item { group, index } => (
+            item_picker::entries_from_sas1_where(loot, |category, _| category <= 2),
+            app.loot_upgrades
+                .groups
+                .get(group)
+                .and_then(|group| group.items.get(*index))
+                .cloned(),
+        ),
+    };
+    app.helpers_ui
+        .picker
+        .open(entries, current.as_deref(), false);
+    app.helpers_ui.picker_target = Some(target);
+}
+
+fn show_picker(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let picked = app.helpers_ui.picker.show(
+        ui.ctx(),
+        app.sas1.item_atlas.as_ref(),
+        Some(&app.sas1.image_editor),
+        app.config.item_icon_size,
+    );
+    let Some(ItemPick::Name(name)) = picked else {
+        return;
+    };
+    let groups = &mut app.loot_upgrades.groups;
+    let slot = match app.helpers_ui.picker_target.take() {
+        Some(PickTarget::Material { group, level }) => groups
+            .get_mut(&group)
+            .and_then(|group| group.materials.get_mut(level))
+            .map(|entry| &mut entry.name),
+        Some(PickTarget::Item { group, index }) => groups
+            .get_mut(&group)
+            .and_then(|group| group.items.get_mut(index)),
+        None => None,
+    };
+    if let Some(slot) = slot {
+        *slot = name;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_material_has_to_match_the_family_of_the_other_levels() {
+        let level = |name: &str| LootUpgradeMaterial {
+            name: name.into(),
+            req_count: 1,
+            salt_cost: 0,
+        };
+        let family = |name: &str| (name != "unknown").then(|| name.len() as i32);
+        let mut group = LootUpgradeGroup {
+            materials: vec![level("iron"), level("unknown"), level("steel")],
+            items: Vec::new(),
+        };
+        assert_eq!(other_levels_family(&group, 0, family), Some(5));
+        assert_eq!(other_levels_family(&group, 2, family), Some(4));
+        group.materials.truncate(1);
+        assert_eq!(other_levels_family(&group, 0, family), None);
+    }
 }

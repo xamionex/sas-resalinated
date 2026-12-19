@@ -195,7 +195,10 @@ pub struct Sas1State {
     pub sheet_search: String,
     pub sheet_selected: Option<usize>,
     pub cell_selected: Option<usize>,
-    pub sheet_zoom: f32,
+    pub sheet_canvas: crate::tabs::sheet_widgets::SheetCanvas,
+    pub cell_history: crate::sheet_edit::CellHistory<sas_parser::sas1::texture_sheet::SpriteCell>,
+    /// Single cells open in the external editor.
+    pub cell_edits: crate::sheet_edit::CellEdits,
     pub sheet_rename_buffer: String,
     pub sheet_rename_for: Option<usize>,
     /// Cell metadata edits waiting for the next preset save.
@@ -316,7 +319,9 @@ impl Default for Sas1State {
             sheet_search: String::new(),
             sheet_selected: None,
             cell_selected: None,
-            sheet_zoom: 1.0,
+            sheet_canvas: Default::default(),
+            cell_history: Default::default(),
+            cell_edits: Default::default(),
             sheet_rename_buffer: String::new(),
             sheet_rename_for: None,
             sheets_dirty: false,
@@ -955,6 +960,9 @@ impl Sas1State {
         self.upgrade_rules.clear();
         self.sheets_dirty = false;
         self.texture_watch = None;
+        self.sheet_canvas = Default::default();
+        self.cell_history = Default::default();
+        self.cell_edits = Default::default();
         self.scan_char_defs();
         self.reload_skilltree(None);
         self.map_editor = crate::map_editor::MapEditor::default();
@@ -1108,6 +1116,9 @@ impl Sas1State {
         self.sheet_rename_for = None;
         self.sheets_dirty = false;
         self.texture_watch = None;
+        self.sheet_canvas = Default::default();
+        self.cell_history = Default::default();
+        self.cell_edits = Default::default();
         self.renderer = Some(SpriteRenderer::new(&root, sheets));
         Ok(())
     }
@@ -1286,15 +1297,7 @@ impl Sas1State {
                 .save(&dest)
                 .map_err(|e| format!("Failed to seed PNG override: {e}"))?;
         }
-        let editor = editor.trim();
-        if editor.is_empty() {
-            open::that(&dest).map_err(|e| format!("Failed to open editor: {e}"))?;
-        } else {
-            std::process::Command::new(editor)
-                .arg(&dest)
-                .spawn()
-                .map_err(|e| format!("Failed to launch '{editor}': {e}"))?;
-        }
+        crate::sheet_edit::launch_editor(&dest, editor)?;
         let modified = fs::metadata(&dest).and_then(|m| m.modified()).ok();
         if let Some(modified) = modified {
             self.texture_watch = Some((dest.clone(), modified));
@@ -1335,6 +1338,143 @@ impl Sas1State {
         };
         self.sheets_dirty = true;
         Some(cell_index)
+    }
+
+    /// Name and cells of the selected sheet.
+    pub(crate) fn selected_cells(
+        &self,
+    ) -> Option<(
+        String,
+        Vec<Option<sas_parser::sas1::texture_sheet::SpriteCell>>,
+    )> {
+        let sheet = self.sheets.as_ref()?.sheets.get(self.sheet_selected?)?;
+        Some((sheet.name.clone(), sheet.cells.clone()))
+    }
+
+    /// Note this frame's cell edits for undo. `before` is what `selected_cells` gave at its start.
+    pub(crate) fn record_cells(
+        &mut self,
+        before: Option<(
+            String,
+            Vec<Option<sas_parser::sas1::texture_sheet::SpriteCell>>,
+        )>,
+        busy: bool,
+    ) {
+        if let (Some((name, before)), Some((now, after))) = (before, self.selected_cells())
+            && name == now
+        {
+            self.cell_history.record(&name, before, &after, busy);
+        }
+    }
+
+    pub(crate) fn undo_cells(&mut self) {
+        let Some(index) = self.sheet_selected else {
+            return;
+        };
+        if let Some(sheet) = self
+            .sheets
+            .as_mut()
+            .and_then(|catalog| catalog.sheets.get_mut(index))
+            && let Some(cells) = self.cell_history.undo(&sheet.name)
+        {
+            sheet.cells = cells;
+            self.sheets_dirty = true;
+            self.cell_selected = self
+                .cell_selected
+                .filter(|&cell| sheet.cells.get(cell).is_some_and(Option::is_some));
+        }
+    }
+
+    /// Add a cell sized like the selected one in free space, with a centered origin, and select it.
+    pub(crate) fn add_placed_cell(&mut self, index: usize) -> Result<usize, String> {
+        let root = self.root.clone().ok_or("No game folder loaded")?;
+        let sheet = self
+            .sheets
+            .as_ref()
+            .and_then(|catalog| catalog.sheets.get(index))
+            .ok_or("Texture no longer exists")?;
+        let name = sheet.name.clone();
+        let selected = self
+            .cell_selected
+            .and_then(|cell| sheet.cells.get(cell)?.as_ref())
+            .map(|c| (c.x, c.y, c.width, c.height));
+        let (w, h) = crate::sheet_edit::new_cell_size(selected);
+        let used: Vec<_> = sheet
+            .cells
+            .iter()
+            .flatten()
+            .map(|c| (c.x, c.y, c.width, c.height))
+            .collect();
+        let placed = crate::sheet_edit::place_new_cell(
+            &texture_override_path(&name),
+            &root.join("Content").join("gfx").join(format!("{name}.xnb")),
+            &used,
+            w,
+            h,
+        )?;
+        let new_index = self
+            .add_sheet_cell(index)
+            .ok_or("Texture no longer exists")?;
+        if let Some(cell) = self
+            .sheets
+            .as_mut()
+            .and_then(|catalog| catalog.sheets.get_mut(index))
+            .and_then(|sheet| sheet.cells[new_index].as_mut())
+        {
+            (cell.x, cell.y, cell.width, cell.height) = (placed.x, placed.y, w, h);
+            cell.origin_x = placed.x as f32 + w as f32 / 2.0;
+            cell.origin_y = placed.y as f32 + h as f32 / 2.0;
+        }
+        self.cell_selected = Some(new_index);
+        self.status = match placed.grown {
+            Some((width, height)) => {
+                self.sheet_textures.remove(&name);
+                format!("Added cell {new_index}, the sheet grew to {width}x{height}")
+            }
+            None => format!("Added cell {new_index} to '{name}'"),
+        };
+        Ok(new_index)
+    }
+
+    /// Open one cell of the sheet in the external editor.
+    pub(crate) fn edit_cell(
+        &mut self,
+        index: usize,
+        cell: usize,
+        editor: &str,
+    ) -> Result<PathBuf, String> {
+        let root = self.root.clone().ok_or("No game folder loaded")?;
+        let sheet = self
+            .sheets
+            .as_ref()
+            .and_then(|catalog| catalog.sheets.get(index))
+            .ok_or("Texture no longer exists")?;
+        let c = sheet
+            .cells
+            .get(cell)
+            .and_then(Option::as_ref)
+            .ok_or("Select a cell first")?;
+        let name = sheet.name.clone();
+        let temp = self.cell_edits.export(
+            &crate::sheet_edit::cell_temp_dir().join("sas1"),
+            &name,
+            cell,
+            (c.x, c.y, c.width, c.height),
+            texture_override_path(&name),
+            root.join("Content").join("gfx").join(format!("{name}.xnb")),
+        )?;
+        crate::sheet_edit::launch_editor(&temp, editor)?;
+        Ok(temp)
+    }
+
+    /// Pick up external cell saves. Runs on every tab.
+    pub(crate) fn poll_cell_edits(&mut self) {
+        for event in self.cell_edits.poll() {
+            if let Some(name) = event.changed {
+                self.sheet_textures.remove(&name);
+            }
+            self.status = event.message;
+        }
     }
 
     pub(crate) fn rename_sheet(&mut self, index: usize, new_name: &str) -> Result<(), String> {
@@ -1386,6 +1526,7 @@ impl Sas1State {
             }
         }
 
+        self.cell_edits.rename(&old_name, new_name, new_png);
         if let Some(catalog) = self.sheets.as_mut()
             && let Some(sheet) = catalog.sheets.get_mut(index)
         {
@@ -1419,6 +1560,7 @@ impl Sas1State {
         {
             sheet.cells = vanilla.cells;
         }
+        self.cell_edits.forget(&name);
         let png = texture_override_path(&name);
         let _ = fs::remove_file(png);
         self.sheet_textures.remove(&name);

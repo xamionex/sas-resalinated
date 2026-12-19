@@ -10,6 +10,7 @@ pub mod helpers;
 pub mod hit_table;
 pub mod icon_picker;
 pub mod images;
+pub mod item_bonus;
 pub mod item_ext;
 pub mod item_picker;
 pub mod items;
@@ -21,6 +22,7 @@ pub mod multisel;
 pub mod picker;
 pub mod preset_info;
 pub mod projectiles;
+pub mod sas1_projectiles;
 pub mod randomizer;
 pub mod templates;
 pub mod sheet_widgets;
@@ -178,6 +180,11 @@ const TAB_ENTRIES: [TabEntry; 22] = [
         group: Some(ITEMS_TAB_GROUP),
     },
     TabEntry {
+        tab: Tab::CharacterSheet,
+        label: "Character Sheet",
+        group: Some(PLAYER_TAB_GROUP),
+    },
+    TabEntry {
         tab: Tab::CharClasses,
         label: "Character Classes",
         group: Some(PLAYER_TAB_GROUP),
@@ -185,11 +192,6 @@ const TAB_ENTRIES: [TabEntry; 22] = [
     TabEntry {
         tab: Tab::SkillTree,
         label: "Skill Tree",
-        group: Some(PLAYER_TAB_GROUP),
-    },
-    TabEntry {
-        tab: Tab::CharacterSheet,
-        label: "Character Sheet",
         group: Some(PLAYER_TAB_GROUP),
     },
     TabEntry {
@@ -245,7 +247,6 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
             tab,
             Tab::Talismans
                 | Tab::Artifacts
-                | Tab::Projectiles
                 | Tab::HazeburntSpawns
                 | Tab::WeaponClasses
         ),
@@ -463,9 +464,9 @@ mod tests {
                 "Shop",
                 "Scaling & Upgrades",
                 "Item Icons",
+                "Character Sheet",
                 "Character Classes",
                 "Skill Tree",
-                "Character Sheet",
                 "Monsters",
                 "Animations",
                 "Hazeburnt Spawns",
@@ -489,12 +490,13 @@ mod tests {
                 "Shop",
                 "Scaling & Upgrades",
                 "Item Icons",
+                "Character Sheet",
                 "Character Classes",
                 "Skill Tree",
-                "Character Sheet",
                 "Monsters",
                 "Animations",
                 "Spells",
+                "Projectiles",
                 "Hit Table",
                 "Globals",
                 "Map",
@@ -521,7 +523,7 @@ mod tests {
                 "Manager",
                 "Preset Info",
                 "Items: Items, Weapon Classes, Talisman Boosts, Artifact Boosts, Shop, Scaling & Upgrades, Item Icons",
-                "Player: Character Classes, Skill Tree, Character Sheet",
+                "Player: Character Sheet, Character Classes, Skill Tree",
                 "Creatures: Monsters, Animations, Hazeburnt Spawns",
                 "Combat: Spells, Projectiles, Globals",
                 "Textures",
@@ -547,9 +549,9 @@ mod tests {
                 "Manager",
                 "Preset Info",
                 "Items: Items, Creed Items, Shop, Scaling & Upgrades, Item Icons",
-                "Player: Character Classes, Skill Tree, Character Sheet",
+                "Player: Character Sheet, Character Classes, Skill Tree",
                 "Creatures: Monsters, Animations",
-                "Combat: Spells, Hit Table, Globals",
+                "Combat: Spells, Projectiles, Hit Table, Globals",
                 "Map",
                 "Textures",
             ]

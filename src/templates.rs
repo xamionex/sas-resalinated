@@ -1,7 +1,7 @@
 //! Built-in Salt and Sanctuary preset templates.
 //!
 //! A template holds rules, not data: the preset content is derived on demand from the player's own loot catalog and skill tree.
-//! Nothing from any mod is shipped, and nothing is ever written to the game folder.
+//! The only mod content shipped is the Dreamers Vision base, and nothing is ever written to the game folder.
 //!
 //! The skill tree templates keep every node index, because character saves store unlocks by node index.
 //! See [`three_class_ranks`] and [`stats_only`] for what each one changes.
@@ -14,8 +14,11 @@ use crate::skilltree::{
 use sas_parser::sas1::catalog::{LootCatalog, MonsterCatalog};
 use sas_parser::sas1::skilltree::{SkillNode, SkillTreeCatalog};
 use sas_parser::sas1::skilltree_ext::{SkillNodeExt, extension_key};
-use sas_parser::sidecars::GlobalsFile;
+use sas_parser::sidecars::{CharacterSheetFile, GlobalsFile, ItemExtFile};
 use std::path::Path;
+
+#[path = "templates_dreamers.rs"]
+mod dreamers;
 
 /// Highest rank of each stat node in the stats only tree. Six such nodes cover every level of the game.
 pub const STATS_ONLY_MAX_RANK: i32 = 99;
@@ -29,7 +32,7 @@ const STAT_TYPES: [i32; 6] = [17, 18, 19, 20, 21, 22];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseTemplate {
     Vanilla,
-    TieredVariance,
+    DreamersVision,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,20 +43,20 @@ pub enum SkillTreeTemplate {
 }
 
 impl BaseTemplate {
-    pub const ALL: [Self; 2] = [Self::Vanilla, Self::TieredVariance];
+    pub const ALL: [Self; 2] = [Self::Vanilla, Self::DreamersVision];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Vanilla => "Vanilla base",
-            Self::TieredVariance => "Three ranks with weapon variance",
+            Self::DreamersVision => "Dreamers Vision",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             Self::Vanilla => "Unchanged game items and monsters.",
-            Self::TieredVariance => {
-                "Unchanged game items and monsters, recommending the three rank tree and weapon variance. This is the pair of options Desalinated selects for Dreamers Vision. None of Dreamers Vision's items or balance changes are included."
+            Self::DreamersVision => {
+                "The Dreamers Vision (demo mod) from Desalinated. Recommended to use three rank tree and weapon variance."
             }
         }
     }
@@ -74,7 +77,7 @@ impl SkillTreeTemplate {
         match self {
             Self::Vanilla => "The game's own skill tree.",
             Self::ThreeRanks => {
-                "Weapon, armor and magic classes have three ranks. Class 4 and 5 nodes become stat nodes with the same bonus and cost, and item rank requirements 1-5 become 1, 1, 2, 2, 3. Derived from your game files, it is not Desalinated's 3 Tier tree."
+                "Weapon, armor and magic classes have three ranks. Class 4 and 5 nodes become stat nodes with the same bonus and cost, and item rank requirements 1-5 become 1, 1, 2, 2, 3."
             }
             Self::StatsOnly => {
                 "Six stat nodes with 99 ranks and no item class requirements. Heavy weapons stay two handed. There are no flask nodes, so you keep the starting red flasks and get no blue ones. Meant for new characters: points an existing character spent elsewhere do nothing while the preset is enabled, and ranks bought here stay in the save."
@@ -95,7 +98,7 @@ impl TemplateSelection {
     pub fn recommended(base: BaseTemplate) -> Self {
         let (skill_tree, weapon_variance) = match base {
             BaseTemplate::Vanilla => (SkillTreeTemplate::Vanilla, false),
-            BaseTemplate::TieredVariance => (SkillTreeTemplate::ThreeRanks, true),
+            BaseTemplate::DreamersVision => (SkillTreeTemplate::ThreeRanks, true),
         };
         Self {
             base,
@@ -118,6 +121,8 @@ pub struct TemplateContent {
     pub skill_tree: Option<SkillTreeCatalog>,
     pub skill_tree_ext: SkillTreeExtFile,
     pub globals: Option<GlobalsFile>,
+    pub character_sheet: Option<CharacterSheetFile>,
+    pub item_ext: ItemExtFile,
 }
 
 /// Index of the value holding an item's class rank requirement, per loot category.
@@ -187,6 +192,12 @@ pub fn three_class_ranks(
     tree: &mut SkillTreeCatalog,
     loot: &mut LootCatalog,
 ) -> Result<(), String> {
+    replace_high_class_ranks(tree)?;
+    map_requirements(loot, |rank| (rank / 2.0).ceil());
+    Ok(())
+}
+
+fn replace_high_class_ranks(tree: &mut SkillTreeCatalog) -> Result<(), String> {
     let templates: Vec<SkillNode> = STAT_TYPES
         .iter()
         .map(|&stat_type| stat_slot(tree, stat_type).map(|slot| tree.nodes[slot].clone()))
@@ -217,7 +228,6 @@ pub fn three_class_ranks(
     if converted == 0 {
         return Err("The skill tree has no class 4 or 5 nodes to replace".into());
     }
-    map_requirements(loot, |rank| (rank / 2.0).ceil());
     Ok(())
 }
 
@@ -298,12 +308,19 @@ pub fn build(
     tree: &SkillTreeCatalog,
 ) -> Result<TemplateContent, String> {
     let mut ext = SkillTreeExtFile::default();
+    let dreamers =
+        (selection.base == BaseTemplate::DreamersVision).then(|| dreamers::apply(&mut loot));
     let skill_tree = match selection.skill_tree {
         SkillTreeTemplate::Vanilla => None,
         template => {
             let mut tree = tree.clone();
             if template == SkillTreeTemplate::ThreeRanks {
-                three_class_ranks(&mut tree, &mut loot)?;
+                if dreamers.is_some() {
+                    replace_high_class_ranks(&mut tree)?;
+                    dreamers::shrink_loot_tiers(&mut loot);
+                } else {
+                    three_class_ranks(&mut tree, &mut loot)?;
+                }
             } else {
                 ext = stats_only(&mut tree, &mut loot)?;
             }
@@ -319,11 +336,25 @@ pub fn build(
             Some(tree)
         }
     };
+    let mut globals = selection.weapon_variance.then(weapon_variance_globals);
+    let mut character_sheet = None;
+    let mut item_ext = ItemExtFile::default();
+    if let Some(rules) = dreamers {
+        let mut merged = rules.globals;
+        if let Some(variance) = globals {
+            dreamers::merge_globals(&mut merged, variance);
+        }
+        globals = Some(merged);
+        character_sheet = Some(rules.character_sheet);
+        item_ext = rules.item_ext;
+    }
     Ok(TemplateContent {
         loot,
         skill_tree,
         skill_tree_ext: ext,
-        globals: selection.weapon_variance.then(weapon_variance_globals),
+        globals,
+        character_sheet,
+        item_ext,
     })
 }
 
@@ -391,6 +422,18 @@ pub fn create_preset(
         files.push((
             crate::sidecars::GLOBALS_FILE.into(),
             serde_json::to_vec_pretty(globals).map_err(|e| e.to_string())?,
+        ));
+    }
+    if let Some(sheet) = &content.character_sheet {
+        files.push((
+            crate::sidecars::CHARACTER_SHEET_FILE.into(),
+            serde_json::to_vec_pretty(sheet).map_err(|e| e.to_string())?,
+        ));
+    }
+    if !content.item_ext.items.is_empty() {
+        files.push((
+            crate::sidecars::ITEM_EXT_FILE.into(),
+            serde_json::to_vec_pretty(&content.item_ext).map_err(|e| e.to_string())?,
         ));
     }
     if let Some(map) = &world.map {

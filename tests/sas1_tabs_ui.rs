@@ -394,7 +394,7 @@ fn clicking_the_sheet_selects_the_smallest_cell_under_the_pointer() {
     let mut seen = HashSet::new();
     // Start below the zoom toolbar and right of the sheet list, so the sweep cannot hit
     // the zoom slider, the Fit button, the sheet buttons, or the sheet name rows.
-    for y in (42..500).step_by(6) {
+    for y in (60..800).step_by(6) {
         for x in (260..900).step_by(6) {
             screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
             if let Some(cell) = w.state.cell_selected {
@@ -404,6 +404,84 @@ fn clicking_the_sheet_selects_the_smallest_cell_under_the_pointer() {
     }
     // Cell 1 sits inside cell 0 and must stay reachable, cell 2 is empty and can never be picked.
     assert_eq!(seen, HashSet::from([0, 1, 3]));
+}
+
+#[test]
+fn dragging_a_cell_moves_its_origin_and_ctrl_z_undoes_the_whole_drag() {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+
+    let mut screen = Screen::new();
+    let mut w = world(&screen);
+    w.tab = Tab::Textures;
+    w.state.sheet_selected = Some(0);
+    w.state.sheet_textures.insert("sheet_one".into(), screen.texture("sheet_one", 256, 256));
+    screen.settle(&mut w, &run);
+    let geometry = |w: &World| {
+        let cell = w.state.sheets.as_ref().unwrap().sheets[0].cells[3].clone().unwrap();
+        (cell.x, cell.y, cell.width, cell.height, cell.origin_x, cell.origin_y)
+    };
+    let found = screen.sweep(&mut w, &run, 260..900, 60..800, (12, 12), |w| {
+        w.state.cell_selected == Some(3)
+    });
+    assert!(found);
+    let start = (|| {
+        for y in (60..800).step_by(12) {
+            for x in (260..900).step_by(12) {
+                let pos = pos2(x as f32, y as f32);
+                w.state.cell_selected = None;
+                screen.click(pos, &mut w, &run);
+                if w.state.cell_selected == Some(3) {
+                    return pos;
+                }
+            }
+        }
+        panic!("cell 3 is not on screen");
+    })();
+    let before = geometry(&w);
+
+    // A press and release can share one frame when frames are slow.
+    w.state.cell_selected = None;
+    let quick = |pressed| Event::PointerButton {
+        pos: start,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    screen.frame(vec![Event::PointerMoved(start)], &mut w, &run);
+    screen.frame(vec![quick(true), quick(false)], &mut w, &run);
+    assert_eq!(w.state.cell_selected, Some(3));
+    screen.settle(&mut w, &run);
+
+    for (button, resize) in [(PointerButton::Primary, false), (PointerButton::Secondary, true)] {
+        let event = |pos, pressed| Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        screen.frame(vec![Event::PointerMoved(start), event(start, true)], &mut w, &run);
+        for step in [20.0, 40.0, 60.0] {
+            screen.frame(vec![Event::PointerMoved(start + egui::vec2(step, 0.0))], &mut w, &run);
+        }
+        screen.frame(vec![event(start + egui::vec2(60.0, 0.0), false)], &mut w, &run);
+        screen.settle(&mut w, &run);
+        let after = geometry(&w);
+        if resize {
+            assert!(after.2 > before.2);
+            assert_eq!((after.0, after.3, after.4), (before.0, before.3, before.4));
+        } else {
+            assert!(after.0 > before.0);
+            assert_eq!(after.4 - before.4, (after.0 - before.0) as f32);
+            assert_eq!((after.1, after.2, after.3), (before.1, before.2, before.3));
+        }
+        assert!(w.state.sheets_dirty);
+
+        let key = |pressed| Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        screen.frame(vec![key(true)], &mut w, &run);
+        screen.frame(vec![key(false)], &mut w, &run);
+        assert_eq!(geometry(&w), before);
+    }
 }
 
 #[test]
