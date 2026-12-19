@@ -128,7 +128,7 @@ fn group_dropdowns_open_on_hover_and_click() {
     assert_eq!(drawn_groups(&w), GROUPS);
     assert_eq!(
         drawn_tabs(&w),
-        vec![Tab::Manager, Tab::PresetInfo, Tab::Textures]
+        vec![Tab::Manager, Tab::PresetInfo, Tab::Map, Tab::Textures]
     );
 
     // Hovering Items opens its dropdown without a click.
