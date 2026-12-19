@@ -30,7 +30,8 @@ mod settings;
 pub use game_menu::{edition_for, window_title};
 pub use settings::SettingsTab;
 
-/// Serialize a loot catalog excluding the named (disabled) items, reindexing afterwards.
+/// Serialize a loot catalog with the named (disabled) items hidden.
+/// Saves store items by position, so each disabled item keeps its slot under a name that no shop, drop or recipe refers to.
 fn loot_bytes_excluding(cat: &LootCatalog, disabled: &HashSet<String>) -> Result<Vec<u8>, String> {
     if disabled.is_empty() {
         return cat
@@ -38,13 +39,9 @@ fn loot_bytes_excluding(cat: &LootCatalog, disabled: &HashSet<String>) -> Result
             .map_err(|e| format!("Serialization error: {}", e));
     }
     let mut c = cat.clone();
-    c.loot_defs.retain(|d| !disabled.contains(&d.name));
-    c.by_name.clear();
-    for (i, d) in c.loot_defs.iter().enumerate() {
-        c.by_name.insert(d.name.clone(), i);
+    for d in c.loot_defs.iter_mut().filter(|d| disabled.contains(&d.name)) {
+        d.name = format!("disabled_{}", d.name);
     }
-    c.black_starstone_index = c.loot_defs.iter().position(|d| d.name == "black_pearl");
-    c.gray_starstone_index = c.loot_defs.iter().position(|d| d.name == "gray_pearl");
     c.to_bytes()
         .map_err(|e| format!("Serialization error: {}", e))
 }
@@ -1728,6 +1725,30 @@ impl ResalinatedApp {
         self.preset_manager
             .presets_dir()
             .join(&self.edit_folder_name)
+    }
+
+    fn show_sas2_tree_templates(&mut self, ui: &mut egui::Ui) {
+        let ready = self.working_catalog.is_some() && self.skilltree_sas2.catalog.is_some();
+        let clicked = ui
+            .add_enabled(ready, egui::Button::new("Template: three class ranks"))
+            .on_hover_text(
+                "Class 4 and 5 nodes become stat nodes that give the same points, and item rank requirements 1 to 5 become 1, 1, 2, 2, 3. Save the preset to keep it. Undo restores the tree only, so reload the preset to restore the items.",
+            )
+            .clicked();
+        if !clicked {
+            return;
+        }
+        let (Some(tree), Some(loot)) = (&mut self.skilltree_sas2.catalog, &mut self.working_catalog)
+        else {
+            return;
+        };
+        match crate::templates_sas2::three_class_ranks(tree, loot) {
+            Ok(count) => {
+                self.skilltree_sas2.dirty = true;
+                self.skilltree_sas2.status = format!("Turned {count} nodes into stat nodes.");
+            }
+            Err(error) => self.skilltree_sas2.status = error,
+        }
     }
 
     pub(crate) fn merged_projectiles(&self) -> Result<crate::projectile_rules::ProjectilesFile, String> {
@@ -4592,6 +4613,7 @@ impl eframe::App for ResalinatedApp {
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
                 Tab::SkillTree => {
                     let ctx = ui.ctx().clone();
+                    self.show_sas2_tree_templates(ui);
                     self.skilltree_sas2.show_skilltree(ui, &ctx);
                 }
                 Tab::CreedItems

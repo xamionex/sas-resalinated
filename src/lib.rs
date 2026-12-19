@@ -40,6 +40,7 @@ pub mod spell_assets;
 pub mod spells;
 pub mod tabs;
 pub mod templates;
+pub mod templates_sas2;
 pub mod texture_editor;
 pub mod theme;
 pub mod weapon_classes;
