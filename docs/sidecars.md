@@ -580,6 +580,17 @@ spell hits are not told apart, unlike Sanctuary's `_ATK` and `_SPELL` ids. Linge
 not count as a hit. In co-op every machine grants its own player, so both need the same loader
 version and preset.
 
+The passive ids are:
+
+| Group | Ids |
+|---|---|
+| Pools | `ADD_MAX_HP`, `ADD_MAX_MP`, `ADD_MAX_SP`, `MULT_MAX_HP`, `MULT_MAX_MP`, `MULT_MAX_SP`, `ADD_EQUIP_LOAD` |
+| Attack | `MULT_ALL_TYPE_ATK`, `MULT_MELEE_ATK_DAM`, `MULT_RANGED_ATK_DAM`, `MULT_RUNIC_ATK_DAM`, `MULT_ALCHEMY_DAM`, `MULT_ATK_SPEED`, `MULT_STAGGER_ATK`, `MULT_MELEE_ATK_REACH`, `MULT_STAM_COST` (negative is cheaper), `MULT_RAGE_GAIN`, `CHANCE_FREE_AMMO` |
+| Damage against | `MULT_DAM_VS_MAGES`, `_MINIONS`, `_UNDEAD`, `_MOBS`, `_GUARDIANS`, `_HAZEBURNT`, `_PLAYERS`. The game ignores these when the sum is a penalty. |
+| Defense | `ADD_PHYS_DEF`, `ADD_FIRE_DEF`, `ADD_COLD_DEF`, `ADD_POISON_DEF`, `ADD_LIGHT_DEF`, `ADD_DARK_DEF`, `ADD_ELEM_DEF`, `ADD_ALL_DEF`, `ADD_STAGGER_DEF` (poise), `MULT_DAM_REDUCTION` |
+| Recovery | `MULT_SP_REGEN`, `MULT_POISE_REGEN` |
+| Loot | `ADD_MORE_ITEMS`, `MULT_MORE_GOLD` (silver), `MULT_MORE_SALT`, `MULT_SILVER_SAVE`, `MULT_SALT_SAVE` |
+
 ## rules/charactersheet.json (schema version 1)
 
 Desalinated character sheet groups keyed by group name. The editor includes `charStats`,
