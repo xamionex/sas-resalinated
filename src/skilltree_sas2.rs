@@ -303,6 +303,9 @@ fn history_hash(catalog: &SkillTreeCatalog, ext: &SkillTreeExtFile) -> u64 {
     for (key, entry) in &ext.nodes {
         key.hash(&mut hasher);
         entry.max_level.hash(&mut hasher);
+        for affix in &entry.affixes {
+            (affix.rank, &affix.eid, &affix.value, &affix.duration, &affix.property).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -503,7 +506,7 @@ pub struct SkillTreeSas2Editor {
     pub frame_all_requested: bool,
     pub choice_picker: crate::tabs::picker::ChoicePicker,
     pub localization: LocalizationUi,
-    /// Max ranks of the preset, saved as skilltree_ext.json.
+    /// Max ranks and rank bonuses of the preset, saved as skilltree_ext.json.
     pub ext: SkillTreeExtFile,
 }
 

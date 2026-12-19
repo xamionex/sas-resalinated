@@ -1,11 +1,12 @@
-//! Bonus section of the SaS2 Items tab, stored as affixes in item_ext.json.
+//! Bonus editors of SaS2: the Items tab (item_ext.json), the character sheet and skill nodes.
 
-use crate::affix_names_sas2::{BONUS_GROUPS, Bonus, TRIGGER_GROUPS, bonus};
+use crate::affix_names_sas2::{BONUS_GROUPS, Bonus, TRIGGER_GROUPS, all_bonuses, bonus};
 use crate::boost_expression::check_expression;
 use crate::tabs::bonus_value::{Variable, formula_help, value_field};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
+use sas_parser::sas1::skilltree_ext::{SkillAffixExt, SkillTreeExtFile};
 use sas_parser::sidecars::{AffixDef, ItemExt, ItemExtFile};
 
 /// The keywords of `BOOST_KEYWORDS` with what they hold.
@@ -26,9 +27,11 @@ const VARIABLES: [Variable; 14] = [
     ("salt", "Salt held"),
 ];
 
-/// Item types whose bonuses count while worn: armor, weapons, ranged weapons and charms (talismans and artifacts).
+const TYPE_CONSUMABLE: i32 = 3;
+
+/// Item types with bonuses: armor, weapons, ranged weapons and charms (talismans and artifacts) while worn, consumables after use.
 pub fn supports(item_type: i32) -> bool {
-    matches!(item_type, 0 | 1 | 2 | 6)
+    matches!(item_type, 0 | 1 | 2 | 6 | TYPE_CONSUMABLE)
 }
 
 /// Replace the item's bonus, or remove it when the value is empty.
@@ -68,27 +71,13 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     egui::CollapsingHeader::new(title)
         .id_salt("sas2_item_bonus")
         .show(ui, |ui| {
-            ui.label("Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Event bonuses such as On kill go to whoever wears the item. Press Formula to make a value depend on the character.");
-            formula_help(ui, "sas2_formula_help", &VARIABLES);
-            for (title, rows) in BONUS_GROUPS {
-                ui.label(egui::RichText::new(title).underline());
-                show_rows(ui, &mut ext, item, title, rows);
-            }
-            for (title, rows) in TRIGGER_GROUPS {
-                let count = ext
-                    .affixes
-                    .iter()
-                    .filter(|affix| rows.iter().any(|row| row.0 == affix.eid))
-                    .count();
-                let heading = match count {
-                    0 => title.to_string(),
-                    count => format!("{title} ({count} set)"),
-                };
-                egui::CollapsingHeader::new(heading)
-                    .id_salt(("sas2_item_trigger", title))
-                    .show(ui, |ui| show_rows(ui, &mut ext, item, title, rows));
-            }
-            show_unsupported(ui, &mut ext);
+            let timed = item_type == TYPE_CONSUMABLE;
+            ui.label(if timed {
+                "Given to whoever uses the item, for the set number of seconds. Using it again restarts the time. Percentages are fractions, so 0.25 is +25%."
+            } else {
+                "Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Event bonuses such as On kill go to whoever wears the item."
+            });
+            show_bonus_groups(ui, &mut ext, item, timed);
         });
     if ext == before {
         return;
@@ -100,9 +89,123 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     }
 }
 
-fn show_rows(ui: &mut Ui, ext: &mut ItemExt, item: &str, title: &str, rows: &[Bonus]) {
-    egui::Grid::new(("sas2_item_bonus", title))
-        .num_columns(2)
+/// Every bonus with its value field. `timed` adds the duration of consumable bonuses.
+pub fn show_bonus_groups(ui: &mut Ui, ext: &mut ItemExt, key: &str, timed: bool) {
+    ui.label("Press Formula to make a value depend on the character.");
+    formula_help(ui, "sas2_formula_help", &VARIABLES);
+    for (title, rows) in BONUS_GROUPS {
+        ui.label(egui::RichText::new(title).underline());
+        show_rows(ui, ext, key, timed, title, rows);
+    }
+    for (title, rows) in TRIGGER_GROUPS {
+        let count = ext
+            .affixes
+            .iter()
+            .filter(|affix| rows.iter().any(|row| row.0 == affix.eid))
+            .count();
+        let heading = match count {
+            0 => title.to_string(),
+            count => format!("{title} ({count} set)"),
+        };
+        egui::CollapsingHeader::new(heading)
+            .id_salt(("sas2_bonus_trigger", key, title))
+            .show(ui, |ui| show_rows(ui, ext, key, timed, title, rows));
+    }
+    show_unsupported(ui, ext);
+}
+
+/// The group and label of a bonus, for lists that are not split into groups.
+fn full_label(eid: &str) -> String {
+    BONUS_GROUPS
+        .iter()
+        .chain(&TRIGGER_GROUPS)
+        .find_map(|(title, rows)| {
+            let row = rows.iter().find(|row| row.0 == eid)?;
+            Some(format!("{title}: {}", row.1))
+        })
+        .unwrap_or_else(|| format!("{eid} (not supported)"))
+}
+
+/// Bonuses of one skill node, each from a rank on. `key` is the node's skilltree_ext.json entry.
+pub fn show_skill_bonuses(ui: &mut Ui, file: &mut SkillTreeExtFile, key: &str) {
+    let mut entry = file.nodes.get(key).cloned().unwrap_or_default();
+    let before = entry.clone();
+    let title = match entry.affixes.len() {
+        0 => "Rank bonuses".to_string(),
+        count => format!("Rank bonuses ({count})"),
+    };
+    egui::CollapsingHeader::new(title)
+        .id_salt("sas2_skill_bonus")
+        .show(ui, |ui| {
+            ui.label("Each bonus counts once the node has at least that rank.");
+            formula_help(ui, "sas2_skill_formula_help", &VARIABLES);
+            let mut removed = None;
+            for (index, affix) in entry.affixes.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label("Rank");
+                    ui.add(egui::DragValue::new(&mut affix.rank).range(1..=99));
+                    egui::ComboBox::from_id_salt(("sas2_skill_bonus_id", index))
+                        .width(260.0)
+                        .selected_text(full_label(&affix.eid))
+                        .show_ui(ui, |ui| {
+                            for row in all_bonuses() {
+                                ui.selectable_value(&mut affix.eid, row.0.to_string(), full_label(row.0));
+                            }
+                        });
+                    let speed = if bonus(&affix.eid).is_some_and(|row| row.2) { 0.01 } else { 1.0 };
+                    value_field(ui, (key, index), &mut affix.value, speed, Some(""), check_expression, &VARIABLES);
+                    if ui.small_button("x").on_hover_text("Remove").clicked() {
+                        removed = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = removed {
+                entry.affixes.remove(index);
+            }
+            if ui.button("Add bonus").clicked() {
+                entry.affixes.push(SkillAffixExt {
+                    rank: 1,
+                    eid: "ADD_MAX_HP".to_string(),
+                    value: "10".to_string(),
+                    duration: String::new(),
+                    property: String::new(),
+                });
+            }
+        });
+    if entry == before {
+        return;
+    }
+    if entry.is_empty() {
+        file.nodes.remove(key);
+    } else {
+        file.nodes.insert(key.to_string(), entry);
+    }
+}
+
+/// The duration of a consumable bonus, empty for the loader's 30 seconds.
+fn duration_field(ui: &mut Ui, affix: &mut AffixDef) {
+    let mut text = if affix.duration == "0" { String::new() } else { affix.duration.clone() };
+    ui.horizontal(|ui| {
+        ui.label("for");
+        if ui
+            .add(egui::TextEdit::singleline(&mut text).hint_text("30").desired_width(60.0))
+            .on_hover_text("Seconds, a number or a formula")
+            .changed()
+        {
+            affix.duration = if text.trim().is_empty() { "0".to_string() } else { text.clone() };
+        }
+        ui.label("s");
+        if !text.trim().is_empty()
+            && let Err(error) = check_expression(&text)
+        {
+            ui.colored_label(egui::Color32::LIGHT_RED, "invalid").on_hover_text(error);
+        }
+    });
+}
+
+fn show_rows(ui: &mut Ui, ext: &mut ItemExt, item: &str, timed: bool, title: &str, rows: &[Bonus]) {
+    egui::Grid::new(("sas2_item_bonus", item, title))
+        .num_columns(if timed { 3 } else { 2 })
         .show(ui, |ui| {
             for &(eid, label, fraction) in rows {
                 let current = ext.affixes.iter().find(|affix| affix.eid == eid);
@@ -115,6 +218,11 @@ fn show_rows(ui: &mut Ui, ext: &mut ItemExt, item: &str, title: &str, rows: &[Bo
                 let speed = if fraction { 0.01 } else { 1.0 };
                 if value_field(ui, (item, eid), &mut value, speed, Some(""), check_expression, &VARIABLES) {
                     set_bonus(ext, eid, &value);
+                }
+                if timed
+                    && let Some(affix) = ext.affixes.iter_mut().find(|affix| affix.eid == eid)
+                {
+                    duration_field(ui, affix);
                 }
                 ui.end_row();
             }

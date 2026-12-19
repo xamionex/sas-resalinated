@@ -378,6 +378,45 @@ fn show_char_affixes(app: &mut ResalinatedApp, ui: &mut Ui, needle: &str) {
     ui.separator();
 }
 
+/// The SaS2 form of the charAffixes list, edited like item bonuses.
+fn show_character_bonuses(app: &mut ResalinatedApp, ui: &mut Ui, needle: &str) {
+    let mut ext = sas_parser::sidecars::ItemExt::default();
+    ext.affixes = app
+        .character_sheet
+        .groups
+        .get(CHAR_AFFIXES_KEY)
+        .and_then(|value| serde_json::from_value::<Vec<AffixDef>>(value.clone()).ok())
+        .unwrap_or_default();
+    ext.affixes.retain(|affix| affix.eid != "NONE");
+    let modified = !ext.affixes.is_empty();
+    let matches = needle.is_empty() || "character bonuses charaffixes".contains(needle);
+    if !matches || (app.character_sheet_ui.show_modified && !modified) {
+        return;
+    }
+    let before = ext.clone();
+    let title = match ext.affixes.len() {
+        0 => "Character bonuses".to_string(),
+        count => format!("Character bonuses ({count} set)"),
+    };
+    egui::CollapsingHeader::new(title)
+        .id_salt("sas2_character_bonus")
+        .show(ui, |ui| {
+            ui.label("Every character has these, whatever they wear. Percentages are fractions, so 0.25 is +25%.");
+            crate::tabs::item_bonus_sas2::show_bonus_groups(ui, &mut ext, "character", false);
+        });
+    if ext == before {
+        return;
+    }
+    match serde_json::to_value(&ext.affixes) {
+        Ok(rows) if !ext.affixes.is_empty() => {
+            app.character_sheet.groups.insert(CHAR_AFFIXES_KEY.to_string(), rows);
+        }
+        _ => {
+            app.character_sheet.groups.remove(CHAR_AFFIXES_KEY);
+        }
+    }
+}
+
 fn show_formulas(app: &mut ResalinatedApp, ui: &mut Ui, needle: &str) {
     let formulas_modified = app
         .character_sheet
@@ -470,7 +509,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         for group in groups {
             show_sheet_group(app, ui, group, &needle);
         }
-        if !sas2 {
+        if sas2 {
+            show_character_bonuses(app, ui, &needle);
+        } else {
             show_char_affixes(app, ui, &needle);
             show_formulas(app, ui, &needle);
         }

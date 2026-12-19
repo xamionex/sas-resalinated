@@ -923,6 +923,9 @@ impl SkillTreeSas2Editor {
                         }
                         ui.end_row();
                     });
+                if let Some(key) = key.as_deref() {
+                    crate::tabs::item_bonus_sas2::show_skill_bonuses(ui, &mut self.ext, key);
+                }
                 for (slot, label) in [(0usize, "parent 1"), (1usize, "parent 2")] {
                     let current = node.parents[slot];
                     let current_label = if current < 0 {
@@ -1656,8 +1659,14 @@ fn show_max_rank(ui: &mut Ui, ext: &mut SkillTreeExtFile, node: &SkillNode, key:
                 .add(egui::DragValue::new(&mut rank).range(1..=99))
                 .changed();
         if toggled && !set {
-            ext.nodes.remove(key);
-            ext.nodes.remove(&node.name);
+            for key in [key, node.name.as_str()] {
+                if let Some(entry) = ext.nodes.get_mut(key) {
+                    entry.max_level = None;
+                    if entry.is_empty() {
+                        ext.nodes.remove(key);
+                    }
+                }
+            }
         } else if set && (toggled || dragged) {
             ext.nodes.entry(key.to_string()).or_default().max_level = Some(rank);
         }

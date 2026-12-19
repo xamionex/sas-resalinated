@@ -580,6 +580,11 @@ spell hits are not told apart, unlike Sanctuary's `_ATK` and `_SPELL` ids. Linge
 not count as a hit. In co-op every machine grants its own player, so both need the same loader
 version and preset.
 
+The same ids work in three more places. A consumable's rows apply to whoever uses it, for
+`duration` seconds (a number or formula, 30 when empty or 0), and using it again restarts the
+time. `rules/charactersheet.json` `groups.charAffixes` applies to every character.
+`skilltree_ext.json` node `affixes` apply from the row's `rank` on.
+
 The passive ids are:
 
 | Group | Ids |
