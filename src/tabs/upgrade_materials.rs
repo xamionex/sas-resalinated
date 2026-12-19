@@ -95,7 +95,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     show_levels(ui, group, &materials);
 }
 
-fn name_field(ui: &mut Ui, name: &mut String, known: &[String], hint: &str) {
+/// An item name with a list to pick from. A name the list does not have is shown in red.
+pub(crate) fn name_field(ui: &mut Ui, name: &mut String, known: &[String], hint: &str) {
     let color = if name.is_empty() || known.contains(name) {
         ui.visuals().text_color()
     } else {

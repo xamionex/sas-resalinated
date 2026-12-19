@@ -340,6 +340,55 @@ fn draw_item_cell(
     response
 }
 
+fn token_names(item_info: &HashMap<String, (String, f32, i32, i32, i32)>) -> Vec<String> {
+    let mut names: Vec<String> = item_info.keys().cloned().collect();
+    names.sort();
+    names
+}
+
+/// Internal names of every item of the open catalog.
+pub(crate) fn item_names(app: &ResalinatedApp) -> Vec<String> {
+    let mut names: Vec<String> = app
+        .working_catalog
+        .iter()
+        .flat_map(|catalog| catalog.loot_defs.iter().map(|def| def.name.clone()))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Every item added to the crafting menus, in one place.
+fn show_craft_additions(ui: &mut Ui, app: &mut ResalinatedApp) {
+    let title = format!("Crafting menu additions ({})", app.craft_additions.len());
+    egui::CollapsingHeader::new(title)
+        .id_salt("sas2_craft_additions")
+        .show(ui, |ui| {
+            if app.craft_additions.is_empty() {
+                ui.label("Add items under Craft / Equipment menu on the Items tab.");
+                return;
+            }
+            let known = item_names(app);
+            let mut items: Vec<String> = app.craft_additions.keys().cloned().collect();
+            items.sort();
+            for item in items {
+                ui.horizontal(|ui| {
+                    ui.label(&item);
+                    ui.label("from");
+                    if let Some(material) = app.craft_additions.get_mut(&item) {
+                        ui.push_id(&item, |ui| {
+                            crate::tabs::upgrade_materials::name_field(
+                                ui, material, &known, "own recipe",
+                            );
+                        });
+                    }
+                    if ui.button("Remove").clicked() {
+                        app.craft_additions.remove(&item);
+                    }
+                });
+            }
+        });
+}
+
 /// Editor for the All Shops selection. It mirrors the individual shop sidebar, but every edit
 /// applies to every shop the item appears in.
 fn show_all_shops_editor(
@@ -498,7 +547,8 @@ fn show_all_shops_editor(
             ui.label("Token Type:");
         }
         let mut token_loot = current_token_loot.clone();
-        if ui.text_edit_singleline(&mut token_loot).changed() {
+        crate::tabs::upgrade_materials::name_field(ui, &mut token_loot, &token_names(item_info), "item name");
+        if token_loot != current_token_loot {
             actions.push(ShopAction::SetTokenLoot {
                 item: name.clone(),
                 token_loot,
@@ -870,6 +920,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .collect();
 
         ui.heading("All Shops");
+            show_craft_additions(ui, app);
             ui.label(
                 egui::RichText::new(
                     "Items selected here are appended to every merchant's buy menu. \
@@ -1251,7 +1302,13 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 ui.label("Token Type:");
                             }
                             let mut token_loot = current_token_loot.clone();
-                            if ui.text_edit_singleline(&mut token_loot).changed() {
+                            crate::tabs::upgrade_materials::name_field(
+                                ui,
+                                &mut token_loot,
+                                &token_names(&item_info),
+                                "item name",
+                            );
+                            if token_loot != current_token_loot {
                                 actions.push(ShopAction::SetTokenLoot {
                                     item: item.clone(),
                                     token_loot,

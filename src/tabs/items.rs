@@ -1243,6 +1243,8 @@ fn show_lootdef_editor(
         return;
     };
 
+    let known_names = crate::tabs::shop::item_names(app);
+
     // Get working catalog and mutable def
     let working_catalog = match app.working_catalog.as_mut() {
         Some(c) => c,
@@ -1514,7 +1516,7 @@ fn show_lootdef_editor(
                 if let Some(material) = app.craft_additions.get_mut(&name) {
                     ui.horizontal(|ui| {
                         ui.label("Craft material (optional):");
-                        ui.text_edit_singleline(material);
+                        crate::tabs::upgrade_materials::name_field(ui, material, &known_names, "item name");
                     });
                     ui.label(
                         egui::RichText::new(
