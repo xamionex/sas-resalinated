@@ -135,6 +135,15 @@ pub const SAS2_GLOBALS_GROUPS: &[GlobalGroup] = &[
         fields: &[number("ArmorDefenseDivisor", 100.0)],
     },
     GlobalGroup {
+        key: "staggerMonsterRules",
+        label: "Stagger Monster Rules",
+        fields: &[
+            number("Stagger_EnemyPoiseBreakResetRatio", 1.0),
+            number("Stagger_EnemyPoiseRegenRatio", 1.0),
+            number("Stagger_EnemyKnockbackRatio", 1.0),
+        ],
+    },
+    GlobalGroup {
         key: "poisonRules",
         label: "Poisoned",
         fields: &[number("DamageRatio", 1.0), number("DurationRatio", 1.0), number("BuildupRatio", 1.0), number("ThresholdRatio", 1.0)],
@@ -198,7 +207,7 @@ mod tests {
         let fields: usize = GLOBALS_GROUPS.iter().map(|group| group.fields.len()).sum();
         assert_eq!(fields, 30);
         let sas2: usize = SAS2_GLOBALS_GROUPS.iter().map(|group| group.fields.len()).sum();
-        assert_eq!((SAS2_GLOBALS_GROUPS.len(), sas2), (10, 30));
+        assert_eq!((SAS2_GLOBALS_GROUPS.len(), sas2), (11, 33));
         let flash = GLOBALS_GROUPS
             .iter()
             .find(|group| group.key == "damageRules")

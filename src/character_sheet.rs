@@ -243,6 +243,9 @@ pub const SAS2_SHEET_GROUPS: &[SheetGroup] = &[
         label: "Stamina",
         fields: &[
             number("Regen", 35.0),
+            number("Regen_EquipFactor", 5.0),
+            number("Cost_DodgeRoll", 15.0),
+            number("Cost_Sprint", 7.5),
         ],
     },
     SheetGroup {
@@ -250,6 +253,17 @@ pub const SAS2_SHEET_GROUPS: &[SheetGroup] = &[
         label: "Mobility",
         fields: &[
             number("RunSpeed_BaseSpeed", 450.0),
+            number("Roll_Fast", 0.25),
+            number("Roll_Normal", 0.5),
+            number("Roll_Slow", 0.75),
+            number("Roll_Clunky", 1.0),
+        ],
+    },
+    SheetGroup {
+        key: "blockRules",
+        label: "BlockRules",
+        fields: &[
+            number("BlockStaggerStaminaMultiplier", 1.25),
         ],
     },
     SheetGroup {
@@ -351,7 +365,7 @@ mod tests {
                 && field.default == SheetValue::Point(3377.0, 4951.0)
         }));
         let sas2: usize = SAS2_SHEET_GROUPS.iter().map(|group| group.fields.len()).sum();
-        assert_eq!(sas2, 15);
+        assert_eq!(sas2, 23);
         assert_eq!(default_char_affixes()[0].eid, "NONE");
         assert_eq!(FORMULA_DEFS.len(), 16);
     }

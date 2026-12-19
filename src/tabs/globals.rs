@@ -64,7 +64,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Globals");
     if sas2 {
         ui.label(
-            "Armor defense divisor and status effect rules for players and monsters. Status values are ratios on the game's numbers, 1.0 is vanilla. Only changed values are stored in rules/globals.json.",
+            "Armor defense divisor, enemy stagger and status effect rules. Status values are ratios on the game's numbers, 1.0 is vanilla. Only changed values are stored in rules/globals.json.",
         );
     } else {
         ui.label(
