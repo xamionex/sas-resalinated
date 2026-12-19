@@ -101,9 +101,36 @@ enum ShopAction {
         item: String,
         flag: String,
     },
+    ResetItemEverywhere {
+        item: String,
+    },
 }
 
-fn apply_actions(app: &mut ResalinatedApp, actions: Vec<ShopAction>) {
+/// Put one item of a shop list back to how the game has it, at its old place when it was removed.
+fn reset_item(script: &str, vanilla: &str, item: &str) -> String {
+    let parse = |text: &str| -> Vec<(String, String)> {
+        split_script(text).iter().map(|line| parse_entry(line)).collect()
+    };
+    let mut entries = parse(script);
+    let original = parse(vanilla)
+        .into_iter()
+        .enumerate()
+        .find(|(_, entry)| entry.1 == item);
+    match (entries.iter().position(|entry| entry.1 == item), original) {
+        (Some(at), Some((_, entry))) => entries[at] = entry,
+        (None, Some((at, entry))) => entries.insert(at.min(entries.len()), entry),
+        (Some(_), None) => entries.retain(|entry| entry.1 != item),
+        (None, None) => return script.to_string(),
+    }
+    join_script(&entries)
+}
+
+fn apply_actions(app: &mut ResalinatedApp, mut actions: Vec<ShopAction>) {
+    // Entries are addressed by position, so several removals have to run from the last one up.
+    actions.sort_by_key(|action| match action {
+        ShopAction::RemoveEntry { entry, .. } => std::cmp::Reverse(*entry),
+        _ => std::cmp::Reverse(usize::MAX),
+    });
     let Some(dialog) = app.working_dialog.as_mut() else {
         return;
     };
@@ -235,6 +262,23 @@ fn apply_actions(app: &mut ResalinatedApp, actions: Vec<ShopAction>) {
                             })
                             .collect();
                         node.store_script = join_script(&entries);
+                    }
+                }
+            }
+            ShopAction::ResetItemEverywhere { item } => {
+                app.shop_additions.remove(&item);
+                for npc in &mut dialog.npcs {
+                    let Some(vanilla) = app
+                        .vanilla_dialog
+                        .as_ref()
+                        .and_then(|dialog| dialog.find_npc(&npc.name))
+                    else {
+                        continue;
+                    };
+                    for node in npc.nodes.iter_mut().filter(|node| is_shop_node(node)) {
+                        if let Some(original) = vanilla.nodes.iter().find(|other| other.name == node.name) {
+                            node.store_script = reset_item(&node.store_script, &original.store_script, &item);
+                        }
                     }
                 }
             }
@@ -589,6 +633,13 @@ fn show_all_shops_editor(
         {
             actions.push(ShopAction::RemoveItemEverywhere { item: name.clone() });
             app.shop_all_selected = None;
+        }
+        if ui
+            .button("Reset in all shops")
+            .on_hover_text("Restore the flag and place of this item in every shop from the game data. Shops that do not sell it in the game lose it.")
+            .clicked()
+        {
+            actions.push(ShopAction::ResetItemEverywhere { item: name.clone() });
         }
     });
 }
@@ -1828,6 +1879,53 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             app.shop_picker_open = false;
             app.shop_picker_target = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod sas2_tests {
+    use super::*;
+    use sas_parser::dialog::{DialogCatalog, NpcDialog};
+
+    fn names(app: &ResalinatedApp) -> Vec<String> {
+        split_script(&app.working_dialog.as_ref().unwrap().npcs[0].nodes[0].store_script)
+    }
+
+    fn catalog(items: &[(&str, &str)]) -> DialogCatalog {
+        let entries: Vec<_> = items.iter().map(|(flag, item)| (flag.to_string(), item.to_string())).collect();
+        let node = DialogNode {
+            name: "shop".into(),
+            text: Vec::new(),
+            node_options: Vec::new(),
+            node_prechecks: Vec::new(),
+            post_set_flag_str: String::new(),
+            post_goto: String::new(),
+            coop_give: false,
+            give_script: String::new(),
+            store_script: join_script(&entries),
+            post_set_coop: false,
+            b_leave: false,
+        };
+        let npc = NpcDialog { name: "npc".into(), nodes: vec![node] };
+        DialogCatalog { npcs: vec![npc] }
+    }
+
+    #[test]
+    fn several_removals_hit_the_chosen_entries() {
+        let mut app = ResalinatedApp::default();
+        app.working_dialog = Some(catalog(&[("", "a"), ("", "b"), ("", "c"), ("", "d")]));
+        let remove = |entry| ShopAction::RemoveEntry { npc: 0, node: 0, entry };
+        apply_actions(&mut app, vec![remove(0), remove(2)]);
+        assert_eq!(names(&app), ["b", "d"]);
+    }
+
+    #[test]
+    fn resetting_an_item_restores_the_flag_and_place() {
+        let script = |items: &[(&str, &str)]| catalog(items).npcs[0].nodes[0].store_script.clone();
+        let vanilla = script(&[("", "a"), ("f", "b"), ("", "c")]);
+        assert_eq!(reset_item(&script(&[("", "a"), ("g", "b"), ("", "c")]), &vanilla, "b"), vanilla);
+        assert_eq!(reset_item(&script(&[("", "a"), ("", "c")]), &vanilla, "b"), vanilla);
+        assert_eq!(reset_item(&script(&[("", "a"), ("f", "b"), ("", "c"), ("", "x")]), &vanilla, "x"), vanilla);
     }
 }
 
