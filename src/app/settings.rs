@@ -3,7 +3,7 @@
 use super::ResalinatedApp;
 use crate::config::{
     default_category_font_size, default_drag_sensitivity, default_grid_font_size,
-    default_item_icon_size, default_sidebar_font_size, default_tabs_font_size,
+    default_item_icon_size, default_map_max_sprites, default_sidebar_font_size, default_tabs_font_size,
 };
 use eframe::egui;
 use rfd::FileDialog;
@@ -186,6 +186,27 @@ impl ResalinatedApp {
                     ui.end_row();
                 }
             });
+
+        ui.separator();
+        ui.heading("Map");
+        ui.horizontal(|ui| {
+            ui.label("Max sprites");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut self.config.map_max_sprites)
+                        .range(0..=200_000)
+                        .speed(100.0),
+                )
+                .on_hover_text(
+                    "Most sprites the Map tab draws at once. When more are in view, the ones furthest back are left out. \
+                     Lower it if the map is slow when zoomed out. 0 draws all of them.",
+                )
+                .changed();
+            if ui.button("Reset").clicked() {
+                self.config.map_max_sprites = default_map_max_sprites();
+                changed = true;
+            }
+        });
 
         ui.separator();
         ui.heading("Layout");

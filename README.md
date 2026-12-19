@@ -331,6 +331,9 @@ show-modified workflow as Salt and Sacrifice.
 Language selectors use short labels (EN, RU, and so on) and hide unused slots by default. Settings
 -> Configure -> Display has a "Show unused language slots" option to reveal every slot.
 
+"Max sprites" in the same place limits how many sprites the Map tab draws at once (25000 by
+default, 0 for no limit). Lower it if a zoomed out map is slow.
+
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
 Settings -> Configure -> Display) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
 Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Sheet,

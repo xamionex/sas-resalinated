@@ -31,8 +31,6 @@ macro_rules! touch {
     }};
 }
 
-/// Sprites drawn per frame before the canvas asks the user to zoom in.
-const MAX_SPRITES: usize = 9000;
 /// Sheet images loaded per frame, so panning into new areas does not stall the UI.
 const TEXTURE_LOADS_PER_FRAME: usize = 2;
 /// Area ids listed in the area brush palette, as many as the game's own maps use.
@@ -268,10 +266,12 @@ pub struct MapTab<'a> {
     pub sheet_textures: &'a mut HashMap<String, TextureHandle>,
     pub load_sheet: &'a dyn Fn(&str) -> Option<image::RgbaImage>,
     pub monsters: &'a dyn Fn() -> Vec<String>,
+    /// Sprites drawn per frame before the canvas asks the user to zoom in. 0 has no limit.
+    pub max_sprites: usize,
 }
 
 impl Sas1State {
-    pub fn show_map(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub fn show_map(&mut self, ui: &mut Ui, ctx: &egui::Context, max_sprites: usize) {
         let Some(root) = self.root.clone() else {
             ui.label("Set the Salt and Sanctuary game folder to edit the map.");
             return;
@@ -292,6 +292,7 @@ impl Sas1State {
                     .map(|monster| monster.name.clone())
                     .collect()
             },
+            max_sprites,
         }
         .show(
             ui,
@@ -1623,8 +1624,8 @@ impl MapTab<'_> {
                 hint_rect.left_bottom() + vec2(0.0, 4.0),
                 false,
                 format!(
-                    "{} sprites in view, showing the front {MAX_SPRITES}. Zoom in or hide layers to see all.",
-                    drawn.0
+                    "{} sprites in view, showing the front {}. Zoom in, hide layers or raise the limit in Settings -> Configure -> Display.",
+                    drawn.0, self.max_sprites
                 ),
                 Color32::YELLOW,
                 badge_width,
@@ -1913,9 +1914,13 @@ impl MapTab<'_> {
             }
         }
         let total = visible.len();
-        let truncated = total > MAX_SPRITES;
+        let hidden = match self.max_sprites {
+            0 => 0,
+            limit => total.saturating_sub(limit),
+        };
+        let truncated = hidden > 0;
         // Keep the front sprites, so the shown view is never the part left out.
-        visible.drain(..total.saturating_sub(MAX_SPRITES));
+        visible.drain(..hidden);
 
         // Load a few missing sheet images per frame.
         let mut loads = 0;

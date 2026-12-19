@@ -4601,7 +4601,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::Spells => crate::tabs::spells::show(self, ui),
                     Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                     Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
-                    Tab::Map => self.sas1.show_map(ui, &sas1_ctx),
+                    Tab::Map => self.sas1.show_map(ui, &sas1_ctx, self.config.map_max_sprites),
                     Tab::CreedItems => creed_items::show(self, ui),
                     Tab::Helpers => helpers::show(self, ui),
                     Tab::Globals => globals::show(self, ui),

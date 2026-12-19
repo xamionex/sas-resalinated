@@ -57,6 +57,10 @@ pub struct ResalinatedConfig {
     #[serde(default = "default_true")]
     pub use_dropdown_tabs: bool,
 
+    /// Most sprites the map canvas draws at once. 0 draws all of them.
+    #[serde(default = "default_map_max_sprites")]
+    pub map_max_sprites: usize,
+
     /// Font size of the grid category headers (e.g. "Weapon - Greatsword").
     #[serde(default = "default_category_font_size")]
     pub category_font_size: f32,
@@ -171,6 +175,7 @@ impl Default for ResalinatedConfig {
             sidebar_font_size: default_sidebar_font_size(),
             tabs_font_size: default_tabs_font_size(),
             use_dropdown_tabs: true,
+            map_max_sprites: default_map_max_sprites(),
             category_font_size: default_category_font_size(),
             drag_value_sensitivity: default_drag_sensitivity(),
             dummy_drag_value: 0.0,
@@ -209,6 +214,9 @@ pub fn default_sidebar_font_size() -> f32 {
 }
 pub fn default_tabs_font_size() -> f32 {
     14.0
+}
+pub fn default_map_max_sprites() -> usize {
+    25_000
 }
 pub fn default_category_font_size() -> f32 {
     13.0
@@ -549,6 +557,13 @@ mod tests {
         assert!(json.contains("\"use_dropdown_tabs\":false"));
         let parsed: ResalinatedConfig = serde_json::from_str(&json).unwrap();
         assert!(!parsed.use_dropdown_tabs);
+    }
+
+    #[test]
+    fn map_max_sprites_defaults_for_old_configs() {
+        let config: ResalinatedConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.map_max_sprites, 25_000);
+        assert_eq!(ResalinatedConfig::default().map_max_sprites, 25_000);
     }
 
     #[test]

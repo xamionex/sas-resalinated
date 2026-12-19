@@ -115,6 +115,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .map(|monster| monster.name.clone())
                 .collect()
         },
+        max_sprites: app.config.map_max_sprites,
     }
     .show(
         ui,
