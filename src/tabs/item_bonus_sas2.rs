@@ -2,10 +2,29 @@
 
 use crate::affix_names_sas2::{BONUS_GROUPS, bonus};
 use crate::boost_expression::check_expression;
+use crate::tabs::bonus_value::{Variable, formula_help, value_field};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::sidecars::{AffixDef, ItemExt, ItemExtFile};
+
+/// The keywords of `BOOST_KEYWORDS` with what they hold.
+const VARIABLES: [Variable; 14] = [
+    ("lvl", "Character level"),
+    ("str", "Strength"),
+    ("dex", "Dexterity"),
+    ("vit", "Vitality"),
+    ("will", "Will"),
+    ("end", "Endurance"),
+    ("mag", "Arcana"),
+    ("wis", "Conviction"),
+    ("luck", "Luck"),
+    ("hp", "Current health"),
+    ("mp", "Current focus"),
+    ("sp", "Current stamina"),
+    ("gold", "Silver held"),
+    ("salt", "Salt held"),
+];
 
 /// Item types whose bonuses count while worn: armor, weapons, ranged weapons and charms (talismans and artifacts).
 pub fn supports(item_type: i32) -> bool {
@@ -42,22 +61,21 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     }
     let mut ext = file.items.get(item).cloned().unwrap_or_default();
     let before = ext.clone();
-    let title = egui::RichText::new("Bonus").strong();
-    let title = if ext.affixes.is_empty() {
-        title
-    } else {
-        title.color(CHANGED_COLOR)
+    let title = match ext.affixes.len() {
+        0 => "Bonus".to_string(),
+        count => format!("Bonus ({count} set)"),
     };
     egui::CollapsingHeader::new(title)
         .id_salt("sas2_item_bonus")
         .show(ui, |ui| {
-            ui.label("Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Formulas such as lvl * 2 work too.");
+            ui.label("Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Press Formula to make a value depend on the character.");
+            formula_help(ui, "sas2_formula_help", &VARIABLES);
             for (title, rows) in BONUS_GROUPS {
                 ui.label(egui::RichText::new(title).underline());
                 egui::Grid::new(("sas2_item_bonus", title))
                     .num_columns(2)
                     .show(ui, |ui| {
-                        for &(eid, label, _) in rows {
+                        for &(eid, label, fraction) in rows {
                             let current = ext.affixes.iter().find(|affix| affix.eid == eid);
                             let mut value = current.map(|a| a.value.clone()).unwrap_or_default();
                             if current.is_some() {
@@ -65,7 +83,8 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
                             } else {
                                 ui.label(label);
                             }
-                            if value_field(ui, &mut value) {
+                            let speed = if fraction { 0.01 } else { 1.0 };
+                            if value_field(ui, (item, eid), &mut value, speed, Some(""), check_expression, &VARIABLES) {
                                 set_bonus(&mut ext, eid, &value);
                             }
                             ui.end_row();
@@ -82,27 +101,6 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     } else {
         file.items.insert(item.to_string(), ext);
     }
-}
-
-/// True when the text changed.
-fn value_field(ui: &mut Ui, value: &mut String) -> bool {
-    ui.horizontal(|ui| {
-        let changed = ui
-            .add(
-                egui::TextEdit::singleline(value)
-                    .hint_text("none")
-                    .desired_width(160.0),
-            )
-            .changed();
-        if !value.trim().is_empty()
-            && let Err(error) = check_expression(value)
-        {
-            ui.colored_label(egui::Color32::LIGHT_RED, "invalid")
-                .on_hover_text(error);
-        }
-        changed
-    })
-    .inner
 }
 
 /// Affixes from an imported or hand written file that the loader ignores.
@@ -127,6 +125,12 @@ fn show_unsupported(ui: &mut Ui, ext: &mut ItemExt) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_lists_exactly_the_loader_keywords() {
+        let names: Vec<&str> = VARIABLES.iter().map(|variable| variable.0).collect();
+        assert_eq!(names, crate::boost_expression::BOOST_KEYWORDS);
+    }
 
     #[test]
     fn bonuses_are_updated_removed_and_follow_a_rename() {

@@ -2,6 +2,7 @@
 //!
 //! These are friendlier views of the item's affixes and action effect in item_ext.json, which SaS1Resalter applies.
 
+use crate::tabs::bonus_value::{Variable, formula_help, value_field};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
@@ -45,6 +46,27 @@ pub fn set_custom_shots(ctx: &egui::Context, names: Vec<String>) {
 
 /// Heading and the (affix, label) rows under it.
 type BonusGroup = (&'static str, &'static [(&'static str, &'static str)]);
+
+/// What SaS1Resalter provides to item affix formulas.
+const VARIABLES: [Variable; 17] = [
+    ("lvl", "Character level"),
+    ("str", "Strength"),
+    ("end", "Endurance"),
+    ("dex", "Dexterity"),
+    ("will", "Willpower"),
+    ("mag", "Magic"),
+    ("wis", "Wisdom"),
+    ("vit", "Vitality, 0 without custom stats"),
+    ("luck", "Luck, 0 without custom stats"),
+    ("hp", "Current health"),
+    ("xhp", "Max health"),
+    ("mp", "Current focus"),
+    ("sp", "Current stamina"),
+    ("gold", "Gold held"),
+    ("salt", "Salt held"),
+    ("scalem", "Magic scaling"),
+    ("scalew", "Wisdom scaling"),
+];
 
 const BONUS_GROUPS: [BonusGroup; 3] = [
     (
@@ -111,39 +133,21 @@ fn remove_affix(ext: &mut ItemExt, eid: &str) {
     ext.affixes.retain(|affix| affix.eid != eid);
 }
 
-fn value_field(ui: &mut Ui, value: &mut String) -> egui::Response {
-    let response = ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text("none")
-            .desired_width(220.0),
-    );
-    if !value.trim().is_empty()
-        && let Err(error) = super::item_ext::expression_status(value)
-    {
-        ui.colored_label(egui::Color32::LIGHT_RED, "invalid")
-            .on_hover_text(error);
-    }
-    response
-}
-
-fn header(title: &str, modified: bool) -> egui::CollapsingHeader {
-    let title = egui::RichText::new(title).strong();
-    egui::CollapsingHeader::new(if modified {
-        title.color(CHANGED_COLOR)
-    } else {
-        title
-    })
-}
-
-fn show_bonus(ui: &mut Ui, ext: &mut ItemExt) {
-    let modified = BONUS_GROUPS
+fn show_bonus(ui: &mut Ui, ext: &mut ItemExt, item: &str) {
+    let count = BONUS_GROUPS
         .iter()
         .flat_map(|(_, rows)| rows.iter())
-        .any(|(eid, _)| affix(ext, eid).is_some());
-    header("Bonus", modified)
+        .filter(|(eid, _)| affix(ext, eid).is_some())
+        .count();
+    let title = match count {
+        0 => "Bonus".to_string(),
+        count => format!("Bonus ({count} set)"),
+    };
+    egui::CollapsingHeader::new(title)
         .id_salt("sas1_item_bonus")
         .show(ui, |ui| {
-            ui.label("Percentages are fractions, so 0.25 is +25%. Formulas such as gold > lvl * 2000 ? 0.35 : 0 work too.");
+            ui.label("Percentages are fractions, so 0.25 is +25%. Press Formula to make a value depend on the character.");
+            formula_help(ui, "sas1_formula_help", &VARIABLES);
             for (title, rows) in BONUS_GROUPS {
                 ui.label(egui::RichText::new(title).underline());
                 egui::Grid::new(("sas1_item_bonus", title))
@@ -158,15 +162,14 @@ fn show_bonus(ui: &mut Ui, ext: &mut ItemExt) {
                             } else {
                                 ui.label(*label);
                             }
-                            ui.horizontal(|ui| {
-                                if value_field(ui, &mut value).changed() {
-                                    if value.is_empty() {
-                                        remove_affix(ext, eid);
-                                    } else {
-                                        set_affix(ext, eid, &value, &property);
-                                    }
+                            let speed = if eid.starts_with("ADD_") { 1.0 } else { 0.01 };
+                            if value_field(ui, (item, *eid), &mut value, speed, Some(""), super::item_ext::expression_status, &VARIABLES) {
+                                if value.is_empty() {
+                                    remove_affix(ext, eid);
+                                } else {
+                                    set_affix(ext, eid, &value, &property);
                                 }
-                            });
+                            }
                             ui.end_row();
                         }
                     });
@@ -208,7 +211,7 @@ fn shot_field(ui: &mut Ui, current: &str) -> Option<String> {
     changed.then_some(name)
 }
 
-fn show_weapon_shot(ui: &mut Ui, ext: &mut ItemExt, weapon_type: i32) {
+fn show_weapon_shot(ui: &mut Ui, ext: &mut ItemExt, item: &str, weapon_type: i32) {
     let eid = if weapon_type == GUNBLADE {
         GUNBLADE_OVERRIDE
     } else {
@@ -239,7 +242,9 @@ fn show_weapon_shot(ui: &mut Ui, ext: &mut ItemExt, weapon_type: i32) {
     if let Some(mut kept) = pierce {
         ui.horizontal(|ui| {
             ui.label("Damage kept per extra target");
-            if value_field(ui, &mut kept).changed() && !kept.is_empty() {
+            if value_field(ui, (item, ARROW_PIERCE), &mut kept, 0.01, Some("1"), super::item_ext::expression_status, &VARIABLES)
+                && !kept.is_empty()
+            {
                 set_affix(ext, ARROW_PIERCE, &kept, "0");
             }
         });
@@ -267,12 +272,12 @@ pub fn show(ui: &mut Ui, def: &LootDef, ext: &mut ItemExt) {
     match def.category {
         loot_names::CATEGORY_WEAPON => {
             if [BOW, CROSSBOW, FLINTLOCK, GUNBLADE].contains(&def.loot_type) {
-                show_weapon_shot(ui, ext, def.loot_type);
+                show_weapon_shot(ui, ext, &def.name, def.loot_type);
             }
-            show_bonus(ui, ext);
+            show_bonus(ui, ext, &def.name);
         }
         loot_names::CATEGORY_SHIELD | loot_names::CATEGORY_ARMOR | loot_names::CATEGORY_RING => {
-            show_bonus(ui, ext);
+            show_bonus(ui, ext, &def.name);
         }
         loot_names::CATEGORY_CONSUMABLE => show_consumable_shot(ui, ext),
         _ => {}

@@ -270,6 +270,8 @@ damage, duration, buildup and threshold.
 Both Items tabs have a Bonus section stored in `item_ext.json`. In SaS2 it covers passive pool,
 damage, defense, recovery and loot bonuses of armor, weapons, ranged weapons, talismans and
 artifacts.
+Each value is a number until its Formula button switches it to an expression, and Formula help
+lists the variables.
 
 Salt and Sanctuary only: Map, Creed Items and Hit Table.
 
