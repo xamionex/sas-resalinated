@@ -124,6 +124,10 @@ fn show_shot(ui: &mut Ui, ext: &mut ItemExt, hint: &str) {
 pub fn show_bonus_groups(ui: &mut Ui, ext: &mut ItemExt, key: &str, timed: bool) {
     ui.label("Press Formula to make a value depend on the character.");
     formula_help(ui, "sas2_formula_help", &VARIABLES);
+    // Timed bonuses of consumables need a duration per value, which the variation row does not have.
+    if !timed {
+        crate::tabs::item_bonus::show_variation(ui, ext, key, check_expression, &VARIABLES);
+    }
     for (title, rows) in BONUS_GROUPS {
         ui.label(egui::RichText::new(title).underline());
         show_rows(ui, ext, key, timed, title, rows);
@@ -263,7 +267,9 @@ fn show_rows(ui: &mut Ui, ext: &mut ItemExt, item: &str, timed: bool, title: &st
 /// Affixes from an imported or hand written file that the loader ignores.
 fn show_unsupported(ui: &mut Ui, ext: &mut ItemExt) {
     let mut removed = None;
-    for affix in ext.affixes.iter().filter(|affix| bonus(&affix.eid).is_none()) {
+    for affix in ext.affixes.iter().filter(|affix| {
+        bonus(&affix.eid).is_none() && !crate::tabs::item_bonus::VARIATION_IDS.contains(&affix.eid.as_str())
+    }) {
         ui.horizontal(|ui| {
             ui.colored_label(
                 egui::Color32::LIGHT_RED,

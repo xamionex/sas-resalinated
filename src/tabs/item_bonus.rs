@@ -133,6 +133,75 @@ fn remove_affix(ext: &mut ItemExt, eid: &str) {
     ext.affixes.retain(|affix| affix.eid != eid);
 }
 
+/// Percent limits up and down, then flat ones.
+pub(crate) const VARIATION_IDS: [&str; 4] = [
+    "MULT_DAM_VAR_PLUS",
+    "MULT_DAM_VAR_MINUS",
+    "ADD_DAM_VAR_PLUS",
+    "ADD_DAM_VAR_MINUS",
+];
+
+/// The damage variation row. Both limits take a number or a formula of their own.
+pub(crate) fn show_variation(
+    ui: &mut Ui,
+    ext: &mut ItemExt,
+    key: &str,
+    check: fn(&str) -> Result<f64, String>,
+    variables: &[super::bonus_value::Variable],
+) {
+    let set = |ext: &ItemExt, ids: &[&str]| ids.iter().any(|eid| affix(ext, eid).is_some());
+    let mode_id = egui::Id::new(("damage_variation_flat", key));
+    let flat = if set(ext, &VARIATION_IDS[..2]) {
+        false
+    } else {
+        set(ext, &VARIATION_IDS[2..]) || ui.data(|data| data.get_temp(mode_id)).unwrap_or(true)
+    };
+    ui.label(egui::RichText::new("Variation").underline())
+        .on_hover_text("Each hit rolls evenly between the two limits. Percentages are fractions, so 0.25 is 25%. Limits from several items add up.");
+    ui.horizontal(|ui| {
+        if set(ext, &VARIATION_IDS) {
+            ui.colored_label(CHANGED_COLOR, "Damage");
+        } else {
+            ui.label("Damage");
+        }
+        let mut chosen = flat;
+        egui::ComboBox::from_id_salt(("damage_variation_mode", key))
+            .width(70.0)
+            .selected_text(if flat { "flat" } else { "percent" })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, true, "flat");
+                ui.selectable_value(&mut chosen, false, "percent");
+            });
+        let (ids, speed) = if flat {
+            (&VARIATION_IDS[2..], 1.0)
+        } else {
+            (&VARIATION_IDS[..2], 0.01)
+        };
+        for (sign, eid) in ["+", "-"].into_iter().zip(ids) {
+            ui.label(sign);
+            let mut value = affix(ext, eid).map(|a| a.value.clone()).unwrap_or_default();
+            if value_field(ui, (key, *eid), &mut value, speed, Some(""), check, variables) {
+                if value.is_empty() {
+                    remove_affix(ext, eid);
+                } else {
+                    set_affix(ext, eid, &value, "0");
+                }
+            }
+        }
+        if chosen != flat {
+            ui.data_mut(|data| data.insert_temp(mode_id, chosen));
+            // The values move over to the other kind.
+            let other = if chosen { &VARIATION_IDS[2..] } else { &VARIATION_IDS[..2] };
+            for (from, to) in ids.iter().zip(other) {
+                if let Some(value) = affix(ext, from).map(|a| a.value.clone()) {
+                    remove_affix(ext, from);
+                    set_affix(ext, to, &value, "0");
+                }
+            }
+        }
+    });
+}
+
 fn show_bonus(ui: &mut Ui, ext: &mut ItemExt, item: &str) {
     let count = BONUS_GROUPS
         .iter()
@@ -148,6 +217,7 @@ fn show_bonus(ui: &mut Ui, ext: &mut ItemExt, item: &str) {
         .show(ui, |ui| {
             ui.label("Percentages are fractions, so 0.25 is +25%. Press Formula to make a value depend on the character.");
             formula_help(ui, "sas1_formula_help", &VARIABLES);
+            show_variation(ui, ext, item, super::item_ext::expression_status, &VARIABLES);
             for (title, rows) in BONUS_GROUPS {
                 ui.label(egui::RichText::new(title).underline());
                 egui::Grid::new(("sas1_item_bonus", title))
