@@ -231,13 +231,14 @@ background edits stay independent in game.
 
 ### Salt and Sacrifice max rank
 
-SaS2 uses the same file name and schema in `BepInEx/config/amione.SaS2Resalter/`, but only
-`max_level` (1 to 99) of stat nodes, types 0 to 8, is used. `affixes` are ignored. Keys are the
+SaS2 uses the same file name and schema in `BepInEx/config/amione.SaS2Resalter/`. `max_level`
+(1 to 99) is used for stat nodes, types 0 to 8, and `affixes` give bonuses per rank. Keys are the
 node name or `name@index`. Set it in the Skill Tree inspector under max rank. SaS2Resalter
 replaces the limit of 5 in `SkillTree.GetCanUnlock` and adjusts the rank pips; nodes without an
 entry keep the game's behavior.
 
-A node whose value is above 1 gives that value once, so extra ranks add nothing to it. Ranks are
+A node whose value is above 1 gives that value once in the game. With a `max_level` entry every
+rank adds it. Ranks are
 stored in the save as the game's own integers: without the mod, a save with a higher rank still
 loads, keeps the stat points and can refund them, but cannot add ranks past 5.
 
@@ -847,12 +848,24 @@ Preset and Apply plumbing uses a shared ordered registry: later enabled presets 
 empty objects remove earlier entries, disabled presets are excluded, stale deployed files are
 removed, and sidecars without a dedicated editor are round-tripped through presets unchanged.
 
-## randomizer.json (schema version 1, SaS1)
+## randomizer.json (schema version 1)
 
 `{"schema_version":1,"seed":0,"items":false,"enemies":false,"bosses":false,"keep_tiers":true}`.
 A preset only carries the file when one of the three toggles is on. The loader does not use it:
 Apply shuffles the deployed preset map, or the game map, and writes the result under the loader
 override root. When several enabled presets carry the file, the later one wins.
+
+### Salt and Sacrifice
+
+Only `seed` and `items` are used. Apply shuffles the `drop` lines of map entities that also have a
+`flag` line, over all maps in name order, and writes the changed maps to `Map/data/*.zax` in the
+loader folder. Entities that share a flag get the same items. Key items, tools and names that are not
+items stay.
+
+Custom maps are part of the preset assets, in `assets/Map/data/<name>.zax`. The last enabled preset
+with a map wins, and the randomizer shuffles the custom map. `applied_maps.json` in the loader folder
+lists the maps Apply wrote, so the next Apply can remove them. Apply stops with an error when a map it
+wants to write already has an override that is not on that list.
 
 ## Template presets (SaS1)
 

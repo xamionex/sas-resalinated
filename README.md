@@ -215,9 +215,11 @@ Adv. Stats Only tree (marked work in progress there).
 
 ### Salt and Sacrifice
 
-There is no randomizer for Salt and Sacrifice. The SaS2 feature audit found no safe counterpart:
-the map parser reads only the entity layer and cannot write a map back, and the loader has no
-fallback if a replaced map fails to load.
+Preset Info has custom maps and an item randomizer. **Custom maps** replaces single game maps with
+your own `.zax` files or with the maps of another preset. **Randomizer** shuffles the items of one
+time pickups between all maps from a seed. Keys, tomes and traversal tools stay in place, and the
+number of each item in the world is unchanged. Enemies and bosses are not randomized. Both are
+written on Apply, and everyone online needs the same preset. There is no map editor for this game.
 
 ## Presets
 
@@ -278,7 +280,8 @@ Salt and Sanctuary only: Map, Creed Items and Hit Table.
 Scaling & Upgrades is in both games. Both edit letter scaling thresholds, with each game's own vanilla
 values, saved in `rules/letterscaling.json`. In SaS2 it also binds spell scripts to
 consumables. It edits upgrade material groups saved in
-`rules/lootupgrades.json`. SaS2 groups set the material and count for each level from +0 to +10.
+`rules/lootupgrades.json`. SaS2 groups set the material and count for each level from +0 to +10,
+and Add level lets their items go higher.
 
 Both Character Classes editors load the deployed `rules/charclass.json` override when a game
 folder is opened, and the loads clear when the preset is loaded. Custom classes are appended
