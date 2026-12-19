@@ -16,6 +16,7 @@ pub mod character_sheet;
 pub mod charm_boost;
 pub mod config;
 pub mod custom_map;
+pub mod custom_map_sas2;
 pub mod desalinated_import;
 pub mod globals;
 pub mod hit_table_defaults;

@@ -58,6 +58,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         crate::tabs::randomizer::show(&mut app.randomizer, false, ui);
         ui.separator();
     } else if app.active_game == Some(sas_parser::Game::Sas2) {
+        crate::tabs::custom_maps_sas2::show(app, ui);
         crate::tabs::randomizer::show(&mut app.randomizer, true, ui);
         ui.separator();
     }

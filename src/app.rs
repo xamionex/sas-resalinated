@@ -375,6 +375,7 @@ pub struct ResalinatedApp {
     pub creed_ui: crate::tabs::creed_items::CreedUi,
     /// Seed and toggles of the SaS1 randomizer for the edited preset.
     pub randomizer: crate::randomizer::RandomizerSettings,
+    pub custom_maps_ui: crate::tabs::custom_maps_sas2::CustomMapsUi,
     pub templates_ui: crate::tabs::templates::TemplatesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
     pub creed_items: sas_parser::sidecars::CreedItemsFile,
@@ -556,6 +557,7 @@ impl ResalinatedApp {
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
             creed_ui: Default::default(),
             randomizer: Default::default(),
+            custom_maps_ui: Default::default(),
             templates_ui: Default::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
             creed_items: sas_parser::sidecars::CreedItemsFile::default(),
@@ -2046,8 +2048,8 @@ impl ResalinatedApp {
         Ok(())
     }
 
-    /// Write or clear the randomized Salt and Sacrifice maps of the enabled presets.
-    fn apply_sas2_randomizer(&self) -> Result<(), String> {
+    /// Write or clear the custom and randomized Salt and Sacrifice maps of the enabled presets.
+    fn apply_sas2_maps(&self) -> Result<(), String> {
         let (Some(root), Some(loot)) = (&self.game_path, &self.vanilla_catalog) else {
             return Ok(());
         };
@@ -2056,11 +2058,12 @@ impl ResalinatedApp {
             .get(crate::randomizer::RANDOMIZER_FILE)
             .map(crate::randomizer::RandomizerSettings::from_value)
             .transpose()?;
-        crate::randomizer_sas2::write_randomized_maps(
+        crate::randomizer_sas2::write_maps(
             root,
             &crate::assets::config_root(root),
             loot,
             settings.as_ref(),
+            &crate::custom_map_sas2::deployed_maps(&self.preset_manager),
         )
     }
 
@@ -3919,8 +3922,8 @@ impl ResalinatedApp {
         // Merge binary assets (textures, master.zcm, char defs, custom icons) into the config.
         self.merge_assets_to_config();
 
-        if let Err(error) = self.apply_sas2_randomizer() {
-            self.error_message = Some(format!("Failed to randomize: {error}"));
+        if let Err(error) = self.apply_sas2_maps() {
+            self.error_message = Some(format!("Failed to write maps: {error}"));
         }
     }
 

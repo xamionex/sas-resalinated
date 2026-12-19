@@ -6,18 +6,16 @@
 //! - Keys, tomes and traversal tools stay, because they open the way forward.
 //! - A pickup that several maps or entities share by its flag gets the same item everywhere.
 
+use crate::custom_map_sas2::{MAP_DIR, map_names};
 use crate::randomizer::{RandomizerSettings, Rng};
 use sas_parser::loot_catalog::LootCatalog;
 use sas_parser::map::MapData;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Where the game and the loader keep maps, below their root.
-const MAP_DIR: &str = "Map/data";
-
-/// Names of the maps written by the randomizer, so a map from elsewhere is never replaced or removed.
-const WRITTEN_FILE: &str = "randomized_maps.json";
+/// Names of the maps written by Apply, so a map from elsewhere is never replaced or removed.
+const WRITTEN_FILE: &str = "applied_maps.json";
 
 const TYPE_CONSUMABLE: i32 = 3;
 const SUBTYPE_TOOL: i32 = 2;
@@ -77,60 +75,73 @@ pub fn shuffle_items(maps: &mut [MapData], loot: &LootCatalog, seed: u32) {
     }
 }
 
-/// Write the shuffled maps below the loader folder, or remove earlier ones when the randomizer is off.
-pub fn write_randomized_maps(
+/// Remove the maps of an earlier Apply. Maps from elsewhere stay.
+fn remove_written(written_path: &Path, output_dir: &Path) -> Result<(), String> {
+    let Ok(data) = fs::read(written_path) else {
+        return Ok(());
+    };
+    let names: Vec<String> = serde_json::from_slice(&data)
+        .map_err(|error| format!("{}: {error}", written_path.display()))?;
+    for name in names.iter().filter(|name| !name.contains(['/', '\\'])) {
+        let path = output_dir.join(name);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    fs::remove_file(written_path).map_err(|error| error.to_string())
+}
+
+/// Write the custom maps below the loader folder, shuffled together with the game maps when the randomizer is on. Maps of an earlier Apply are removed first.
+pub fn write_maps(
     game_root: &Path,
     loader_root: &Path,
     loot: &LootCatalog,
     settings: Option<&RandomizerSettings>,
+    custom: &BTreeMap<String, PathBuf>,
 ) -> Result<(), String> {
     let written_path = loader_root.join(WRITTEN_FILE);
     let output_dir = loader_root.join(MAP_DIR);
-    if let Ok(data) = fs::read(&written_path) {
-        let names: Vec<String> = serde_json::from_slice(&data)
-            .map_err(|error| format!("{}: {error}", written_path.display()))?;
-        for name in names.iter().filter(|name| !name.contains(['/', '\\'])) {
-            let path = output_dir.join(name);
-            if path.exists() {
-                fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            }
-        }
-        fs::remove_file(&written_path).map_err(|error| error.to_string())?;
-    }
-    let Some(settings) = settings.filter(|settings| settings.items) else {
+    remove_written(&written_path, &output_dir)?;
+    let settings = settings.filter(|settings| settings.items);
+    if settings.is_none() && custom.is_empty() {
         return Ok(());
-    };
+    }
 
     let (master, flag_defs) = crate::catalog::load_texture_catalog(game_root)?;
     let input_dir = game_root.join(MAP_DIR);
-    let mut names: Vec<String> = fs::read_dir(&input_dir)
-        .map_err(|error| format!("{}: {error}", input_dir.display()))?
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".zax"))
-        .collect();
-    // The folder order differs between machines, and the result has to be the same for everyone online.
+    let mut names: Vec<String> = custom.keys().cloned().collect();
+    if settings.is_some() {
+        names.extend(map_names(&input_dir));
+    }
+    // The order is part of the shuffle, and the result has to be the same for everyone online.
     names.sort();
+    names.dedup();
     let mut maps = Vec::new();
     for name in &names {
         if output_dir.join(name).exists() {
             return Err(format!("{name} already has an override in {}, remove it first", output_dir.display()));
         }
-        let data = fs::read(input_dir.join(name)).map_err(|error| format!("{name}: {error}"))?;
+        let path = custom.get(name).cloned().unwrap_or_else(|| input_dir.join(name));
+        let data = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         maps.push(
-            MapData::load_from_bytes(&data, &master, &flag_defs).map_err(|error| format!("{name}: {error}"))?,
+            MapData::load_from_bytes(&data, &master, &flag_defs)
+                .map_err(|error| format!("{}: {error}", path.display()))?,
         );
     }
     let before: Vec<Vec<String>> = maps.iter().map(entity_texts).collect();
-    shuffle_items(&mut maps, loot, settings.seed);
+    if let Some(settings) = settings {
+        shuffle_items(&mut maps, loot, settings.seed);
+    }
 
     fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
-    let changed: Vec<usize> = (0..maps.len()).filter(|&i| entity_texts(&maps[i]) != before[i]).collect();
-    let changed_names: Vec<&String> = changed.iter().map(|&i| &names[i]).collect();
-    let list = serde_json::to_vec_pretty(&changed_names).map_err(|error| error.to_string())?;
+    let written: Vec<usize> = (0..maps.len())
+        .filter(|&i| custom.contains_key(&names[i]) || entity_texts(&maps[i]) != before[i])
+        .collect();
+    let written_names: Vec<&String> = written.iter().map(|&i| &names[i]).collect();
+    let list = serde_json::to_vec_pretty(&written_names).map_err(|error| error.to_string())?;
     // Written first, so a failure below still lets the next Apply clean up.
     fs::write(&written_path, list).map_err(|error| error.to_string())?;
-    for index in changed {
+    for index in written {
         let bytes = maps[index].to_bytes().map_err(|error| format!("{}: {error}", names[index]))?;
         let path = output_dir.join(&names[index]);
         fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;

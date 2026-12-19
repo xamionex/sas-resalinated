@@ -1651,7 +1651,7 @@ fn show_max_rank(ui: &mut Ui, ext: &mut SkillTreeExtFile, node: &SkillNode, key:
         let mut set = current.is_some();
         let toggled = ui
             .checkbox(&mut set, "override")
-            .on_hover_text("The game allows 5 ranks. Ranks above value 1 per rank only add stats when the node value is 1 or less.")
+            .on_hover_text("The game allows 5 ranks. With this set, every rank of a node with a value above 1 adds that value. Without it such a node only counts once.")
             .changed();
         let mut rank = current.unwrap_or(5);
         let dragged = set

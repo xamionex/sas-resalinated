@@ -4,6 +4,7 @@ pub mod artifacts;
 pub mod character_sheet;
 pub mod consumable_scripts;
 pub mod creed_items;
+pub mod custom_maps_sas2;
 pub mod globals;
 pub mod hazeburnt_spawns;
 pub mod helpers;
