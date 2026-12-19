@@ -1,6 +1,6 @@
 //! Bonus section of the SaS2 Items tab, stored as affixes in item_ext.json.
 
-use crate::affix_names_sas2::{BONUS_GROUPS, bonus};
+use crate::affix_names_sas2::{BONUS_GROUPS, Bonus, TRIGGER_GROUPS, bonus};
 use crate::boost_expression::check_expression;
 use crate::tabs::bonus_value::{Variable, formula_help, value_field};
 use crate::tabs::utils::CHANGED_COLOR;
@@ -68,28 +68,25 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     egui::CollapsingHeader::new(title)
         .id_salt("sas2_item_bonus")
         .show(ui, |ui| {
-            ui.label("Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Press Formula to make a value depend on the character.");
+            ui.label("Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Event bonuses such as On kill go to whoever wears the item. Press Formula to make a value depend on the character.");
             formula_help(ui, "sas2_formula_help", &VARIABLES);
             for (title, rows) in BONUS_GROUPS {
                 ui.label(egui::RichText::new(title).underline());
-                egui::Grid::new(("sas2_item_bonus", title))
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        for &(eid, label, fraction) in rows {
-                            let current = ext.affixes.iter().find(|affix| affix.eid == eid);
-                            let mut value = current.map(|a| a.value.clone()).unwrap_or_default();
-                            if current.is_some() {
-                                ui.colored_label(CHANGED_COLOR, label);
-                            } else {
-                                ui.label(label);
-                            }
-                            let speed = if fraction { 0.01 } else { 1.0 };
-                            if value_field(ui, (item, eid), &mut value, speed, Some(""), check_expression, &VARIABLES) {
-                                set_bonus(&mut ext, eid, &value);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                show_rows(ui, &mut ext, item, title, rows);
+            }
+            for (title, rows) in TRIGGER_GROUPS {
+                let count = ext
+                    .affixes
+                    .iter()
+                    .filter(|affix| rows.iter().any(|row| row.0 == affix.eid))
+                    .count();
+                let heading = match count {
+                    0 => title.to_string(),
+                    count => format!("{title} ({count} set)"),
+                };
+                egui::CollapsingHeader::new(heading)
+                    .id_salt(("sas2_item_trigger", title))
+                    .show(ui, |ui| show_rows(ui, &mut ext, item, title, rows));
             }
             show_unsupported(ui, &mut ext);
         });
@@ -101,6 +98,27 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
     } else {
         file.items.insert(item.to_string(), ext);
     }
+}
+
+fn show_rows(ui: &mut Ui, ext: &mut ItemExt, item: &str, title: &str, rows: &[Bonus]) {
+    egui::Grid::new(("sas2_item_bonus", title))
+        .num_columns(2)
+        .show(ui, |ui| {
+            for &(eid, label, fraction) in rows {
+                let current = ext.affixes.iter().find(|affix| affix.eid == eid);
+                let mut value = current.map(|a| a.value.clone()).unwrap_or_default();
+                if current.is_some() {
+                    ui.colored_label(CHANGED_COLOR, label);
+                } else {
+                    ui.label(label);
+                }
+                let speed = if fraction { 0.01 } else { 1.0 };
+                if value_field(ui, (item, eid), &mut value, speed, Some(""), check_expression, &VARIABLES) {
+                    set_bonus(ext, eid, &value);
+                }
+                ui.end_row();
+            }
+        });
 }
 
 /// Affixes from an imported or hand written file that the loader ignores.

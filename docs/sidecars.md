@@ -567,21 +567,18 @@ dedicated game hooks.
 
 ### Salt and Sacrifice
 
-SaS2Resalter reads only `affixes`, and only their `eid` and `value`. They are passive bonuses that
-count while the item is worn: armor, the melee weapon in hand, the ranged weapon, talismans and
-artifacts. The same item worn twice counts once, and bonuses add to talisman and artifact stats.
-`MULT_` and `CHANCE_` values are fractions, `ADD_` values are flat. Value keywords are limited to
-`lvl`, `str`, `dex`, `vit`, `will`, `end`, `mag`, `wis`, `luck`, `hp`, `mp`, `sp`, `gold` and `salt`.
-In online co-op both players need the same loader version and preset.
-
-| Group | Ids |
-|---|---|
-| Pools | `ADD_MAX_HP`, `ADD_MAX_MP`, `ADD_MAX_SP`, `MULT_MAX_HP`, `MULT_MAX_MP`, `MULT_MAX_SP`, `ADD_EQUIP_LOAD` |
-| Attack | `MULT_ALL_TYPE_ATK`, `MULT_MELEE_ATK_DAM`, `MULT_RANGED_ATK_DAM`, `MULT_RUNIC_ATK_DAM`, `MULT_ALCHEMY_DAM`, `MULT_ATK_SPEED`, `MULT_STAGGER_ATK`, `MULT_MELEE_ATK_REACH`, `MULT_STAM_COST` (negative is cheaper), `MULT_RAGE_GAIN`, `CHANCE_FREE_AMMO` |
-| Damage against | `MULT_DAM_VS_MAGES`, `_MINIONS`, `_UNDEAD`, `_MOBS`, `_GUARDIANS`, `_HAZEBURNT`, `_PLAYERS`. The game ignores these when the sum is a penalty. |
-| Defense | `ADD_PHYS_DEF`, `ADD_FIRE_DEF`, `ADD_COLD_DEF`, `ADD_POISON_DEF`, `ADD_LIGHT_DEF`, `ADD_DARK_DEF`, `ADD_ELEM_DEF`, `ADD_ALL_DEF`, `ADD_STAGGER_DEF` (poise), `MULT_DAM_REDUCTION` |
-| Recovery | `MULT_SP_REGEN`, `MULT_POISE_REGEN` |
-| Loot | `ADD_MORE_ITEMS`, `MULT_MORE_GOLD` (silver), `MULT_MORE_SALT`, `MULT_SILVER_SAVE`, `MULT_SALT_SAVE` |
+SaS2Resalter reads only `affixes`, and only their `eid` and `value`. Bonuses come from worn
+items: armor, the melee weapon in hand, the ranged weapon, talismans and artifacts. The same item
+worn twice counts once, and passive stat bonuses add to talisman and artifact stats. Besides the
+passive stats, pools, run speed, parry window and fall damage, it supports regeneration per
+second (`ADD_HP_REGEN`, `ADD_MP_REGEN`, `ADD_SP_REGEN`) and event bonuses ending in `_HIT`,
+`_KILL`, `_PARRY`, `_BLOCK` and `_GETHIT`: `ADD_HP_`, `ADD_MP_`, `ADD_SP_`, `ADD_SALT_` and
+`ADD_GOLD_` (silver) for each, the `ADD_*_HIT_PERCENT` shares of damage dealt, poison on the
+enemy (`ADD_POISON_BUILDUP_HIT`, `ADD_POISON_PARRY`, `_BLOCK`, `_GETHIT`), poison on yourself
+(`ADD_PLAYER_POISON_HIT`, `_KILL`, `_BLOCK`) and `MULT_THORNS_BLOCK` and `_GETHIT`. Melee and
+spell hits are not told apart, unlike Sanctuary's `_ATK` and `_SPELL` ids. Lingering damage does
+not count as a hit. In co-op every machine grants its own player, so both need the same loader
+version and preset.
 
 ## rules/charactersheet.json (schema version 1)
 
