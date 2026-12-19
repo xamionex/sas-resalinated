@@ -500,6 +500,16 @@ SaS2Resalter patches `LevelEnhance.GetLootStr` for the material. Counts are appl
 the four callers of `LevelEnhance.GetMatCount`; if any of them cannot be patched, all counts
 stay vanilla.
 
+## rules/projectiles.json (schema version 1)
+
+Changes to built in projectiles under `projectiles`, keyed by catalog id, and clones under `custom`, keyed by the name weapons select.
+An entry names its particle with `side`, `particle` and `flags`, and stores only changed values: `speed`, `gravity` (with the game's `base_gravity`), `lifetime`, `size`, `damage`, `element`, `pierce` (`pierce` or `never`), `pierce_kept`, `on_hit` and `on_expire`.
+A custom entry also has `base`, `spawn_flags`, `base_speed`, `layer` and `script_id`, which points into spell_scripts.json.
+A ranged weapon or throwable fires a custom projectile through `fields.shoots` in item_ext.json.
+
+On Salt and Sacrifice `flags` is the particle's aux value, which picks the kind of a ranged shot, the elements are physical, fire, cold, poison, light and dark, and an `effect` effect names a custom projectile.
+A projectile's Pierce or Never overrides magic_pierce.json.
+
 ## Desalinated importer
 
 Manager -> Import Desalinated Folder reads a Desalinated 3.0 or 2.1 gamedata folder and creates

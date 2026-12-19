@@ -24,7 +24,7 @@ pub mod multisel;
 pub mod picker;
 pub mod preset_info;
 pub mod projectiles;
-pub mod sas1_projectiles;
+pub mod projectile_rules;
 pub mod randomizer;
 pub mod templates;
 pub mod sheet_widgets;

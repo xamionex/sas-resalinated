@@ -4,7 +4,7 @@ use egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
 use sas_resalinated::app::ResalinatedApp;
 use sas_parser::Edition;
 use sas_resalinated::config::ResalinatedConfig;
-use sas_resalinated::tabs::sas1_projectiles;
+use sas_resalinated::tabs::projectile_rules;
 
 /// Run one frame and return every drawn text with its center.
 fn frame(ctx: &egui::Context, app: &mut ResalinatedApp, events: Vec<Event>) -> Vec<(String, Pos2)> {
@@ -14,7 +14,7 @@ fn frame(ctx: &egui::Context, app: &mut ResalinatedApp, events: Vec<Event>) -> V
         ..Default::default()
     };
     let mut output = ctx.run_ui(input, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| sas1_projectiles::show(app, ui));
+        egui::CentralPanel::default().show(ui, |ui| projectile_rules::show(app, ui));
     });
     output.textures_delta.clear();
     let mut texts = Vec::new();
@@ -38,8 +38,9 @@ fn settle(ctx: &egui::Context, app: &mut ResalinatedApp) -> Vec<(String, Pos2)> 
 fn clicking_a_projectile_opens_its_settings() {
     let ctx = egui::Context::default();
     let mut app = ResalinatedApp::with_config(ResalinatedConfig::default(), Edition::Sas1);
-    assert!(sas1_projectiles::add_custom(
-        &mut app.sas1_projectiles.file,
+    assert!(projectile_rules::add_custom(
+        &sas_resalinated::projectile_rules::SAS1,
+        &mut app.projectile_rules.file,
         "frost_bolt",
         "player:bolt",
         false,

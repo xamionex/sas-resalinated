@@ -1,6 +1,7 @@
 //! SaS2 rule sidecars: preset save and load, Apply merge and stale file removal.
 
 use crate::app::ResalinatedApp;
+use crate::projectile_rules::{self, PROJECTILES_FILE, ProjectilesFile};
 use crate::sidecars::{
     CHARACTER_SHEET_FILE, GLOBALS_FILE, ITEM_EXT_FILE, LETTER_SCALING_FILE, LOOT_UPGRADES_FILE,
     write_character_sheet, write_globals, write_item_ext, write_letter_scaling, write_loot_upgrades,
@@ -19,6 +20,11 @@ impl ResalinatedApp {
         self.save_rule_file(folder_name, CHARACTER_SHEET_FILE, &self.character_sheet)?;
         self.save_rule_file(folder_name, GLOBALS_FILE, &self.globals)?;
         self.save_rule_file(folder_name, ITEM_EXT_FILE, &self.item_ext)?;
+        self.preset_manager.save_preset_file(
+            folder_name,
+            PROJECTILES_FILE,
+            &self.projectile_rules.file.to_bytes()?,
+        )?;
         self.save_rule_file(folder_name, SKILLTREE_EXT_FILE, &self.skilltree_sas2.ext)
     }
 
@@ -31,6 +37,18 @@ impl ResalinatedApp {
         self.item_ext = self.load_rule_file(folder_name, ITEM_EXT_FILE);
         self.skilltree_sas2.ext = self.load_rule_file(folder_name, SKILLTREE_EXT_FILE);
         self.skilltree_sas2.reset_history();
+        self.projectile_rules = Default::default();
+        if let Some(data) = self
+            .preset_manager
+            .get_preset_file(folder_name, PROJECTILES_FILE)
+        {
+            match ProjectilesFile::from_bytes(&data) {
+                Ok(file) => self.projectile_rules.file = file,
+                Err(error) => {
+                    self.error_message = Some(format!("Failed to load projectiles: {error}"));
+                }
+            }
+        }
     }
 
     /// Merge the enabled presets and write the loader config. Files with no entries are removed.
@@ -103,6 +121,17 @@ impl ResalinatedApp {
             }
             Err(error) => {
                 self.error_message = Some(format!("Failed to merge item bonuses: {error}"));
+            }
+        }
+        match self.merged_projectiles() {
+            Ok(file) => {
+                if let Err(error) = projectile_rules::write(&config_dir, &file) {
+                    self.error_message = Some(format!("Failed to write projectiles: {error}"));
+                }
+                self.projectile_rules.file = file;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge projectiles: {error}"));
             }
         }
         match self.merged_skill_ranks() {

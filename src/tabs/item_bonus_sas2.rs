@@ -28,6 +28,7 @@ const VARIABLES: [Variable; 14] = [
 ];
 
 const TYPE_CONSUMABLE: i32 = 3;
+const TYPE_RANGED: i32 = 2;
 
 /// Item types with bonuses: armor, weapons, ranged weapons and charms (talismans and artifacts) while worn, consumables after use.
 pub fn supports(item_type: i32) -> bool {
@@ -79,6 +80,9 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
             });
             show_bonus_groups(ui, &mut ext, item, timed);
         });
+    if matches!(item_type, TYPE_RANGED | TYPE_CONSUMABLE) {
+        show_shot(ui, &mut ext, timed_hint(item_type));
+    }
     if ext == before {
         return;
     }
@@ -86,6 +90,33 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32) {
         file.items.remove(item);
     } else {
         file.items.insert(item.to_string(), ext);
+    }
+}
+
+fn timed_hint(item_type: i32) -> &'static str {
+    if item_type == TYPE_CONSUMABLE {
+        "Thrown items only. Fires a custom projectile from the Projectiles tab instead of the game's own."
+    } else {
+        "Fires a custom projectile from the Projectiles tab instead of the game's own."
+    }
+}
+
+fn show_shot(ui: &mut Ui, ext: &mut ItemExt, hint: &str) {
+    let current = ext
+        .fields
+        .get("shoots")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let row = ui.scope(|ui| crate::tabs::item_bonus::shot_field_with(ui, &current, &[]));
+    row.response.on_hover_text(hint);
+    let Some(name) = row.inner else {
+        return;
+    };
+    if name.is_empty() {
+        ext.fields.remove("shoots");
+    } else {
+        ext.fields.insert("shoots".to_string(), name.into());
     }
 }
 

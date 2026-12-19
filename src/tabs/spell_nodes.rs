@@ -1172,7 +1172,12 @@ fn show_inline_rows(
                 let choices = argument_choices(graph, node_id, &label).unwrap_or(&[]);
                 let reserve = if choices.is_empty() { 110.0 } else { 170.0 };
                 let width = input_width(&child, zoom, reserve);
-                let mut picked: Option<&'static str> = None;
+                let mut picked: Option<String> = None;
+                let custom = if label == "kind" && !choices.is_empty() {
+                    api::custom_projectiles()
+                } else {
+                    Vec::new()
+                };
                 let row_result = child.add_enabled_ui(!*connected, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(&label);
@@ -1188,9 +1193,10 @@ fn show_inline_rows(
                                 .selected_text("pick")
                                 .width(52.0 * zoom)
                                 .show_ui(ui, |ui| {
-                                    for choice in choices {
-                                        if ui.selectable_label(false, *choice).clicked() {
-                                            picked = Some(*choice);
+                                    let names = custom.iter().map(String::as_str);
+                                    for choice in choices.iter().copied().chain(names) {
+                                        if ui.selectable_label(false, choice).clicked() {
+                                            picked = Some(choice.to_string());
                                         }
                                     }
                                 });
@@ -3210,7 +3216,7 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
     }
     // The Projectiles tab binds a custom projectile's script, the Spells tab the selected spell's.
     let projectile = (app.active_tab == crate::tabs::Tab::Projectiles)
-        .then(|| app.sas1_projectiles.editing_script.clone())
+        .then(|| app.projectile_rules.editing_script.clone())
         .flatten();
     let is_projectile = projectile.is_some();
     let Some(spell_name) = projectile.or_else(|| app.spells_ui.selected.clone()) else {
@@ -3218,7 +3224,7 @@ pub fn show_overlay(app: &mut ResalinatedApp, ctx: &egui::Context) {
         return;
     };
     let script_id = if is_projectile {
-        app.sas1_projectiles
+        app.projectile_rules
             .file
             .custom
             .get(&spell_name)

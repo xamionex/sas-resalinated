@@ -1,7 +1,7 @@
 use super::*;
 
 /// The same file is parsed by the loader's RulesVectors checks.
-const FIXTURE: &str = include_str!("../tests/fixtures/sas1_projectiles.json");
+const FIXTURE: &str = include_str!("../tests/fixtures/projectile_rules.json");
 
 fn sample() -> ProjectilesFile {
     let mut file = ProjectilesFile::default();
@@ -139,15 +139,15 @@ fn custom_names_cannot_shadow_built_in_effects() {
 
 #[test]
 fn custom_clones_come_from_built_ins_or_other_customs() {
-    use crate::tabs::sas1_projectiles::add_custom;
+    use crate::tabs::projectile_rules::add_custom;
     let mut file = sample();
-    assert!(add_custom(&mut file, "hot_arrow", "player:arrow_flame", false));
+    assert!(add_custom(&SAS1, &mut file, "hot_arrow", "player:arrow_flame", false));
     assert_eq!(file.custom["hot_arrow"].damage, Some(2.0));
-    assert!(add_custom(&mut file, "frost_two", "frost_bolt", true));
+    assert!(add_custom(&SAS1, &mut file, "frost_two", "frost_bolt", true));
     assert_eq!(file.custom["frost_two"].speed, Some(0.5));
     assert!(file.custom["frost_two"].script_id.is_empty());
-    assert!(!add_custom(&mut file, "scythe", "enemy:scythe", false));
-    assert!(!add_custom(&mut file, "fireball", "player:arrow", false));
+    assert!(!add_custom(&SAS1, &mut file, "scythe", "enemy:scythe", false));
+    assert!(!add_custom(&SAS1, &mut file, "fireball", "player:arrow", false));
 }
 
 #[test]

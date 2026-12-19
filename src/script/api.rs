@@ -177,6 +177,22 @@ pub fn projectile_kinds() -> &'static [&'static str] {
     ]
 }
 
+static CUSTOM_PROJECTILES: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Custom projectile names of the open preset, which spawn_projectile also accepts as a kind.
+pub fn set_custom_projectiles(names: Vec<String>) {
+    if let Ok(mut custom) = CUSTOM_PROJECTILES.write() {
+        *custom = names;
+    }
+}
+
+pub fn custom_projectiles() -> Vec<String> {
+    CUSTOM_PROJECTILES
+        .read()
+        .map(|names| names.clone())
+        .unwrap_or_default()
+}
+
 /// Finite string choices for an API argument, shown by the node editor picker.
 pub fn arg_choices(function: &str, param: &str) -> Option<&'static [&'static str]> {
     match (function, param) {
@@ -193,7 +209,11 @@ pub fn bad_literal_argument(function: &str, index: usize, value: &str) -> Option
     let def = lookup(function)?;
     let param = param_names(def).get(index).copied()?;
     let choices = arg_choices(function, param)?;
-    if choices.iter().any(|choice| choice.eq_ignore_ascii_case(value)) {
+    let custom = (function, param) == ("spawn_projectile", "kind")
+        && custom_projectiles()
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(value));
+    if custom || choices.iter().any(|choice| choice.eq_ignore_ascii_case(value)) {
         None
     } else {
         Some(format!("{}: unknown {} '{}'", function, param, value))

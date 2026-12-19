@@ -256,6 +256,36 @@ fn skill_ranks_round_trip_apply_and_remove_stale_file() {
 }
 
 #[test]
+fn projectile_rules_round_trip_apply_and_remove_stale_file() {
+    let mut fixture = Fixture::new("projectiles");
+    fixture.preset("P1");
+    let arrow = crate::projectile_rules_sas2::SAS2
+        .builtin("player:arrow")
+        .unwrap();
+    let mut piercing = arrow.settings();
+    piercing.pierce = crate::projectile_rules::Pierce::Pierce;
+    fixture
+        .app
+        .projectile_rules
+        .file
+        .projectiles
+        .insert(arrow.id.into(), piercing.clone());
+    fixture.app.save_sas2_rules("P1").unwrap();
+
+    fixture.app.projectile_rules = Default::default();
+    fixture.app.load_sas2_rules("P1");
+    assert_eq!(fixture.app.projectile_rules.file.projectiles[arrow.id], piercing);
+
+    fixture.app.preset_manager.enable_preset("P1");
+    fixture.app.apply_sas2_rules();
+    assert!(fixture.config_file("rules/projectiles.json").exists());
+
+    fixture.app.preset_manager.disable_preset("P1").unwrap();
+    fixture.app.apply_sas2_rules();
+    assert!(!fixture.config_file("rules/projectiles.json").exists());
+}
+
+#[test]
 fn item_bonuses_round_trip_apply_and_remove_stale_file() {
     let mut fixture = Fixture::new("item-bonuses");
     fixture.preset("P1");

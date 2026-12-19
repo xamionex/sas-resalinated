@@ -369,7 +369,9 @@ pub struct ResalinatedApp {
     pub spells_ui: crate::tabs::spells::SpellUiState,
     pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
     /// Salt and Sanctuary projectile rules of the edited preset.
-    pub sas1_projectiles: crate::tabs::sas1_projectiles::State,
+    pub projectile_rules: crate::tabs::projectile_rules::State,
+    /// The SaS2 Projectiles tab shows the rules instead of the pierce selection.
+    pub show_projectile_rules: bool,
     pub charclasses: crate::charclass::CharacterClassesFile,
     pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
@@ -550,7 +552,8 @@ impl ResalinatedApp {
             texture_list: crate::spell_assets::TextureListFile::default(),
             spells_ui: crate::tabs::spells::SpellUiState::default(),
             spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
-            sas1_projectiles: Default::default(),
+            projectile_rules: Default::default(),
+            show_projectile_rules: false,
             charclasses: crate::charclass::CharacterClassesFile::default(),
             charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
@@ -836,7 +839,7 @@ impl ResalinatedApp {
         self.texture_list = Default::default();
         self.spells_ui = Default::default();
         self.spell_editor = Default::default();
-        self.sas1_projectiles = Default::default();
+        self.projectile_rules = Default::default();
         self.charclasses = Default::default();
         self.charclasses_sas2 = Default::default();
         self.charclasses_ui = Default::default();
@@ -1727,15 +1730,15 @@ impl ResalinatedApp {
             .join(&self.edit_folder_name)
     }
 
-    fn merged_projectiles(&self) -> Result<crate::projectiles_sas1::ProjectilesFile, String> {
-        let file = crate::projectiles_sas1::PROJECTILES_FILE;
-        let mut merged = crate::projectiles_sas1::ProjectilesFile::default();
+    pub(crate) fn merged_projectiles(&self) -> Result<crate::projectile_rules::ProjectilesFile, String> {
+        let file = crate::projectile_rules::PROJECTILES_FILE;
+        let mut merged = crate::projectile_rules::ProjectilesFile::default();
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {
                 continue;
             }
             if let Some(data) = self.preset_manager.get_preset_file(folder, file) {
-                let overlay = crate::projectiles_sas1::ProjectilesFile::from_bytes(&data)
+                let overlay = crate::projectile_rules::ProjectilesFile::from_bytes(&data)
                     .map_err(|e| format!("Invalid {file} in '{folder}': {e}"))?;
                 merged.merge(&overlay);
             }
@@ -2678,13 +2681,13 @@ impl ResalinatedApp {
             _ => Default::default(),
         };
         self.sas1.reload_skilltree(Some(skilltree_ext));
-        self.sas1_projectiles = Default::default();
+        self.projectile_rules = Default::default();
         if let Some(data) = self
             .preset_manager
-            .get_preset_file(folder_name, crate::projectiles_sas1::PROJECTILES_FILE)
+            .get_preset_file(folder_name, crate::projectile_rules::PROJECTILES_FILE)
         {
-            match crate::projectiles_sas1::ProjectilesFile::from_bytes(&data) {
-                Ok(file) => self.sas1_projectiles.file = file,
+            match crate::projectile_rules::ProjectilesFile::from_bytes(&data) {
+                Ok(file) => self.projectile_rules.file = file,
                 Err(error) => {
                     self.error_message = Some(format!("Failed to load projectiles: {error}"));
                 }
@@ -2768,10 +2771,10 @@ impl ResalinatedApp {
             crate::sidecars::CREED_ITEMS_FILE,
             &creed_bytes,
         )?;
-        let projectile_bytes = self.sas1_projectiles.file.to_bytes()?;
+        let projectile_bytes = self.projectile_rules.file.to_bytes()?;
         self.preset_manager.save_preset_file(
             folder_name,
-            crate::projectiles_sas1::PROJECTILES_FILE,
+            crate::projectile_rules::PROJECTILES_FILE,
             &projectile_bytes,
         )?;
         let letter_bytes = serde_json::to_vec_pretty(&self.letter_scaling)
@@ -3149,7 +3152,7 @@ impl ResalinatedApp {
                 self.error_message = Some(format!("Failed to write item extensions: {error}"));
                 return;
             }
-            if let Err(error) = crate::projectiles_sas1::write(&config_dir, &merged_projectiles) {
+            if let Err(error) = crate::projectile_rules::write(&config_dir, &merged_projectiles) {
                 self.error_message = Some(format!("Failed to write projectiles: {error}"));
                 return;
             }
@@ -3168,7 +3171,7 @@ impl ResalinatedApp {
         self.hit_table = merged_hit_table;
         self.character_sheet = merged_character_sheet;
         self.item_ext = merged_item_ext;
-        self.sas1_projectiles.file = merged_projectiles;
+        self.projectile_rules.file = merged_projectiles;
 
         // Texture cell metadata and pixel overrides follow the enabled-preset merge too.
         if let Some(root) = self.sas1.root.clone() {
@@ -4499,12 +4502,12 @@ impl eframe::App for ResalinatedApp {
                     Tab::PresetInfo => preset_info::show(self, ui),
                     Tab::Items => {
                         let names =
-                            crate::projectiles_sas1::custom_names(&self.sas1_projectiles.file);
+                            crate::projectile_rules::custom_names(&self.projectile_rules.file);
                         crate::tabs::item_bonus::set_custom_shots(ui.ctx(), names);
                         self.sas1.show_items(ui, &self.config, &mut self.item_ext)
                     }
                     Tab::Projectiles => {
-                        crate::tabs::sas1_projectiles::show(self, ui);
+                        crate::tabs::projectile_rules::show(self, ui);
                         crate::tabs::spell_nodes::show_overlay(self, ui.ctx());
                     }
                     Tab::Monsters => self.sas1.show_monsters(ui, &self.config),
@@ -4550,6 +4553,9 @@ impl eframe::App for ResalinatedApp {
             ui.separator();
 
             // Content
+            let custom_shots = crate::projectile_rules::custom_names(&self.projectile_rules.file);
+            crate::script::api::set_custom_projectiles(custom_shots.clone());
+            crate::tabs::item_bonus::set_custom_shots(ui.ctx(), custom_shots);
             match self.active_tab {
                 Tab::Manager => manager::show(self, ui),
                 Tab::PresetInfo => preset_info::show(self, ui),
@@ -4563,7 +4569,22 @@ impl eframe::App for ResalinatedApp {
                 Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                 Tab::Talismans => talismans::show(self, ui),
                 Tab::Artifacts => artifacts::show(self, ui),
-                Tab::Projectiles => projectiles::show(self, ui),
+                Tab::Projectiles => {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.show_projectile_rules, false, "Pierce");
+                        ui.selectable_value(
+                            &mut self.show_projectile_rules,
+                            true,
+                            "Rules and custom projectiles",
+                        );
+                    });
+                    if self.show_projectile_rules {
+                        crate::tabs::projectile_rules::show(self, ui);
+                        crate::tabs::spell_nodes::show_overlay(self, ui.ctx());
+                    } else {
+                        projectiles::show(self, ui);
+                    }
+                }
                 Tab::Helpers => helpers::show(self, ui),
                 Tab::WeaponClasses => crate::tabs::weapon_classes::show(self, ui),
                 Tab::Globals => globals::show(self, ui),
@@ -4826,15 +4847,16 @@ mod tests {
             editor_version: None,
             folder_override: true,
         };
-        let arrow = crate::projectiles_sas1::builtin("player:arrow").unwrap();
+        let arrow = crate::projectile_rules::builtin("player:arrow").unwrap();
         let mut piercing = arrow.settings();
-        piercing.pierce = crate::projectiles_sas1::Pierce::Pierce;
-        app.sas1_projectiles
+        piercing.pierce = crate::projectile_rules::Pierce::Pierce;
+        app.projectile_rules
             .file
             .projectiles
             .insert(arrow.id.into(), piercing.clone());
-        assert!(crate::tabs::sas1_projectiles::add_custom(
-            &mut app.sas1_projectiles.file,
+        assert!(crate::tabs::projectile_rules::add_custom(
+            &crate::projectile_rules::SAS1,
+            &mut app.projectile_rules.file,
             "frost_bolt",
             "player:bolt",
             false,
@@ -4855,10 +4877,10 @@ mod tests {
         assert!(presets.join("Test/spell_defs.json").exists());
         assert!(presets.join("Test/spell_scripts.json").exists());
         assert!(presets.join("Test/rules/charclass.json").exists());
-        app.sas1_projectiles = Default::default();
+        app.projectile_rules = Default::default();
         app.load_preset("Test");
-        assert_eq!(app.sas1_projectiles.file.projectiles[arrow.id], piercing);
-        assert!(app.sas1_projectiles.file.custom.contains_key("frost_bolt"));
+        assert_eq!(app.projectile_rules.file.projectiles[arrow.id], piercing);
+        assert!(app.projectile_rules.file.custom.contains_key("frost_bolt"));
 
         // A character definition in the preset assets must reach the loader on Apply.
         let char = sas_parser::sas1::char_def::Sas1CharDef {
@@ -4972,8 +4994,8 @@ mod tests {
         assert_eq!(loaded_sheets.sheets.len(), 1);
         assert_eq!(loaded_sheets.sheets[0].name, "hero");
         assert!(override_root.join("textures/hero.png").exists());
-        let written = crate::projectiles_sas1::ProjectilesFile::from_bytes(
-            &std::fs::read(override_root.join(crate::projectiles_sas1::PROJECTILES_FILE)).unwrap(),
+        let written = crate::projectile_rules::ProjectilesFile::from_bytes(
+            &std::fs::read(override_root.join(crate::projectile_rules::PROJECTILES_FILE)).unwrap(),
         )
         .unwrap();
         assert_eq!(written.projectiles["player:arrow"], piercing);

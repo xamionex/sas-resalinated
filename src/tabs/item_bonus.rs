@@ -179,6 +179,11 @@ fn show_bonus(ui: &mut Ui, ext: &mut ItemExt, item: &str) {
 
 /// A shot name with a list of the built-in effects. Returns the new name when it changed, empty for the game's own shot.
 fn shot_field(ui: &mut Ui, current: &str) -> Option<String> {
+    shot_field_with(ui, current, &SHOT_EFFECTS)
+}
+
+/// The same field for a game with its own list of built-in effects.
+pub(crate) fn shot_field_with(ui: &mut Ui, current: &str, built_in: &[&str]) -> Option<String> {
     let mut name = current.to_string();
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -200,7 +205,7 @@ fn shot_field(ui: &mut Ui, current: &str) -> Option<String> {
                 let custom: Vec<String> = ui
                     .data(|data| data.get_temp(egui::Id::new(CUSTOM_SHOTS)))
                     .unwrap_or_default();
-                for effect in SHOT_EFFECTS.into_iter().chain(custom.iter().map(String::as_str)) {
+                for effect in built_in.iter().copied().chain(custom.iter().map(String::as_str)) {
                     if ui.selectable_label(current == effect, effect).clicked() {
                         name = effect.to_string();
                         changed = true;

@@ -1,6 +1,6 @@
-//! Salt and Sanctuary projectile rules: the `rules/projectiles.json` sidecar and the table of built in projectiles.
+//! Projectile rules of both games: the `rules/projectiles.json` sidecar and the tables of built in projectiles.
 //!
-//! The game hardcodes each particle's behavior, so the table records which fields SaS1Resalter can apply to each one.
+//! The games hardcode each particle's behavior, so the tables record which fields the loader can apply to each one.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -295,6 +295,25 @@ pub struct Builtin {
     pub speed: f32,
     pub gravity: f32,
     pub icon: Icon,
+    /// Salt and Sacrifice entries have their own particle numbers and limits.
+    pub sas2: bool,
+}
+
+/// The built in projectiles and damage elements of one game.
+pub struct Catalog {
+    pub builtins: &'static [Builtin],
+    pub elements: &'static [&'static str],
+}
+
+pub const SAS1: Catalog = Catalog {
+    builtins: BUILTINS,
+    elements: &ELEMENTS,
+};
+
+impl Catalog {
+    pub fn builtin(&self, id: &str) -> Option<&'static Builtin> {
+        self.builtins.iter().find(|b| b.id == id)
+    }
 }
 
 const fn item(id: &'static str, item: &'static str, group: &'static str, particle: i32, flags: i32, speed: f32, gravity: f32) -> Builtin {
@@ -310,6 +329,7 @@ const fn item(id: &'static str, item: &'static str, group: &'static str, particl
         speed,
         gravity,
         icon: Icon::Item(item),
+        sas2: false,
     }
 }
 
@@ -327,6 +347,7 @@ const fn pot(id: &'static str, item: &'static str, particle: i32, speed: f32) ->
         speed,
         gravity: 2500.0,
         icon: Icon::Item(item),
+        sas2: false,
     }
 }
 
@@ -346,6 +367,7 @@ const fn spell(id: &'static str, item: &'static str, particle: i32, flags: Optio
         speed,
         gravity: 0.0,
         icon: Icon::Item(item),
+        sas2: false,
     }
 }
 
@@ -378,6 +400,7 @@ const fn enemy(
         speed,
         gravity,
         icon: Icon::Sprite(cell, tint),
+        sas2: false,
     }
 }
 
@@ -458,8 +481,9 @@ pub const BUILTINS: &[Builtin] = &[
     enemy("enemy:flame_trap", "Blade trap", "Bosses", 119, None, 0, 0.0, 0.0, 0, FIRE),
 ];
 
+#[cfg(test)]
 pub fn builtin(id: &str) -> Option<&'static Builtin> {
-    BUILTINS.iter().find(|b| b.id == id)
+    SAS1.builtin(id)
 }
 
 impl Builtin {
@@ -488,6 +512,9 @@ impl Builtin {
 
     /// Why a custom projectile cannot be made from this one.
     pub fn clone_blocked(&self) -> Option<&'static str> {
+        if self.sas2 {
+            return crate::projectile_rules_sas2::clone_blocked(self);
+        }
         match self.particle {
             92 | 156 | 161 | 119 | 159 => {
                 Some("it only works as part of the boss attack that creates it")
@@ -498,6 +525,9 @@ impl Builtin {
 
     /// Why the loader cannot apply a field to this projectile, or None when it can.
     pub fn blocked(&self, field: Field) -> Option<&'static str> {
+        if self.sas2 {
+            return crate::projectile_rules_sas2::blocked(self, field);
+        }
         let p = self.particle;
         let magic = p == 24;
         let flags = self.flags.unwrap_or(-1);
@@ -549,6 +579,9 @@ impl Builtin {
 
     /// Extra note on how a field behaves.
     pub fn note(&self) -> Option<&'static str> {
+        if self.sas2 {
+            return crate::projectile_rules_sas2::note(self);
+        }
         match self.particle {
             53 => Some("Damage and element change the pot's own hit. The flames it leaves burn at the game's value."),
             55 => Some("Lifetime is the fuse."),
@@ -580,5 +613,5 @@ pub fn name_problem(file: &ProjectilesFile, name: &str) -> Option<&'static str> 
 }
 
 #[cfg(test)]
-#[path = "projectiles_sas1_tests.rs"]
+#[path = "projectile_rules_tests.rs"]
 mod tests;
