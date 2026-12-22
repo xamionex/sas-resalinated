@@ -1104,7 +1104,6 @@ fn show_part_editor(app: &mut ResalinatedApp, ui: &mut Ui) {
             if pick_clicked {
                 open_part_picker = true;
             }
-            parent_choice = Some(part.parent);
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Duplicate").clicked() {
                     duplicate_part = true;
@@ -2767,7 +2766,6 @@ pub mod sas1 {
                     if pick_clicked {
                         open_part_picker = true;
                     }
-                    parent_choice = Some(part.parent);
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Duplicate").clicked() {
                             duplicate_part = true;
