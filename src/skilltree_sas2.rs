@@ -5,6 +5,7 @@ use crate::skilltree::{
     IssueLevel, MAX_SKILL_NODES, SKILLTREE_LANGUAGE_NAMES, SkillTreeDrag, SkillTreeIssue,
     export_nodes_localization, import_nodes_localization,
 };
+use crate::tabs::transform::{Handles, Placement};
 use eframe::egui::{Pos2, TextureHandle, Vec2};
 use sas_parser::sas1::skilltree_ext::SkillTreeExtFile;
 use sas_parser::skilltree::{SkillImg, SkillNode, SkillTreeCatalog};
@@ -503,6 +504,8 @@ pub struct SkillTreeSas2Editor {
     pub texture_root: Option<PathBuf>,
     pub box_select: Option<(Pos2, Pos2)>,
     pub drag_mode: SkillTreeDrag,
+    /// Move, resize or rotate drag of a background image.
+    pub image_handles: Handles<(usize, Placement)>,
     pub frame_all_requested: bool,
     pub choice_picker: crate::tabs::picker::ChoicePicker,
     pub localization: LocalizationUi,
@@ -549,6 +552,7 @@ impl Default for SkillTreeSas2Editor {
             texture_root: None,
             box_select: None,
             drag_mode: SkillTreeDrag::None,
+            image_handles: Handles::default(),
             frame_all_requested: false,
             choice_picker: Default::default(),
             localization: Default::default(),
@@ -706,6 +710,7 @@ impl SkillTreeSas2Editor {
         self.dirty = true;
         self.box_select = None;
         self.drag_mode = SkillTreeDrag::None;
+        self.image_handles.clear();
         self.clamp_selection();
         self.status = message.to_string();
     }
@@ -785,6 +790,7 @@ impl SkillTreeSas2Editor {
         self.dirty = true;
         self.box_select = None;
         self.drag_mode = SkillTreeDrag::None;
+        self.image_handles.clear();
         self.clamp_selection();
         self.reset_history();
         self.status = "Reverted skill tree to the game file.".to_string();

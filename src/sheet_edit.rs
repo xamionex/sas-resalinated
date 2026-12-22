@@ -356,6 +356,10 @@ impl<T: Clone + PartialEq> CellHistory<T> {
             }
         }
         if !busy {
+            // A canceled gesture ends where it began, so it is not a step.
+            if self.open && self.undo.last().is_some_and(|before| before == after) {
+                self.undo.pop();
+            }
             self.open = false;
         }
     }

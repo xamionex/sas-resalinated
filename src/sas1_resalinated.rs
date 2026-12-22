@@ -1,8 +1,9 @@
 //! Salt and Sanctuary backend for Resalinated.
 use crate::anim_history::{AnimHistory, HistorySignature, sas1_char_def_hash};
+use crate::atlas::{HitboxPreview, PartBox, PartPreview};
 use crate::tabs::multisel::GridSel;
 use eframe::egui;
-use egui::{ColorImage, TextureHandle, TextureOptions};
+use egui::{ColorImage, TextureHandle, TextureOptions, Vec2, vec2};
 use sas_parser::sas1::catalog::{LOOT_CATEGORIES, LOOT_LANGUAGES, upgrade_path_count, value_count};
 use sas_parser::sas1::char_def::Sas1CharDef;
 use sas_parser::sas1::sprite::{self, SpriteRenderer};
@@ -232,8 +233,11 @@ pub struct Sas1State {
     pub anim_play_ticks: f32,
     pub anim_dirty: bool,
     pub anim_preview_frame: Option<usize>,
-    pub anim_preview_handle: Option<TextureHandle>,
-    pub anim_preview_bounds: Vec<sas_parser::sas1::sprite::FramePartBounds>,
+    pub anim_preview: Option<PartPreview>,
+    pub anim_part_canvas: crate::tabs::part_canvas::PartCanvas,
+    pub hitbox_editor: crate::tabs::hitbox::HitboxEditor,
+    /// Idle sprite of the last shown monster (def, texture) at world scale. None inside when it cannot be drawn.
+    pub hitbox_preview: Option<((String, String), Option<HitboxPreview>)>,
     pub skilltree: crate::skilltree::SkillTreeEditor,
     pub map_editor: crate::map_editor::MapEditor,
     pub choice_picker: crate::tabs::picker::ChoicePicker,
@@ -351,8 +355,10 @@ impl Default for Sas1State {
             anim_play_ticks: 0.0,
             anim_dirty: false,
             anim_preview_frame: None,
-            anim_preview_handle: None,
-            anim_preview_bounds: Vec::new(),
+            anim_preview: None,
+            anim_part_canvas: Default::default(),
+            hitbox_editor: Default::default(),
+            hitbox_preview: None,
             skilltree: crate::skilltree::SkillTreeEditor::default(),
             map_editor: crate::map_editor::MapEditor::default(),
             choice_picker: Default::default(),
@@ -952,6 +958,7 @@ impl Sas1State {
         self.icon_picker = Default::default();
         self.sheet_textures.clear();
         self.monster_textures.clear();
+        self.hitbox_preview = None;
         self.monster_texture_failed.clear();
         self.animation_textures.clear();
         self.char_defs.clear();
@@ -1181,8 +1188,7 @@ impl Sas1State {
         self.anim_playing = false;
         self.anim_dirty = false;
         self.anim_preview_frame = None;
-        self.anim_preview_handle = None;
-        self.anim_preview_bounds.clear();
+        self.anim_preview = None;
         self.scan_char_defs();
     }
 
@@ -2409,18 +2415,9 @@ impl Sas1State {
         }
     }
 
-    pub(crate) fn anim_part_at_canvas(&self, x: f32, y: f32) -> Option<usize> {
-        self.anim_preview_bounds
-            .iter()
-            .rev()
-            .find(|part| x >= part.min_x && x <= part.max_x && y >= part.min_y && y <= part.max_y)
-            .map(|part| part.part_index)
-    }
-
     pub(crate) fn anim_invalidate_preview(&mut self) {
         self.anim_preview_frame = None;
-        self.anim_preview_handle = None;
-        self.anim_preview_bounds.clear();
+        self.anim_preview = None;
         self.animation_textures.clear();
     }
 
@@ -2526,45 +2523,47 @@ impl Sas1State {
         &mut self,
         ctx: &egui::Context,
         frame_index: usize,
-    ) -> Option<TextureHandle> {
-        if self.anim_preview_frame == Some(frame_index)
-            && let Some(handle) = &self.anim_preview_handle
-        {
-            return Some(handle.clone());
+    ) -> Option<PartPreview> {
+        if self.anim_preview_frame == Some(frame_index) && self.anim_preview.is_some() {
+            return self.anim_preview.clone();
         }
         self.anim_preview_frame = Some(frame_index);
-        self.anim_preview_handle = None;
-        self.anim_preview_bounds.clear();
-
-        let Sas1State {
-            char_def,
-            renderer,
-            anim_preview_bounds,
-            ..
-        } = self;
-        let char_def = char_def.as_ref()?;
-        let renderer = renderer.as_mut()?;
-        let (image, bounds) = renderer.render_frame_with_parts(char_def, None, frame_index, 1.0)?;
-        let width = image.width();
-        let height = image.height();
-        let color = ColorImage::from_rgba_unmultiplied(
-            [width as usize, height as usize],
-            &image.into_vec(),
-        );
-        let handle = ctx.load_texture("sas1_anim_preview", color, TextureOptions::LINEAR);
-        *anim_preview_bounds = bounds;
-        self.anim_preview_handle = Some(handle.clone());
-        Some(handle)
+        let char_def = self.char_def.as_ref()?;
+        let renderer = self.renderer.as_mut()?;
+        self.anim_preview =
+            render_part_preview(ctx, renderer, char_def, None, frame_index, "sas1_anim_preview");
+        self.anim_preview.clone()
     }
 
-    pub(crate) fn anim_part_bounds(
-        &self,
-        part_index: usize,
-    ) -> Option<sas_parser::sas1::sprite::FramePartBounds> {
-        self.anim_preview_bounds
-            .iter()
-            .find(|bounds| bounds.part_index == part_index)
-            .copied()
+    /// The monster's idle sprite in world units with its ground origin, for the hitbox drawing.
+    pub(crate) fn monster_hitbox_preview(
+        &mut self,
+        ctx: &egui::Context,
+        def: &str,
+        texture: &str,
+    ) -> Option<HitboxPreview> {
+        if let Some(((cached_def, cached_texture), preview)) = &self.hitbox_preview
+            && cached_def == def
+            && cached_texture == texture
+        {
+            return preview.clone();
+        }
+        let root = self.root.clone()?;
+        let renderer = self.renderer.as_mut()?;
+        let preview = sprite::load_char_def(&root, def, !self.classic)
+            .ok()
+            .and_then(|char_def| {
+                let frame = preview_frame(&char_def)?;
+                let texture = Some(texture).filter(|texture| !texture.is_empty());
+                render_part_preview(ctx, renderer, &char_def, texture, frame, "sas1_hitbox_preview")
+            })
+            .map(|preview| HitboxPreview {
+                size: (preview.handle.size()[0] as u32, preview.handle.size()[1] as u32),
+                origin: preview.origin.into(),
+                handle: preview.handle,
+            });
+        self.hitbox_preview = Some(((def.to_string(), texture.to_string()), preview.clone()));
+        preview
     }
 
     pub(crate) fn anim_advance_playback(&mut self, dt: f32) {
@@ -2598,4 +2597,64 @@ impl Sas1State {
         self.keyframe_selected = Some(index);
     }
 
+}
+
+/// The frame the monster grid shows: the idle animation, else the first animation, else the first frame.
+fn preview_frame(char_def: &Sas1CharDef) -> Option<usize> {
+    char_def
+        .animation("idle")
+        .into_iter()
+        .chain(char_def.animations.iter().flatten())
+        .flat_map(|animation| &animation.key_frames)
+        .find_map(|key| usize::try_from(key.frame_ref).ok())
+        .or_else(|| char_def.frames.iter().position(Option::is_some))
+}
+
+/// Render a frame at one pixel per world unit, with the box of every drawn part.
+fn render_part_preview(
+    ctx: &egui::Context,
+    renderer: &mut SpriteRenderer,
+    char_def: &Sas1CharDef,
+    texture: Option<&str>,
+    frame_index: usize,
+    name: &str,
+) -> Option<PartPreview> {
+    let (image, bounds) = renderer.render_frame_with_parts(char_def, texture, frame_index, 1.0)?;
+    let frame = char_def.frames.get(frame_index)?.as_ref()?;
+    let transforms = crate::anim_tools::resolved_transforms(frame);
+    let sheets = renderer.sheets();
+    let sheet = texture
+        .and_then(|name| sheets.get(name))
+        .or_else(|| sheets.get(&char_def.tex_name))?;
+    let mut origin = Vec2::ZERO;
+    let mut parts = Vec::with_capacity(bounds.len());
+    for bound in &bounds {
+        let index = bound.part_index;
+        let (Some(part), Some(&(x, y, rotation))) = (frame.parts.get(index), transforms.get(index)) else {
+            continue;
+        };
+        let Some(Some(cell)) = sheet.cells.get(part.idx.max(0) as usize) else {
+            continue;
+        };
+        // The renderer reports where the part's own origin landed on the canvas.
+        let pivot = vec2(bound.center_x, bound.center_y);
+        origin = pivot - vec2(x, y);
+        // The game draws part sprites at half of the authored part scale.
+        let scale = vec2(part.scaling.0, part.scaling.1).abs() * 0.5;
+        let min = vec2(cell.x as f32 - cell.origin_x, cell.y as f32 - cell.origin_y);
+        parts.push(PartBox {
+            index,
+            pivot,
+            rotation,
+            min: min * scale,
+            max: (min + vec2(cell.width as f32, cell.height as f32)) * scale,
+        });
+    }
+    let size = [image.width() as usize, image.height() as usize];
+    let color = ColorImage::from_rgba_unmultiplied(size, &image.into_vec());
+    Some(PartPreview {
+        handle: ctx.load_texture(name, color, TextureOptions::LINEAR),
+        origin,
+        parts,
+    })
 }

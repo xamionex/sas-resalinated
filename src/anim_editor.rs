@@ -1,5 +1,6 @@
 use crate::anim_history::{AnimHistory, HistorySignature, char_def_hash};
-use crate::atlas::{PartRenderInfo, assemble_frame_with_parts};
+use crate::atlas::{PartPreview, assemble_frame_with_parts};
+use crate::tabs::part_canvas::PartCanvas;
 use egui::TextureHandle;
 use image::RgbaImage;
 use sas_parser::char_def::{Animation, CharDef, KeyFrame, Part};
@@ -61,11 +62,9 @@ pub struct AnimEditor {
     tex_meta: Option<XTextureMeta>,
     sheet: Option<RgbaImage>,
     sheet_handle: Option<TextureHandle>,
-    preview_handle: Option<TextureHandle>,
+    pub preview: Option<PartPreview>,
     preview_for: Option<usize>,
-    preview_size: (u32, u32),
-    /// Per-part render info for the current preview frame, in canvas pixel space.
-    part_render: Vec<PartRenderInfo>,
+    pub part_canvas: PartCanvas,
 
     pub playing: bool,
     play_ticks: f32,
@@ -164,7 +163,7 @@ impl AnimEditor {
                 self.selected_frame = None;
                 self.selected_part = None;
                 self.preview_for = None;
-                self.preview_handle = None;
+                self.preview = None;
                 self.part_picker_fit = true;
                 self.part_picker_zoom = 0.0;
                 self.part_picker_actor = stem.to_string();
@@ -234,8 +233,7 @@ impl AnimEditor {
             return;
         }
         self.preview_for = Some(frame_idx);
-        self.preview_handle = None;
-        self.part_render.clear();
+        self.preview = None;
 
         let (Some(cd), Some(sheet)) = (self.char_def.as_ref(), self.sheet.as_ref()) else {
             return;
@@ -243,38 +241,18 @@ impl AnimEditor {
         let Some(frame) = cd.frames.get(frame_idx) else {
             return;
         };
-        if let Some((img, _, parts)) =
+        if let Some((img, origin, parts)) =
             assemble_frame_with_parts(frame, sheet, self.tex_meta.as_ref())
         {
             let (w, h) = (img.width(), img.height());
             let ci =
                 egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-            self.preview_handle = Some(ctx.load_texture("anim_preview", ci, Default::default()));
-            self.preview_size = (w, h);
-            self.part_render = parts;
+            self.preview = Some(PartPreview {
+                handle: ctx.load_texture("anim_preview", ci, Default::default()),
+                origin: origin.into(),
+                parts,
+            });
         }
-    }
-
-    pub fn preview(&self) -> Option<(&TextureHandle, (u32, u32))> {
-        self.preview_handle.as_ref().map(|h| (h, self.preview_size))
-    }
-
-    /// Render info (bounds and center in canvas pixel space) for the part at `part_index`, if the current preview frame contains it.
-    pub fn part_render_info(&self, part_index: usize) -> Option<PartRenderInfo> {
-        self.part_render
-            .iter()
-            .find(|r| r.part_index == part_index)
-            .copied()
-    }
-
-    pub fn part_at_canvas(&self, x: f32, y: f32) -> Option<usize> {
-        self.part_render
-            .iter()
-            .rev()
-            .find(|part| {
-                x >= part.min_x && x <= part.max_x && y >= part.min_y && y <= part.max_y
-            })
-            .map(|part| part.part_index)
     }
 
     /// Upload the character sheet once for the part picker's sprite sheet preview.

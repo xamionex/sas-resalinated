@@ -9,11 +9,18 @@ use std::ops::Range;
 pub struct Screen {
     pub ctx: egui::Context,
     time: f64,
+    /// Keys held during the next frames.
+    pub modifiers: egui::Modifiers,
+    /// Cursor shown by the last frame.
+    pub cursor: egui::CursorIcon,
+    pub size: egui::Vec2,
+    /// Every text drawn by the last frame with its center.
+    texts: Vec<(String, Pos2)>,
 }
 
 impl Screen {
     pub fn new() -> Self {
-        Self { ctx: egui::Context::default(), time: 0.0 }
+        Self { ctx: egui::Context::default(), time: 0.0, modifiers: Default::default(), cursor: Default::default(), size: vec2(1400.0, 900.0), texts: Vec::new() }
     }
 
     pub fn texture(&self, name: &str, width: usize, height: usize) -> egui::TextureHandle {
@@ -24,16 +31,30 @@ impl Screen {
     pub fn frame<W>(&mut self, events: Vec<Event>, world: &mut W, run: &impl Fn(&mut egui::Ui, &mut W)) {
         self.time += 0.05;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
-            events,
+            events: std::iter::once(Event::ModifiersChanged(self.modifiers)).chain(events).collect(),
             ..Default::default()
         };
         let mut output = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| run(ui, world));
         });
+        self.cursor = output.platform_output.cursor_icon;
+        self.texts = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.visual_bounding_rect().center())),
+                _ => None,
+            })
+            .collect();
         // There is no renderer here, so texture uploads have nowhere to go.
         output.textures_delta.clear();
+    }
+
+    /// Center of the last drawn text that reads exactly `label`.
+    pub fn text(&self, label: &str) -> Option<Pos2> {
+        self.texts.iter().rev().find(|(text, _)| text == label).map(|(_, pos)| *pos)
     }
 
     pub fn settle<W>(&mut self, world: &mut W, run: &impl Fn(&mut egui::Ui, &mut W)) {

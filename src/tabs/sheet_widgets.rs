@@ -3,6 +3,7 @@
 
 use crate::sheet_edit::CellRect;
 use crate::tabs::map::paint_canvas_badge;
+use crate::tabs::transform::{BoxFrame, Grip, Handles, KEYS_HINT, Rules, Step, nudge, pressed_at};
 use eframe::egui;
 use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -76,6 +77,9 @@ pub struct SheetCanvas {
     /// Canvas size of the last fit, kept until the user pans or zooms so resizing refits.
     fitted: Option<Vec2>,
     reveal: bool,
+    /// Left drag: move, or resize by an edge or corner.
+    handles: Handles<CellChange>,
+    /// Right drag: resize from the bottom right corner.
     drag: Option<CellDrag>,
 }
 
@@ -87,6 +91,7 @@ impl Default for SheetCanvas {
             shown: None,
             fitted: None,
             reveal: false,
+            handles: Handles::default(),
             drag: None,
         }
     }
@@ -105,14 +110,12 @@ impl SheetCanvas {
 }
 
 struct CellDrag {
-    index: usize,
-    button: PointerButton,
     press: Pos2,
-    rect: CellRect,
-    origin: (f32, f32),
+    start: CellChange,
 }
 
-/// New geometry for one cell, produced by the mouse.
+/// New geometry for one cell, produced by the mouse or the arrow keys.
+#[derive(Clone, Copy)]
 pub struct CellChange {
     pub index: usize,
     pub rect: CellRect,
@@ -123,7 +126,7 @@ const MIN_ZOOM: f32 = 0.02;
 const MAX_ZOOM: f32 = 32.0;
 /// Space kept clear of the sheet for the corner badges when fitting.
 const BADGE_MARGIN: Vec2 = Vec2::new(8.0, 30.0);
-const HINT: &str = "Wheel zoom, middle drag pan, click select, left drag move cell, right drag resize, Shift+click set origin, Ctrl+Z undo";
+const HINT: &str = "Wheel zooms, middle drag pans, click selects, left drag moves the cell, right drag resizes, Shift+click sets the origin";
 
 /// Zoom and pan that show all of `bounds` (sheet pixels) centered in a canvas of `size`.
 pub fn fit_view(bounds: Rect, size: Vec2) -> (f32, Vec2) {
@@ -174,6 +177,15 @@ fn resized(rect: CellRect, delta: Vec2) -> CellRect {
     (rect.0, rect.1, w, h)
 }
 
+/// Snap dragged edges, given in sheet pixels, to whole pixels. An edge on the sheet cannot leave past the top or left.
+fn snapped(rect: CellRect, min: Vec2, max: Vec2) -> CellRect {
+    let x = (min.x.round() as i32).max(rect.0.min(0));
+    let y = (min.y.round() as i32).max(rect.1.min(0));
+    let w = (max.x.round() as i32).saturating_sub(x).max(1);
+    let h = (max.y.round() as i32).saturating_sub(y).max(1);
+    (x, y, w, h)
+}
+
 /// The sprite sheet on a pan and zoom canvas with the cell overlay.
 /// `texture` is None while the sheet image is missing, cells are still editable then.
 pub fn sheet_canvas(
@@ -214,6 +226,7 @@ pub fn sheet_canvas(
         canvas.fitted = Some(rect.size());
         canvas.shown = Some(name.to_string());
         canvas.drag = None;
+        canvas.handles.clear();
     }
 
     if std::mem::take(&mut canvas.reveal)
@@ -229,7 +242,8 @@ pub fn sheet_canvas(
         }
     }
 
-    if let Some(p) = response.hover_pos() {
+    // The view holds still during a drag, which is measured from where it began.
+    if let Some(p) = response.hover_pos().filter(|_| !canvas.handles.active()) {
         let wheel = ui.input(|input| input.smooth_scroll_delta.y);
         if wheel.abs() > 0.01 {
             let before = canvas.pan + (p - rect.center()) / canvas.zoom;
@@ -239,7 +253,7 @@ pub fn sheet_canvas(
             canvas.fitted = None;
         }
     }
-    if response.dragged_by(PointerButton::Middle) && response.drag_delta() != Vec2::ZERO {
+    if !canvas.handles.active() && response.dragged_by(PointerButton::Middle) && response.drag_delta() != Vec2::ZERO {
         canvas.pan -= response.drag_delta() / canvas.zoom;
         canvas.fitted = None;
     }
@@ -249,77 +263,93 @@ pub fn sheet_canvas(
     let to_screen = |p: Pos2| rect.center() + (p.to_vec2() - pan) * zoom;
     let mut change = None;
 
-    // Read the press event itself: on a slow frame the release can share it and egui then forgets the press origin.
-    let press = ui.input(|input| {
-        input.events.iter().find_map(|event| match *event {
-            egui::Event::PointerButton {
-                pos,
-                button: button @ (PointerButton::Primary | PointerButton::Secondary),
-                pressed: true,
-                modifiers,
-            } => Some((pos, button == PointerButton::Primary, modifiers.shift)),
-            _ => None,
-        })
-    });
-    if let Some((press, primary, shift)) = press
-        && response.contains_pointer()
-        && rect.contains(press)
-    {
-        let at = to_source(press);
-        let hit = cell_at(cells, at.x, at.y);
-        let find = |index: Option<usize>| cells.iter().find(|cell| Some(cell.index) == index);
-        if primary && shift {
-            if let Some(cell) = find(*selected_cell) {
-                change = Some(CellChange {
-                    index: cell.index,
-                    rect: cell.rect,
-                    origin: (at.x.round(), at.y.round()),
-                });
-            }
-        } else {
-            // A left click on empty space deselects, a right drag there resizes the selection.
-            if primary || hit.is_some() {
-                *selected_cell = hit;
-            }
-            canvas.drag = find(*selected_cell).map(|cell| CellDrag {
+    let frame_of = |cell: CellRect| {
+        let source = source_rect(cell);
+        BoxFrame {
+            pivot: to_screen(Pos2::ZERO),
+            rotation: 0.0,
+            min: source.min.to_vec2() * zoom,
+            max: source.max.to_vec2() * zoom,
+        }
+    };
+    let find = |index: Option<usize>| {
+        cells
+            .iter()
+            .find(|cell| Some(cell.index) == index)
+            .map(|cell| CellChange {
                 index: cell.index,
-                button: if primary {
-                    PointerButton::Primary
-                } else {
-                    PointerButton::Secondary
-                },
-                press,
                 rect: cell.rect,
                 origin: cell.origin,
+            })
+    };
+
+    if let Some((press, button, modifiers)) = pressed_at(ui, &response) {
+        let at = to_source(press);
+        let hit = cell_at(cells, at.x, at.y);
+        let primary = button == PointerButton::Primary;
+        let grip = find(*selected_cell)
+            .filter(|_| primary)
+            .and_then(|cell| frame_of(cell.rect).grip_at(press, Rules::RESIZE));
+        if grip.is_none() && primary && modifiers.shift {
+            change = find(*selected_cell).map(|cell| CellChange {
+                origin: (at.x.round(), at.y.round()),
+                ..cell
             });
+        } else {
+            // A left click on empty space deselects, a right drag there resizes the selection.
+            if grip.is_none() && (primary || hit.is_some()) {
+                *selected_cell = hit;
+            }
+            if let Some(start) = find(*selected_cell) {
+                if primary {
+                    let grip = grip.unwrap_or(Grip::Move);
+                    let frame = frame_of(start.rect);
+                    canvas.handles.begin(grip, press, frame, Rules::RESIZE, zoom, start);
+                } else {
+                    canvas.drag = Some(CellDrag { press, start });
+                }
+            }
         }
     }
 
+    if let Some((step, start)) = canvas.handles.update(ui, &response) {
+        let (rect, origin) = match step {
+            Step::Move { delta, .. } => moved(start.rect, start.origin, delta / zoom),
+            Step::Resize { min, max, .. } => (snapped(start.rect, min / zoom, max / zoom), start.origin),
+            Step::Rotate(_) | Step::Cancel => (start.rect, start.origin),
+        };
+        change = Some(CellChange { rect, origin, ..start });
+    }
     if let Some(drag) = &canvas.drag {
-        let (held, now) = ui.input(|input| {
+        let (held, now, cancel) = ui.input(|input| {
             (
-                input.pointer.button_down(drag.button),
+                input.pointer.secondary_down(),
                 input.pointer.interact_pos(),
+                input.key_pressed(egui::Key::Escape),
             )
         });
-        if (response.dragged_by(drag.button) || response.drag_stopped_by(drag.button))
+        let button = PointerButton::Secondary;
+        if cancel {
+            change = Some(drag.start);
+        } else if (response.dragged_by(button) || response.drag_stopped_by(button))
             && let Some(now) = now
         {
-            let delta = (now - drag.press) / zoom;
-            let (rect, origin) = if drag.button == PointerButton::Primary {
-                moved(drag.rect, drag.origin, delta)
-            } else {
-                (resized(drag.rect, delta), drag.origin)
-            };
             change = Some(CellChange {
-                index: drag.index,
-                rect,
-                origin,
+                rect: resized(drag.start.rect, (now - drag.press) / zoom),
+                ..drag.start
             });
         }
-        if !held {
+        if cancel || !held {
             canvas.drag = None;
         }
+    }
+    if !canvas.handles.active()
+        && canvas.drag.is_none()
+        && let Some(cell) = find(*selected_cell)
+        && let Some(delta) = nudge(ui.ctx())
+    {
+        let (rect, origin) = moved(cell.rect, cell.origin, delta);
+        change = Some(CellChange { rect, origin, ..cell });
     }
 
     let painter = ui.painter_at(rect);
@@ -378,6 +408,11 @@ pub fn sheet_canvas(
                 Stroke::new(1.5_f32, marker),
             );
         }
+        if is_selected {
+            let frame = frame_of(cell_rect);
+            frame.paint_handles(&painter, Rules::RESIZE);
+            canvas.handles.set_cursor(ui, &response, &frame, Rules::RESIZE, true);
+        }
     }
 
     let width = rect.width() - 16.0;
@@ -385,7 +420,7 @@ pub fn sheet_canvas(
         &painter,
         rect.left_top() + Vec2::new(8.0, 8.0),
         false,
-        HINT.to_string(),
+        format!("{HINT}. On the selected cell {KEYS_HINT}"),
         Color32::WHITE,
         width,
     );
@@ -588,6 +623,13 @@ mod tests {
         assert_eq!(rect, (0, 8, 10, 10));
         assert_eq!(origin, (5.0, 13.0));
         assert_eq!(resized((5, 5, 10, 10), Vec2::new(-40.0, 2.6)), (5, 5, 1, 13));
+    }
+
+    #[test]
+    fn dragged_edges_snap_and_stay_on_the_sheet() {
+        let rect = (5, 5, 10, 10);
+        assert_eq!(snapped(rect, Vec2::new(2.4, 5.0), Vec2::new(15.0, 17.6)), (2, 5, 13, 13));
+        assert_eq!(snapped(rect, Vec2::new(-9.0, 5.0), Vec2::new(15.0, 15.0)), (0, 5, 15, 10));
     }
 
     #[test]

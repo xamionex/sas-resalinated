@@ -268,6 +268,7 @@ pub struct ResalinatedApp {
     /// Icons for the Projectiles tab, built from the game's particle and loot sheets.
     pub projectile_icons: Option<crate::projectile_icons::ProjectileIcons>,
     pub monster_texture_cache: MonsterTextureCache,
+    pub hitbox_editor: crate::tabs::hitbox::HitboxEditor,
     pub settings_open: bool,
     pub settings_tab: SettingsTab,
     /// Game waiting for the switch confirmation.
@@ -488,6 +489,7 @@ impl ResalinatedApp {
             loc_strings: Vec::new(),
             projectile_icons: None,
             monster_texture_cache: MonsterTextureCache::new(),
+            hitbox_editor: Default::default(),
             settings_open: false,
             settings_tab: SettingsTab::default(),
             pending_game_switch: None,
@@ -2762,6 +2764,7 @@ impl ResalinatedApp {
         self.sas1.monster_selected = None;
         self.sas1.monster_selected_many.clear();
         self.sas1.monster_textures.clear();
+        self.sas1.hitbox_preview = None;
         self.sas1.monster_texture_failed.clear();
         if let Some(preset) = self
             .preset_manager
@@ -3517,6 +3520,7 @@ impl ResalinatedApp {
         self.sas1.monster_selected = None;
         self.sas1.monster_selected_many.clear();
         self.sas1.monster_textures.clear();
+        self.sas1.hitbox_preview = None;
         self.sas1.monster_texture_failed.clear();
     }
 

@@ -1,5 +1,6 @@
 //! Map editor state, undo history and map edit operations for both games.
 
+use crate::tabs::transform::{Handles, Placement};
 use eframe::egui::{TextureHandle, Vec2};
 use sas_parser::Game;
 use sas_parser::sas1::map::{
@@ -314,6 +315,18 @@ impl MapHistory {
 
     pub fn end_edit(&mut self) {
         self.open = false;
+    }
+
+    /// Put the map back to where the open edit began and forget the edit.
+    pub fn cancel_edit(&mut self, map: &mut Sas1Map) -> bool {
+        if !std::mem::take(&mut self.open) {
+            return false;
+        }
+        let Some(snapshot) = self.undo.pop() else {
+            return false;
+        };
+        restore(map, snapshot);
+        true
     }
 
     fn counterpart(map: &Sas1Map, snapshot: &MapSnapshot) -> MapSnapshot {
@@ -779,6 +792,8 @@ pub struct MapEditor {
     /// Painted cell bounds waiting for a partial overlay texture update: (area, x0, y0, x1, y1).
     pub pending_overlay: Vec<(bool, (i32, i32, i32, i32))>,
     pub dragging: bool,
+    /// Move, resize or rotate drag of the object at (layer, index).
+    pub handles: Handles<((usize, usize), Placement)>,
     /// Object (layer, index) below the pressed one, selected when the press ends as a click instead of a drag.
     pub click_next: Option<(usize, usize)>,
     pub selected_sequence: Option<usize>,
@@ -827,6 +842,7 @@ impl Default for MapEditor {
             overlay_dirty: true,
             pending_overlay: Vec::new(),
             dragging: false,
+            handles: Handles::default(),
             click_next: None,
             selected_sequence: None,
             recording: None,
@@ -854,6 +870,7 @@ impl MapEditor {
 
     /// Replace the map (load, import or new) and reset per-map state.
     pub fn set_map(&mut self, map: Sas1Map, status: String) {
+        self.handles.clear();
         self.center = Vec2::new(
             map.x_units as f32 * CELL_WIDTH * 0.5,
             map.y_units as f32 * cell_height(self.game()) * 0.5,

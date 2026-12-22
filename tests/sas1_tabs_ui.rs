@@ -431,7 +431,8 @@ fn dragging_a_cell_moves_its_origin_and_ctrl_z_undoes_the_whole_drag() {
                 w.state.cell_selected = None;
                 screen.click(pos, &mut w, &run);
                 if w.state.cell_selected == Some(3) {
-                    return pos;
+                    // Step away from the edge, which would resize instead.
+                    return pos + egui::vec2(16.0, 16.0);
                 }
             }
         }

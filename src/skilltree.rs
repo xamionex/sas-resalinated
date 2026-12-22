@@ -2,6 +2,7 @@
 
 use crate::anim_history::{AnimHistory, HistorySignature};
 use crate::sas1_resalinated::Sas1State;
+use crate::tabs::transform::{Handles, Placement};
 use eframe::egui::{Pos2, TextureHandle, Vec2};
 use sas_parser::sas1::skilltree::{SkillImg, SkillNode, SkillTreeCatalog};
 pub use sas_parser::sas1::skilltree_ext::{
@@ -740,7 +741,6 @@ pub enum SkillTreeDrag {
     None,
     Nodes,
     Box,
-    Image,
 }
 
 pub struct SkillTreeEditor {
@@ -771,6 +771,8 @@ pub struct SkillTreeEditor {
     pub texture_root: Option<PathBuf>,
     pub box_select: Option<(Pos2, Pos2)>,
     pub drag_mode: SkillTreeDrag,
+    /// Move, resize or rotate drag of a background image.
+    pub image_handles: Handles<(usize, Placement)>,
     pub frame_all_requested: bool,
     pub localization_open: bool,
     pub localization_table_open: bool,
@@ -807,6 +809,7 @@ impl Default for SkillTreeEditor {
             texture_root: None,
             box_select: None,
             drag_mode: SkillTreeDrag::None,
+            image_handles: Handles::default(),
             frame_all_requested: false,
             localization_open: false,
             localization_table_open: false,
@@ -892,6 +895,7 @@ impl SkillTreeEditor {
         self.dirty = true;
         self.box_select = None;
         self.drag_mode = SkillTreeDrag::None;
+        self.image_handles.clear();
         self.clamp_selection();
         self.status = message.to_string();
     }
@@ -1041,6 +1045,7 @@ impl Sas1State {
         self.skilltree.dirty = true;
         self.skilltree.box_select = None;
         self.skilltree.drag_mode = SkillTreeDrag::None;
+        self.skilltree.image_handles.clear();
         self.skilltree.clamp_selection();
         self.skilltree.reset_history();
         self.skilltree.status = "Reverted skill tree to the game file.".to_string();

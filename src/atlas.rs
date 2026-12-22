@@ -432,20 +432,24 @@ struct PartInfo {
     flip: i32,
 }
 
-/// Per-part render info for a composited frame, in canvas (image) pixel space.
-/// Used by the animation editor to draw a highlight box and gizmo on the selected part.
-#[derive(Clone, Copy)]
-pub struct PartRenderInfo {
+/// One drawn part in pixels of the preview image. `min` and `max` are relative to the pivot, before rotation.
+#[derive(Clone, Copy, Debug)]
+pub struct PartBox {
     /// Index into the frame's `parts` vector.
-    pub part_index: usize,
-    /// Axis-aligned bounds of the part in canvas pixel space.
-    pub min_x: f32,
-    pub min_y: f32,
-    pub max_x: f32,
-    pub max_y: f32,
-    /// Center of the part's bounds in canvas pixel space.
-    pub center_x: f32,
-    pub center_y: f32,
+    pub index: usize,
+    /// The point the part rotates around.
+    pub pivot: egui::Vec2,
+    pub rotation: f32,
+    pub min: egui::Vec2,
+    pub max: egui::Vec2,
+}
+
+/// A rendered animation frame. The image is cropped to the parts, so `origin` tells where the character origin ended up.
+#[derive(Clone)]
+pub struct PartPreview {
+    pub handle: TextureHandle,
+    pub origin: egui::Vec2,
+    pub parts: Vec<PartBox>,
 }
 
 pub fn assemble_monster_sprite(
@@ -506,12 +510,12 @@ pub fn assemble_frame(
     assemble_frame_with_origin(frame, sheet, tex_meta).map(|(img, _)| img)
 }
 
-/// Like [`assemble_frame_with_origin`], but also returns per-part render info (bounds and center in canvas pixel space) so the animation editor can highlight the selected part and draw a gizmo.
+/// Like [`assemble_frame_with_origin`], but also returns the box of every part so the animation editor can draw handles on the selected one.
 pub fn assemble_frame_with_parts(
     frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
-) -> Option<(RgbaImage, (f32, f32), Vec<PartRenderInfo>)> {
+) -> Option<(RgbaImage, (f32, f32), Vec<PartBox>)> {
     let (img, origin, parts) = assemble_frame_inner(frame, sheet, tex_meta)?;
     Some((img, origin, parts))
 }
@@ -531,7 +535,7 @@ fn assemble_frame_inner(
     frame: &sas_parser::char_def::Frame,
     sheet: &RgbaImage,
     tex_meta: Option<&XTextureMeta>,
-) -> Option<(RgbaImage, (f32, f32), Vec<PartRenderInfo>)> {
+) -> Option<(RgbaImage, (f32, f32), Vec<PartBox>)> {
     const BODY_MAX: i32 = 384;
 
     let sheet_w = sheet.width() as i32;
@@ -643,7 +647,7 @@ fn assemble_frame_inner(
     let mut max_x = f32::MIN;
     let mut max_y = f32::MIN;
 
-    let mut render_parts: Vec<PartRenderInfo> = Vec::with_capacity(parts.len());
+    let mut render_parts: Vec<PartBox> = Vec::with_capacity(parts.len());
 
     for p in &parts {
         let left = -p.anchor_x * p.scale_x;
@@ -652,11 +656,6 @@ fn assemble_frame_inner(
         let bottom = (p.src_h as f32 - p.anchor_y) * p.scale_y;
 
         let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
-
-        let mut pmin_x = f32::MAX;
-        let mut pmin_y = f32::MAX;
-        let mut pmax_x = f32::MIN;
-        let mut pmax_y = f32::MIN;
 
         for (dx, dy) in corners {
             let rx = dx * p.rot.cos() - dy * p.rot.sin();
@@ -667,20 +666,14 @@ fn assemble_frame_inner(
             min_y = min_y.min(wy);
             max_x = max_x.max(wx);
             max_y = max_y.max(wy);
-            pmin_x = pmin_x.min(wx);
-            pmin_y = pmin_y.min(wy);
-            pmax_x = pmax_x.max(wx);
-            pmax_y = pmax_y.max(wy);
         }
 
-        render_parts.push(PartRenderInfo {
-            part_index: p.part_index,
-            min_x: pmin_x,
-            min_y: pmin_y,
-            max_x: pmax_x,
-            max_y: pmax_y,
-            center_x: (pmin_x + pmax_x) * 0.5,
-            center_y: (pmin_y + pmax_y) * 0.5,
+        render_parts.push(PartBox {
+            index: p.part_index,
+            pivot: egui::vec2(p.cx, p.cy),
+            rotation: p.rot,
+            min: egui::vec2(left, top),
+            max: egui::vec2(right, bottom),
         });
     }
 
@@ -788,14 +781,9 @@ fn assemble_frame_inner(
     }
 
     // Character-space origin (0,0) maps to canvas pixel (-min_x, -min_y).
-    // Convert per-part bounds from character space to canvas pixel space.
-    for r in &mut render_parts {
-        r.min_x -= min_x;
-        r.min_y -= min_y;
-        r.max_x -= min_x;
-        r.max_y -= min_y;
-        r.center_x -= min_x;
-        r.center_y -= min_y;
+    // Move the part boxes from character space to canvas pixel space.
+    for part in &mut render_parts {
+        part.pivot -= egui::vec2(min_x, min_y);
     }
 
     Some((canvas, (-min_x, -min_y), render_parts))

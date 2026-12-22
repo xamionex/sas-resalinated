@@ -107,3 +107,46 @@ fn a_disabled_monster_stays_clickable() {
     let seen = pickable(&mut screen, &mut app);
     assert!(!seen.is_empty(), "disabled tiles are taller, they must still be laid out and clickable");
 }
+
+#[test]
+fn dragging_the_hitbox_top_edge_changes_only_the_height() {
+    use egui::{CursorIcon, Event, Key, Modifiers, PointerButton, pos2};
+    let mut screen = Screen::new();
+    let mut app = app();
+    app.selected_monster_idx = Some(0);
+    let monster = &mut app.working_monster_catalog.as_mut().unwrap().monsters[0];
+    (monster.box_width, monster.box_height, monster.box_sub_height) = (100, 200, 20);
+    screen.settle(&mut app, &run);
+    let size = |app: &ResalinatedApp| {
+        let monster = &app.working_monster_catalog.as_ref().unwrap().monsters[0];
+        (monster.box_width, monster.box_height, monster.box_sub_height)
+    };
+    let edge = (0..900)
+        .step_by(4)
+        .flat_map(|y| (400..1400).step_by(8).map(move |x| pos2(x as f32, y as f32)))
+        .find(|pos| {
+            screen.frame(vec![Event::PointerMoved(*pos)], &mut app, &run);
+            screen.cursor == CursorIcon::ResizeVertical
+        })
+        .expect("the hitbox shows a top handle");
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let end = edge + egui::vec2(0.0, 40.0);
+    screen.frame(vec![button(edge, true)], &mut app, &run);
+    screen.frame(vec![Event::PointerMoved(edge + egui::vec2(0.0, 20.0))], &mut app, &run);
+    screen.frame(vec![Event::PointerMoved(end)], &mut app, &run);
+    screen.frame(vec![button(end, false)], &mut app, &run);
+    screen.settle(&mut app, &run);
+    let (width, height, below) = size(&app);
+    assert_eq!((width, below), (100, 20));
+    assert!((height - 146).abs() <= 1, "{height}");
+
+    screen.modifiers = Modifiers::COMMAND;
+    let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    screen.frame(vec![undo], &mut app, &run);
+    assert_eq!(size(&app), (100, 200, 20));
+}

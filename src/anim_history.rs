@@ -127,12 +127,21 @@ impl<T: Clone> AnimHistory<T> {
         let same_continuous = signature.continuous
             && self
                 .coalesce
-                .is_some_and(|state| state.signature == signature && time - state.time <= 1.0);
+                .is_some_and(|state| {
+                    // Holding the pointer still does not end a drag.
+                    state.signature == signature && (signature.pointer_down || time - state.time <= 1.0)
+                });
         let release_tail = signature.pointer_released
             && self
                 .coalesce
-                .is_some_and(|state| state.signature.pointer_down && time - state.time <= 0.5);
-        if same_continuous || release_tail {
+                .is_some_and(|state| state.signature.pointer_down);
+        if (same_continuous || release_tail)
+            && self.undo.last().is_some_and(|(_, before)| *before == hash)
+        {
+            // A canceled gesture is back where it began, so it is not a step.
+            self.undo.pop();
+            self.coalesce = None;
+        } else if same_continuous || release_tail {
             if let Some(state) = self.coalesce.as_mut() {
                 state.time = time;
             }

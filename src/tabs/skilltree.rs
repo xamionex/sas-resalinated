@@ -9,6 +9,7 @@ use crate::skilltree::{
     extension_key, import_localization_json, move_ext_key, move_skill_image,
     set_skill_node_parent, toggle_skill_node_parent, validate_skilltree,
 };
+use crate::tabs::transform::{BoxFrame, Grip, KEYS_HINT, Placement, Rules, drive, pressed_at};
 use eframe::egui;
 use egui::epaint::{Mesh, Vertex};
 use egui::{
@@ -237,18 +238,22 @@ fn node_at(catalog: &SkillTreeCatalog, world: Vec2) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-fn image_screen_corners(
-    anchor: Pos2,
-    local: [(f32, f32); 4],
-    rotation: f32,
-    zoom: f32,
-) -> [Pos2; 4] {
-    let (sin, cos) = rotation.sin_cos();
-    local.map(|(x, y)| {
-        let x = x * zoom;
-        let y = y * zoom;
-        Pos2::new(anchor.x + x * cos - y * sin, anchor.y + x * sin + y * cos)
-    })
+fn image_frame(cell: &SpriteCell, image: &SkillImg, anchor: Pos2, zoom: f32) -> BoxFrame {
+    let corners = image_local_corners(cell, image);
+    BoxFrame {
+        pivot: anchor,
+        rotation: image.rotation,
+        min: Vec2::from(corners[0]) * zoom,
+        max: Vec2::from(corners[2]) * zoom,
+    }
+}
+
+fn image_placement(image: &SkillImg) -> Placement {
+    Placement {
+        loc: vec2(image.loc_x, image.loc_y),
+        rotation: image.rotation,
+        scale: vec2(image.scale_x, image.scale_y),
+    }
 }
 
 fn draw_rotated_image(
@@ -1788,6 +1793,7 @@ impl Sas1State {
             selected_image,
             box_select,
             drag_mode,
+            image_handles,
             ..
         } = &mut self.skilltree;
 
@@ -1801,7 +1807,10 @@ impl Sas1State {
         let ctrl = ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
         let shift = ui.input(|input| input.modifiers.shift);
 
-        if pointer_on_canvas && let Some(p) = pointer {
+        if pointer_on_canvas
+            && !image_handles.active()
+            && let Some(p) = pointer
+        {
             let wheel = ui.input(|input| input.smooth_scroll_delta.y);
             if wheel.abs() > 0.01 {
                 let old_zoom = *zoom;
@@ -1823,6 +1832,38 @@ impl Sas1State {
         let world_at = |screen: Pos2| -> Vec2 { (screen - rect.center()) / zoom_now + scroll_now };
         let screen_to_world = |w: Vec2| -> Pos2 { rect.center() + (w - scroll_now) * zoom_now };
 
+        if *image_mode
+            && let Some(catalog) = catalog.as_mut()
+        {
+            if let Some((press, egui::PointerButton::Primary, _)) = pressed_at(ui, &response) {
+                let frame_of = |index: Option<usize>| {
+                    let image = catalog.imgs.get(index?)?;
+                    let cell = cells.get(usize::try_from(image.img).ok()?)?.as_ref()?;
+                    let anchor = screen_to_world(vec2(image.loc_x, image.loc_y));
+                    Some(image_frame(cell, image, anchor, zoom_now))
+                };
+                let grip = frame_of(*selected_image).and_then(|frame| frame.grip_at(press, Rules::ALL));
+                if grip.is_none() {
+                    *selected_image = image_at(catalog, &cells, world_at(press));
+                }
+                if let (Some(index), Some(frame)) = (*selected_image, frame_of(*selected_image)) {
+                    let start = (index, image_placement(&catalog.imgs[index]));
+                    image_handles.begin(grip.unwrap_or(Grip::Move), press, frame, Rules::ALL, 1.0, start);
+                }
+            }
+            let selected = selected_image
+                .and_then(|index| Some((index, image_placement(catalog.imgs.get(index)?))));
+            if let Some((index, placement)) = drive(image_handles, ui, &response, selected, zoom_now)
+                && let Some(image) = catalog.imgs.get_mut(index)
+                && image_placement(image) != placement
+            {
+                (image.loc_x, image.loc_y) = placement.loc.into();
+                (image.scale_x, image.scale_y) = placement.scale.into();
+                image.rotation = placement.rotation;
+                *dirty = true;
+            }
+        }
+
         if pointer_on_canvas
             && let Some(p) = pointer
             && let Some(catalog_ref) = catalog.as_mut()
@@ -1833,16 +1874,8 @@ impl Sas1State {
             } else {
                 node_at(catalog_ref, world)
             };
-            if primary_pressed {
-                if *image_mode {
-                    *selected_image = image_at(catalog_ref, &cells, world);
-                    if selected_image.is_some() {
-                        *drag_mode = SkillTreeDrag::Image;
-                    } else {
-                        *drag_mode = SkillTreeDrag::None;
-                    }
-                    *box_select = None;
-                } else if ctrl {
+            if primary_pressed && !*image_mode {
+                if ctrl {
                     if let Some(hover) = hovered_node {
                         if let Some(selected) = *selected_node {
                             match toggle_skill_node_parent(catalog_ref, selected, hover) {
@@ -1905,15 +1938,6 @@ impl Sas1State {
                             }
                         }
                     }
-                    SkillTreeDrag::Image if delta != Vec2::ZERO => {
-                        if let Some(index) = *selected_image
-                            && let Some(image) = catalog_ref.imgs.get_mut(index)
-                        {
-                            image.loc_x += delta.x / zoom_now;
-                            image.loc_y += delta.y / zoom_now;
-                            *dirty = true;
-                        }
-                    }
                     SkillTreeDrag::Box => {
                         if let Some((_, current)) = box_select.as_mut() {
                             *current = p;
@@ -1974,6 +1998,7 @@ impl Sas1State {
         };
 
         // Background image layers.
+        let mut selected_frame = None;
         if let Some(texture) = &logosegs_tex {
             for (index, image) in catalog_ref.imgs.iter().enumerate() {
                 let Ok(cell_index) = usize::try_from(image.img) else {
@@ -1986,12 +2011,8 @@ impl Sas1State {
                     continue;
                 };
                 let anchor = to_screen(image.loc_x, image.loc_y);
-                let corners = image_screen_corners(
-                    anchor,
-                    image_local_corners(cell, image),
-                    image.rotation,
-                    zoom_draw,
-                );
+                let frame = image_frame(cell, image, anchor, zoom_draw);
+                let corners = frame.corners();
                 draw_rotated_image(
                     &painter,
                     texture,
@@ -2006,6 +2027,7 @@ impl Sas1State {
                             Stroke::new(2.0, Color32::from_rgb(80, 220, 120)),
                         );
                     }
+                    selected_frame = Some(frame);
                 }
             }
         }
@@ -2149,24 +2171,24 @@ impl Sas1State {
             );
         }
 
+        if let Some(frame) = selected_frame {
+            frame.paint_handles(&painter, Rules::ALL);
+            image_handles.set_cursor(ui, &response, &frame, Rules::ALL, true);
+        }
+
         // Canvas overlays.
         let mode_hint = if *image_mode {
-            "Backgrounds: click/drag to move, Ctrl+Z undo, middle drag pan, wheel zoom"
+            format!("Backgrounds: click/drag to move, middle drag pan, wheel zoom. On the selected image drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
         } else {
-            "Nodes: drag to move, Ctrl+click sets parent, Shift+click multi-select, middle drag pan, wheel zoom"
+            "Nodes: drag to move, Ctrl+click sets parent, Shift+click multi-select, middle drag pan, wheel zoom".to_string()
         };
-        let hint_rect = Rect::from_min_size(rect.left_top() + vec2(6.0, 6.0), vec2(720.0, 22.0));
-        painter.rect_filled(
-            hint_rect,
-            3.0,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 110),
-        );
-        painter.text(
-            rect.left_top() + vec2(12.0, 10.0),
-            Align2::LEFT_TOP,
+        crate::tabs::map::paint_canvas_badge(
+            &painter,
+            rect.left_top() + vec2(6.0, 6.0),
+            false,
             mode_hint,
-            FontId::proportional(12.0),
             Color32::from_white_alpha(190),
+            rect.width() - 12.0,
         );
         if let Some(p) = pointer
             && rect.contains(p)

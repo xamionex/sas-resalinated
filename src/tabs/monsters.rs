@@ -1,5 +1,6 @@
 use crate::app::ResalinatedApp;
 use crate::atlas::HitboxPreview;
+use crate::tabs::hitbox::{Hitbox, HitboxEditor};
 use crate::tabs::icon_picker;
 use crate::tabs::picker::ChoiceEntry;
 use crate::tabs::utils::{CHANGED_COLOR, field_row};
@@ -367,6 +368,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         def,
                         vanilla_def.as_ref(),
                         hitbox_preview.as_ref(),
+                        &mut app.hitbox_editor,
                         &mut app.monster_field_mults,
                         &mut request_copy_picker,
                         &mut app.drops_clipboard,
@@ -1743,6 +1745,7 @@ fn show_monsterdef_editor(
     def: &mut MonsterDef,
     vanilla: Option<&MonsterDef>,
     hitbox_preview: Option<&HitboxPreview>,
+    hitbox_editor: &mut HitboxEditor,
     field_mults: &mut HashMap<String, HashMap<i32, f32>>,
     request_copy_picker: &mut bool,
     drops_clipboard: &mut Option<crate::magic_slot::DropsClipboard>,
@@ -2073,14 +2076,28 @@ fn show_monsterdef_editor(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.heading("Hitbox");
-                        ui.label("(?)").on_hover_text(
+                        ui.label("(?)").on_hover_text(format!(
                             "Damage-receiving box, centered on the monster's ground origin.\n\
                              Width spans +/- BoxWidth/2.\n\
                              BoxHeight extends up from the origin, BoxSubHeight down.\n\
-                             Shadow Width/Height size the ground shadow only.",
-                        );
+                             Shadow Width/Height size the ground shadow only.\n\n{}",
+                            crate::tabs::hitbox::HINT,
+                        ));
                     });
-                    draw_hurtbox_schematic(ui, def, hitbox_preview);
+                    let hitbox_of = |def: &MonsterDef| Hitbox {
+                        width: def.box_width as f32,
+                        height: def.box_height as f32,
+                        below: Some(def.box_sub_height as f32),
+                    };
+                    if let Some(hitbox) = hitbox_editor.undo(ui.ctx(), &def.name) {
+                        set_hitbox(def, hitbox);
+                    }
+                    let before = hitbox_of(def);
+                    if let Some(hitbox) =
+                        hitbox_editor.show(ui, before, def.shadow_width as f32, hitbox_preview)
+                    {
+                        set_hitbox(def, hitbox);
+                    }
                     for (label, val, van) in [
                         ("Box Width:", &mut def.box_width, vanilla.map(|v| v.box_width)),
                         ("Box Height:", &mut def.box_height, vanilla.map(|v| v.box_height)),
@@ -2116,6 +2133,7 @@ fn show_monsterdef_editor(
                             }
                         });
                     }
+                    hitbox_editor.record(ui.ctx(), &def.name, before, hitbox_of(def));
                 });
 
             if def.type_ == 0 || def.type_ == 6 {
@@ -2716,100 +2734,12 @@ fn show_monsterdef_editor(
         });
 }
 
-fn draw_hurtbox_schematic(ui: &mut Ui, def: &MonsterDef, preview: Option<&HitboxPreview>) {
-    use egui::{Color32, Pos2, Rect, Stroke};
-
-    let bw = def.box_width.max(1) as f32;
-    let bh = def.box_height.max(0) as f32;
-    let bsh = def.box_sub_height.max(0) as f32;
-    let sw = def.shadow_width.max(0) as f32;
-
-    // Extents from the origin, expanded to contain both the box and (if present) the sprite.
-    let mut ext_l = bw * 0.5;
-    let mut ext_r = bw * 0.5;
-    let mut ext_u = bh;
-    let mut ext_d = bsh;
-    if let Some(p) = preview {
-        let (ox, oy) = p.origin;
-        let (pw, ph) = (p.size.0 as f32, p.size.1 as f32);
-        ext_l = ext_l.max(ox);
-        ext_r = ext_r.max(pw - ox);
-        ext_u = ext_u.max(oy);
-        ext_d = ext_d.max(ph - oy);
-    }
-    let total_w = (ext_l + ext_r).max(1.0);
-    let total_h = (ext_u + ext_d).max(1.0);
-
-    let area = egui::vec2(ui.available_width().min(260.0), 200.0);
-    let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, Color32::from_gray(28));
-
-    let pad = 18.0;
-    let scale = ((rect.width() - 2.0 * pad) / total_w).min((rect.height() - 2.0 * pad) / total_h);
-    if !scale.is_finite() || scale <= 0.0 {
-        return;
-    }
-
-    // Origin position inside the drawing area.
-    let cx = rect.min.x + pad + ext_l * scale;
-    let origin_y = rect.min.y + pad + ext_u * scale;
-
-    // Sprite (behind the box).
-    if let Some(p) = preview {
-        let (ox, oy) = p.origin;
-        let (pw, ph) = (p.size.0 as f32, p.size.1 as f32);
-        let top_left = Pos2::new(cx - ox * scale, origin_y - oy * scale);
-        let spr_rect = Rect::from_min_size(top_left, egui::vec2(pw * scale, ph * scale));
-        painter.image(
-            p.handle.id(),
-            spr_rect,
-            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-    }
-
-    // Hurtbox.
-    let left = cx - bw * 0.5 * scale;
-    let right = cx + bw * 0.5 * scale;
-    let top = origin_y - bh * scale;
-    let bottom = origin_y + bsh * scale;
-    let box_rect = Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom));
-    painter.rect_filled(
-        box_rect,
-        0.0,
-        Color32::from_rgba_unmultiplied(220, 60, 60, 40),
-    );
-    painter.rect_stroke(
-        box_rect,
-        0.0,
-        Stroke::new(1.5_f32, Color32::from_rgb(230, 80, 80)),
-        egui::StrokeKind::Middle,
-    );
-
-    // Ground shadow (width only, drawn at the origin line).
-    if sw > 0.0 {
-        let half = sw * 0.5 * scale;
-        painter.line_segment(
-            [
-                Pos2::new(cx - half, origin_y),
-                Pos2::new(cx + half, origin_y),
-            ],
-            Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(120, 120, 180, 160)),
-        );
-    }
-
-    // Origin marker (ground position).
-    let oc = Color32::from_rgb(255, 220, 80);
-    painter.line_segment(
-        [Pos2::new(cx - 5.0, origin_y), Pos2::new(cx + 5.0, origin_y)],
-        Stroke::new(1.5_f32, oc),
-    );
-    painter.line_segment(
-        [Pos2::new(cx, origin_y - 5.0), Pos2::new(cx, origin_y + 5.0)],
-        Stroke::new(1.5_f32, oc),
-    );
+fn set_hitbox(def: &mut MonsterDef, hitbox: Hitbox) {
+    def.box_width = hitbox.width.round() as i32;
+    def.box_height = hitbox.height.round() as i32;
+    def.box_sub_height = hitbox.below.unwrap_or(0.0).round() as i32;
 }
+
 pub mod sas1 {
     use crate::config::ResalinatedConfig;
     use crate::sas1_resalinated::Sas1State;
@@ -2817,6 +2747,7 @@ pub mod sas1 {
         TileEntry, TileGroup, TileSelection, monster_tile_styled, tile_grid,
     };
     use super::{TAG_SAS1_MONSTER_TYPE, sas1_monster_type_entries};
+    use crate::tabs::hitbox::Hitbox;
     use eframe::egui;
     use egui::{Ui, vec2};
     use sas_parser::sas1::catalog::MonsterDef;
@@ -3186,74 +3117,6 @@ pub mod sas1 {
         });
         ui.label("");
         ui.end_row();
-    }
-
-    fn draw_sas1_hurtbox_schematic(
-        ui: &mut Ui,
-        def: &MonsterDef,
-        preview: Option<&egui::TextureHandle>,
-    ) {
-        let width = def.box_width.max(1.0);
-        let height = def.box_height.max(1.0);
-        let area = egui::vec2(ui.available_width().min(260.0), 200.0);
-        let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, egui::Color32::from_gray(28));
-
-        let pad = 18.0;
-        let scale = ((rect.width() - 2.0 * pad) / width.max(1.0))
-            .min((rect.height() - 2.0 * pad) / height.max(1.0))
-            .max(0.01);
-        let origin_x = rect.center().x;
-        let origin_y = rect.min.y + pad + height * scale;
-
-        if let Some(handle) = preview {
-            let size = handle.size_vec2();
-            let sprite_scale = (height * scale / size.y.max(1.0)).min(1.0);
-            let sprite_size = egui::vec2(size.x * sprite_scale, size.y * sprite_scale);
-            let sprite_rect = egui::Rect::from_min_size(
-                egui::pos2(origin_x - sprite_size.x / 2.0, origin_y - sprite_size.y),
-                sprite_size,
-            );
-            painter.image(
-                handle.id(),
-                sprite_rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-        }
-
-        let box_rect = egui::Rect::from_min_max(
-            egui::pos2(origin_x - width * 0.5 * scale, origin_y - height * scale),
-            egui::pos2(origin_x + width * 0.5 * scale, origin_y),
-        );
-        painter.rect_filled(
-            box_rect,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(220, 60, 60, 40),
-        );
-        painter.rect_stroke(
-            box_rect,
-            0.0,
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(230, 80, 80)),
-            egui::StrokeKind::Middle,
-        );
-
-        let origin = egui::Color32::from_rgb(255, 220, 80);
-        painter.line_segment(
-            [
-                egui::pos2(origin_x - 5.0, origin_y),
-                egui::pos2(origin_x + 5.0, origin_y),
-            ],
-            egui::Stroke::new(1.5, origin),
-        );
-        painter.line_segment(
-            [
-                egui::pos2(origin_x, origin_y - 5.0),
-                egui::pos2(origin_x, origin_y + 5.0),
-            ],
-            egui::Stroke::new(1.5, origin),
-        );
     }
 
     impl Sas1State {
@@ -3991,7 +3854,6 @@ pub mod sas1 {
             if is_vanilla.is_none() {
                 ui.colored_label(egui::Color32::LIGHT_BLUE, "New monster (not in the vanilla catalog)");
             }
-            let preview_handle = self.monster_texture(ui.ctx(), &def.def, &def.texture);
 
             egui::CollapsingHeader::new("Identity")
                 .default_open(true)
@@ -4145,18 +4007,32 @@ pub mod sas1 {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.heading("Hitbox");
-                        ui.label("(?)").on_hover_text(
+                        ui.label("(?)").on_hover_text(format!(
                             "The damage-receiving box, centered on the monster's ground origin.\n\
-                             Width spans the horizontal box. Height extends up from the origin.",
-                        );
+                             Width spans the horizontal box. Height extends up from the origin.\n\n{}",
+                            crate::tabs::hitbox::HINT,
+                        ));
                     });
-                    draw_sas1_hurtbox_schematic(ui, &def, preview_handle.as_ref());
+                    let hitbox_of = |def: &MonsterDef| Hitbox {
+                        width: def.box_width,
+                        height: def.box_height,
+                        below: None,
+                    };
+                    if let Some(hitbox) = self.hitbox_editor.undo(ui.ctx(), &def.name) {
+                        (def.box_width, def.box_height) = (hitbox.width, hitbox.height);
+                    }
+                    let before = hitbox_of(&def);
+                    let sprite = self.monster_hitbox_preview(ui.ctx(), &def.def, &def.texture);
+                    if let Some(hitbox) = self.hitbox_editor.show(ui, before, 0.0, sprite.as_ref()) {
+                        (def.box_width, def.box_height) = (hitbox.width, hitbox.height);
+                    }
                     egui::Grid::new("sas1_res_monster_hitbox")
                         .num_columns(3)
                         .show(ui, |ui| {
                             f32_row(ui, "Box width", &mut def.box_width, vanilla.as_ref().map(|v| v.box_width), 1.0);
                             f32_row(ui, "Box height", &mut def.box_height, vanilla.as_ref().map(|v| v.box_height), 1.0);
                         });
+                    self.hitbox_editor.record(ui.ctx(), &def.name, before, hitbox_of(&def));
                 });
 
             ui.separator();

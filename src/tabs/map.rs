@@ -9,6 +9,7 @@ use crate::map_editor::{
     validate_map,
 };
 use crate::sas1_resalinated::Sas1State;
+use crate::tabs::transform::{BoxFrame, Grip, KEYS_HINT, Placement, Rules, drive};
 use eframe::egui;
 use egui::epaint::{Mesh, Vertex};
 use egui::{
@@ -88,6 +89,22 @@ fn seg_local_corners(cell: &SpriteCell, seg: &MapSeg) -> [Vec2; 4] {
 fn seg_cell<'a>(sheets: &'a TextureSheetCatalog, seg: &MapSeg) -> Option<&'a SpriteCell> {
     let sheet = sheets.get(&seg.texture).or_else(|| sheets.sheets.first())?;
     sheet.cells.get(usize::try_from(seg.idx).ok()?)?.as_ref()
+}
+
+/// The seg's box on screen. A seg whose cell is missing has no size.
+fn seg_frame(view: &View, sheets: &TextureSheetCatalog, seg: &MapSeg, layer: usize) -> BoxFrame {
+    let pivot = view.to_screen(vec2(seg.loc_x, seg.loc_y), layer);
+    let Some(cell) = seg_cell(sheets, seg) else {
+        return BoxFrame::point(pivot);
+    };
+    let scale = view.zoom * view.layer_scale(layer);
+    let corners = seg_local_corners(cell, seg);
+    BoxFrame {
+        pivot,
+        rotation: seg.rotation,
+        min: corners[0] * scale,
+        max: corners[2] * scale,
+    }
 }
 
 fn rotate(v: Vec2, rotation: f32) -> Vec2 {
@@ -383,6 +400,7 @@ impl MapTab<'_> {
         };
         if done {
             editor.selected = None;
+            editor.handles.clear();
             editor.recording = None;
             editor.overlay_dirty = true;
             touch!(editor);
@@ -1545,18 +1563,20 @@ impl MapTab<'_> {
             && editor.selected_layer < ENTITY_LAYER
             && let Some(seg) = map.layers[editor.selected_layer].get(index)
         {
-            let layer = editor.selected_layer;
-            let anchor = view.to_screen(vec2(seg.loc_x, seg.loc_y), layer);
+            let frame = seg_frame(&view, sheets, seg, editor.selected_layer);
+            let anchor = frame.pivot;
             match seg_cell(sheets, seg) {
-                Some(cell) => {
-                    let scale = view.zoom * view.layer_scale(layer);
-                    let corners = seg_local_corners(cell, seg)
-                        .map(|c| anchor + rotate(c, seg.rotation) * scale);
+                Some(_) => {
+                    let corners = frame.corners();
                     for edge in 0..4 {
                         painter.line_segment(
                             [corners[edge], corners[(edge + 1) % 4]],
                             Stroke::new(2.0, Color32::from_rgb(80, 230, 120)),
                         );
+                    }
+                    if editor.tool == MapTool::Select {
+                        frame.paint_handles(&painter, Rules::ALL);
+                        editor.handles.set_cursor(ui, &response, &frame, Rules::ALL, true);
                     }
                 }
                 None => {
@@ -1603,10 +1623,10 @@ impl MapTab<'_> {
         // Hints and cursor info.
         let hint = match editor.tool {
             MapTool::Select => {
-                "Select: click an object on the selected layer (Ctrl+click any visible layer), click again for the one below, drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms"
+                format!("Select: click an object on the selected layer (Ctrl+click any visible layer), click again for the one below, drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms. On the selected seg drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
             }
             MapTool::Collision | MapTool::Area => {
-                "Paint: left drag paints the brush value, right drag clears to 0, middle drag pans, wheel zooms"
+                "Paint: left drag paints the brush value, right drag clears to 0, middle drag pans, wheel zooms".to_string()
             }
         };
         let badge_width = rect.width() - 16.0;
@@ -1614,7 +1634,7 @@ impl MapTab<'_> {
             &painter,
             rect.left_top() + vec2(8.0, 8.0),
             false,
-            hint.to_string(),
+            hint,
             Color32::WHITE,
             badge_width,
         );
@@ -1679,7 +1699,7 @@ impl MapTab<'_> {
         let delta = ui.input(|input| input.pointer.delta());
         let shift = ui.input(|input| input.modifiers.shift);
         let ctrl = ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
-        if hovered && let Some(p) = pointer {
+        if hovered && !editor.handles.active() && let Some(p) = pointer {
             let wheel = ui.input(|input| input.smooth_scroll_delta.y);
             if wheel.abs() > 0.01 {
                 let before = view.to_world(p, ENTITY_LAYER);
@@ -1699,14 +1719,35 @@ impl MapTab<'_> {
         let primary_pressed =
             response.hovered() && ui.input(|input| input.pointer.primary_pressed());
         let press_origin = ui.input(|input| input.pointer.press_origin());
-        let primary_down = response.dragged_by(egui::PointerButton::Primary);
         let secondary_down = response.dragged_by(egui::PointerButton::Secondary)
             || response.clicked_by(egui::PointerButton::Secondary);
         let released = ui.input(|input| input.pointer.any_released());
 
         match editor.tool {
             MapTool::Select => {
-                if primary_pressed && let Some(p) = press_origin.or(pointer) {
+                if ui.input(|input| input.pointer.any_pressed()) {
+                    // An edit still open from a text field must not become part of the drag.
+                    editor.history.end_edit();
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Escape) && input.pointer.any_down()) {
+                    editor.handles.clear();
+                    if editor.history.cancel_edit(map) {
+                        touch!(editor);
+                    }
+                }
+                let on_handle = press_origin.or(pointer).filter(|_| primary_pressed).and_then(|p| {
+                    let layer = editor.selected_layer;
+                    let seg = map.layers.get(layer)?.get(editor.selected?)?;
+                    let frame = seg_frame(&view, sheets, seg, layer);
+                    Some((p, frame, frame.grip_at(p, Rules::ALL)?))
+                });
+                if let Some((p, frame, grip)) = on_handle
+                    && let Some(start) = selected_placement(map, editor.selected_layer, editor.selected)
+                {
+                    editor.click_next = None;
+                    editor.dragging = true;
+                    editor.handles.begin(grip, p, frame, Rules::ALL, 1.0, start);
+                } else if primary_pressed && let Some(p) = press_origin.or(pointer) {
                     let layer = editor.selected_layer;
                     if shift && layer < ENTITY_LAYER && editor.palette_cell.is_some() {
                         let world = view.to_world(p, layer);
@@ -1738,6 +1779,9 @@ impl MapTab<'_> {
                     editor.selected = pressed.map(|(_, index)| index);
                     editor.click_next = next;
                     editor.dragging = editor.selected.is_some();
+                    if let Some(start) = selected_placement(map, editor.selected_layer, editor.selected) {
+                        editor.handles.begin(Grip::Move, p, BoxFrame::point(p), Rules::MOVE, 1.0, start);
+                    }
                 }
                 if response.clicked_by(egui::PointerButton::Primary)
                     && let Some((next_layer, index)) = editor.click_next.take()
@@ -1746,15 +1790,20 @@ impl MapTab<'_> {
                     editor.selected = Some(index);
                 }
                 let layer = editor.selected_layer;
+                let selected = selected_placement(map, layer, editor.selected);
+                let scale = view.zoom * view.layer_scale(layer);
+                if let Some(((layer, index), target)) =
+                    drive(&mut editor.handles, ui, response, selected, scale)
+                    && map.placement(layer, index).is_some_and(|current| current != target)
+                {
+                    editor.history.checkpoint(map, EditKind::Objects);
+                    map.set_placement(layer, index, target);
+                    touch!(editor);
+                }
                 if let Some(index) = editor.selected
                     && delta != Vec2::ZERO
                 {
-                    let scale = view.zoom * view.layer_scale(layer);
-                    if primary_down && editor.dragging {
-                        editor.history.checkpoint(map, EditKind::Objects);
-                        map.translate_object(layer, index, delta / scale);
-                        touch!(editor);
-                    } else if secondary_down && layer < ENTITY_LAYER {
+                    if secondary_down && layer < ENTITY_LAYER {
                         editor.history.checkpoint(map, EditKind::Objects);
                         if let Some(seg) = map.layers[layer].get_mut(index) {
                             if shift {
@@ -2041,6 +2090,16 @@ impl MapTab<'_> {
     }
 }
 
+/// Key and placement of the selected object, to start a drag or nudge from.
+fn selected_placement(
+    map: &Sas1Map,
+    layer: usize,
+    selected: Option<usize>,
+) -> Option<((usize, usize), Placement)> {
+    let index = selected?;
+    Some(((layer, index), map.placement(layer, index)?))
+}
+
 fn draw_patch(painter: &egui::Painter, view: &View, state: &SequenceState, color: Color32) {
     if state.col_width <= 0 || state.col_height <= 0 {
         return;
@@ -2073,7 +2132,8 @@ trait MapObjects {
     fn restore_object(&mut self, layer: usize, index: usize, object: MapObject);
     fn clone_without_grids(&self) -> Sas1Map;
     fn object_position(&self, layer: usize, index: usize) -> Option<Vec2>;
-    fn translate_object(&mut self, layer: usize, index: usize, delta: Vec2);
+    fn placement(&self, layer: usize, index: usize) -> Option<Placement>;
+    fn set_placement(&mut self, layer: usize, index: usize, placement: Placement);
 }
 
 enum MapObject {
@@ -2134,15 +2194,26 @@ impl MapObjects for Sas1Map {
         }
     }
 
-    fn translate_object(&mut self, layer: usize, index: usize, delta: Vec2) {
+    /// Entities only have a location.
+    fn placement(&self, layer: usize, index: usize) -> Option<Placement> {
+        let loc = self.object_position(layer, index)?;
+        let seg = self.layers.get(layer).and_then(|segs| segs.get(index));
+        Some(Placement {
+            loc,
+            rotation: seg.map_or(0.0, |seg| seg.rotation),
+            scale: seg.map_or(vec2(1.0, 1.0), |seg| vec2(seg.scale_x, seg.scale_y)),
+        })
+    }
+
+    fn set_placement(&mut self, layer: usize, index: usize, placement: Placement) {
         if layer == ENTITY_LAYER {
             if let Some(entity) = self.entities.get_mut(index) {
-                entity.loc_x += delta.x;
-                entity.loc_y += delta.y;
+                (entity.loc_x, entity.loc_y) = placement.loc.into();
             }
         } else if let Some(seg) = self.layers.get_mut(layer).and_then(|l| l.get_mut(index)) {
-            seg.loc_x += delta.x;
-            seg.loc_y += delta.y;
+            (seg.loc_x, seg.loc_y) = placement.loc.into();
+            (seg.scale_x, seg.scale_y) = placement.scale.into();
+            seg.rotation = placement.rotation;
         }
     }
 }

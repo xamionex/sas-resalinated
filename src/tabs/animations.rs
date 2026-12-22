@@ -9,6 +9,7 @@ use egui::{Color32, Pos2, Rect, Stroke, Ui};
 use sas_parser::char_def::{Frame, KeyFrame, Part};
 use std::path::Path;
 
+const PART_HINT: &str = "Click selects a part and dragging it does what Drag part says. Drag its edge or corner to resize (Shift keeps proportions, Alt resizes from the center) or just outside a corner to rotate (Shift snaps). Arrows nudge (Shift by 10), Esc cancels a drag, Ctrl+Z undoes.";
 const TAG_SAS2_ANIM_FRAME: &str = "anim_sas2_frame";
 const TAG_SAS1_ANIM_FRAME: &str = "anim_sas1_frame";
 
@@ -1657,87 +1658,28 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
     match app.anim_editor.current_frame_index() {
         Some(fi) => {
             app.anim_editor.ensure_preview(ui.ctx(), fi);
-            if let Some((handle, (w, h))) = app
-                .anim_editor
-                .preview()
-                .map(|(handle, size)| (handle.clone(), size))
+            let editor = &mut app.anim_editor;
+            if let Some(preview) = &editor.preview
+                && let Some(frame) = editor
+                    .char_def
+                    .as_mut()
+                    .and_then(|char_def| char_def.frames.get_mut(fi))
             {
-                let avail = ui.available_size();
-                let scale = (avail.x / w as f32)
-                    .min(avail.y / h as f32)
-                    .min(4.0)
-                    .max(0.1);
-                let size = egui::vec2(w as f32 * scale, h as f32 * scale);
-                egui::ScrollArea::both().id_salt("preview").show(ui, |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-                    ui.painter().image(
-                        handle.id(),
-                        rect,
-                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                    if (response.clicked()
-                        || response.drag_started_by(egui::PointerButton::Primary))
-                        && let Some(pointer) = response.interact_pointer_pos()
-                    {
-                        let x = (pointer.x - rect.min.x) / scale;
-                        let y = (pointer.y - rect.min.y) / scale;
-                        let keep_selected = app
-                            .anim_editor
-                            .selected_part
-                            .filter(|part| {
-                                app.anim_editor.part_render_info(*part).is_some_and(|bounds| {
-                                    x >= bounds.min_x
-                                        && x <= bounds.max_x
-                                        && y >= bounds.min_y
-                                        && y <= bounds.max_y
-                                })
-                            });
-                        app.anim_editor.selected_part =
-                            keep_selected.or_else(|| app.anim_editor.part_at_canvas(x, y));
-                        app.anim_editor.playing = false;
-                    }
-                    if response.dragged_by(egui::PointerButton::Primary)
-                        && let Some(part_index) = app.anim_editor.selected_part
-                    {
-                        let delta = ui.input(|input| input.pointer.delta());
-                        let dx = delta.x / scale;
-                        let dy = delta.y / scale;
-                        let shift = ui.input(|input| input.modifiers.shift);
-                        if let Some(frame) = app
-                            .anim_editor
-                            .char_def
-                            .as_mut()
-                            .and_then(|char_def| char_def.frames.get_mut(fi))
-                        {
-                            let result = match app.anim_editor.gizmo_mode {
-                                AnimGizmoMode::Move => {
-                                    anim_tools::move_part(frame, part_index, dx, dy)
-                                }
-                                AnimGizmoMode::Rotate => anim_tools::rotate_part(
-                                    frame,
-                                    part_index,
-                                    dx * if shift { 0.005 } else { 0.02 },
-                                ),
-                                AnimGizmoMode::Scale => {
-                                    let sx = (1.0 + dx * 0.01).clamp(0.05, 20.0);
-                                    let sy = (1.0 + dy * 0.01).clamp(0.05, 20.0);
-                                    if shift {
-                                        anim_tools::scale_part(frame, part_index, sx, sx)
-                                    } else {
-                                        anim_tools::scale_part(frame, part_index, sx, sy)
-                                    }
-                                }
-                            };
-                            if result.is_ok() {
-                                app.anim_editor.dirty = true;
-                                app.anim_editor.invalidate_preview();
-                            }
-                        }
-                    }
-                    draw_part_overlay(app, ui, rect, scale);
-                });
+                ui.small(PART_HINT);
+                let edit = editor.part_canvas.show(
+                    ui,
+                    preview,
+                    editor.gizmo_mode,
+                    &mut editor.selected_part,
+                    frame,
+                );
+                if edit.pressed {
+                    editor.playing = false;
+                }
+                if edit.changed {
+                    editor.dirty = true;
+                    editor.invalidate_preview();
+                }
             } else {
                 ui.colored_label(
                     Color32::YELLOW,
@@ -1749,46 +1691,6 @@ fn show_preview_and_timeline(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.label("Select a keyframe with a valid frame reference to preview.");
         }
     }
-}
-
-/// Draw a highlight box and a center gizmo on the selected part of the preview frame.
-fn draw_part_overlay(app: &ResalinatedApp, ui: &mut Ui, rect: Rect, scale: f32) {
-    let Some(pi) = app.anim_editor.selected_part else {
-        return;
-    };
-    let Some(r) = app.anim_editor.part_render_info(pi) else {
-        return;
-    };
-    let painter = ui.painter();
-
-    let to_screen = |x: f32, y: f32| Pos2::new(rect.min.x + x * scale, rect.min.y + y * scale);
-
-    let box_rect = Rect::from_min_max(to_screen(r.min_x, r.min_y), to_screen(r.max_x, r.max_y));
-    painter.rect_filled(
-        box_rect,
-        0.0,
-        Color32::from_rgba_unmultiplied(60, 200, 255, 30),
-    );
-    painter.rect_stroke(
-        box_rect,
-        0.0,
-        Stroke::new(1.5_f32, Color32::from_rgb(60, 200, 255)),
-        egui::StrokeKind::Middle,
-    );
-
-    // Gizmo: crosshair at the part's center.
-    let c = to_screen(r.center_x, r.center_y);
-    let arm = 6.0_f32.max(4.0 * scale);
-    let gc = Color32::from_rgb(255, 220, 80);
-    painter.line_segment(
-        [Pos2::new(c.x - arm, c.y), Pos2::new(c.x + arm, c.y)],
-        Stroke::new(1.5_f32, gc),
-    );
-    painter.line_segment(
-        [Pos2::new(c.x, c.y - arm), Pos2::new(c.x, c.y + arm)],
-        Stroke::new(1.5_f32, gc),
-    );
-    painter.circle_stroke(c, 3.0_f32.max(2.0 * scale), Stroke::new(1.5_f32, gc));
 }
 
 fn default_part() -> Part {
@@ -1809,7 +1711,7 @@ pub mod sas1 {
     use crate::anim_tools;
     use crate::sas1_resalinated::Sas1State;
     use eframe::egui;
-    use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
+    use egui::{Color32, Ui};
     use sas_parser::char_def::{Frame, KeyFrame};
     use sas_parser::sas1::char_def::Sas1CharDef;
     use super::script_command_editor;
@@ -3171,140 +3073,28 @@ pub mod sas1 {
 
             match self.anim_current_frame_index() {
                 Some(frame_index) => {
-                    if let Some(handle) = self.anim_ensure_preview(ctx, frame_index) {
-                        let available = ui.available_size();
-                        let size = handle.size_vec2();
-                        let scale = (available.x / size.x)
-                            .min(available.y / size.y)
-                            .min(4.0)
-                            .max(0.1);
-                        let display_size = vec2(size.x * scale, size.y * scale);
-                        egui::ScrollArea::both()
-                            .id_salt("sas1_res_anim_preview")
-                            .show(ui, |ui| {
-                                let (rect, response) =
-                                    ui.allocate_exact_size(display_size, egui::Sense::click_and_drag());
-                                ui.painter().image(
-                                    handle.id(),
-                                    rect,
-                                    Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                                    Color32::WHITE,
-                                );
-                                if (response.clicked()
-                                    || response.drag_started_by(egui::PointerButton::Primary))
-                                    && let Some(pointer) = response.interact_pointer_pos()
-                                {
-                                    let x = (pointer.x - rect.min.x) / scale;
-                                    let y = (pointer.y - rect.min.y) / scale;
-                                    let keep_selected = self
-                                        .anim_selected_part
-                                        .filter(|part| {
-                                            self.anim_part_bounds(*part).is_some_and(|bounds| {
-                                                x >= bounds.min_x
-                                                    && x <= bounds.max_x
-                                                    && y >= bounds.min_y
-                                                    && y <= bounds.max_y
-                                            })
-                                        });
-                                    self.anim_selected_part =
-                                        keep_selected.or_else(|| self.anim_part_at_canvas(x, y));
-                                    self.anim_playing = false;
-                                }
-                                if response.dragged_by(egui::PointerButton::Primary)
-                                    && let Some(part_index) = self.anim_selected_part
-                                {
-                                    let delta = ui.input(|input| input.pointer.delta());
-                                    let dx = delta.x / scale;
-                                    let dy = delta.y / scale;
-                                    let shift = ui.input(|input| input.modifiers.shift);
-                                    if let Some(Some(frame)) = self
-                                        .char_def
-                                        .as_mut()
-                                        .and_then(|char_def| char_def.frames.get_mut(frame_index))
-                                    {
-                                        let result = match self.anim_gizmo_mode {
-                                            AnimGizmoMode::Move => anim_tools::move_part(
-                                                frame,
-                                                part_index,
-                                                dx,
-                                                dy,
-                                            ),
-                                            AnimGizmoMode::Rotate => anim_tools::rotate_part(
-                                                frame,
-                                                part_index,
-                                                dx * if shift { 0.005 } else { 0.02 },
-                                            ),
-                                            AnimGizmoMode::Scale => {
-                                                let sx = (1.0 + dx * 0.01).clamp(0.05, 20.0);
-                                                let sy = (1.0 + dy * 0.01).clamp(0.05, 20.0);
-                                                if shift {
-                                                    anim_tools::scale_part(
-                                                        frame,
-                                                        part_index,
-                                                        sx,
-                                                        sx,
-                                                    )
-                                                } else {
-                                                    anim_tools::scale_part(
-                                                        frame,
-                                                        part_index,
-                                                        sx,
-                                                        sy,
-                                                    )
-                                                }
-                                            }
-                                        };
-                                        if result.is_ok() {
-                                            self.anim_dirty = true;
-                                            self.anim_invalidate_preview();
-                                        }
-                                    }
-                                }
-                                if let Some(part_index) = self.anim_selected_part
-                                    && let Some(bounds) = self.anim_part_bounds(part_index)
-                                {
-                                    let to_screen = |x: f32, y: f32| {
-                                        Pos2::new(rect.min.x + x * scale, rect.min.y + y * scale)
-                                    };
-                                    let box_rect = Rect::from_min_max(
-                                        to_screen(bounds.min_x, bounds.min_y),
-                                        to_screen(bounds.max_x, bounds.max_y),
-                                    );
-                                    ui.painter().rect_filled(
-                                        box_rect,
-                                        0.0,
-                                        Color32::from_rgba_unmultiplied(60, 200, 255, 30),
-                                    );
-                                    ui.painter().rect_stroke(
-                                        box_rect,
-                                        0.0,
-                                        Stroke::new(1.5_f32, Color32::from_rgb(60, 200, 255)),
-                                        egui::StrokeKind::Middle,
-                                    );
-                                    let center = to_screen(bounds.center_x, bounds.center_y);
-                                    let arm = 6.0_f32.max(4.0 * scale);
-                                    let color = Color32::from_rgb(255, 220, 80);
-                                    ui.painter().line_segment(
-                                        [
-                                            Pos2::new(center.x - arm, center.y),
-                                            Pos2::new(center.x + arm, center.y),
-                                        ],
-                                        Stroke::new(1.5_f32, color),
-                                    );
-                                    ui.painter().line_segment(
-                                        [
-                                            Pos2::new(center.x, center.y - arm),
-                                            Pos2::new(center.x, center.y + arm),
-                                        ],
-                                        Stroke::new(1.5_f32, color),
-                                    );
-                                    ui.painter().circle_stroke(
-                                        center,
-                                        3.0_f32.max(2.0 * scale),
-                                        Stroke::new(1.5_f32, color),
-                                    );
-                                }
-                            });
+                    let preview = self.anim_ensure_preview(ctx, frame_index);
+                    if let Some(preview) = preview
+                        && let Some(Some(frame)) = self
+                            .char_def
+                            .as_mut()
+                            .and_then(|char_def| char_def.frames.get_mut(frame_index))
+                    {
+                        ui.small(super::PART_HINT);
+                        let edit = self.anim_part_canvas.show(
+                            ui,
+                            &preview,
+                            self.anim_gizmo_mode,
+                            &mut self.anim_selected_part,
+                            frame,
+                        );
+                        if edit.pressed {
+                            self.anim_playing = false;
+                        }
+                        if edit.changed {
+                            self.anim_dirty = true;
+                            self.anim_invalidate_preview();
+                        }
                     } else {
                         ui.colored_label(
                             Color32::YELLOW,

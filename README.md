@@ -57,7 +57,7 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   editor. Command entries stay read-only.
 - Textures: browse the sheet metadata on a pan and zoom canvas. The wheel zooms, middle drag pans,
   click selects a cell, left drag moves it, right drag resizes it, Shift+click sets its origin and
-  Ctrl+Z undoes cell edits. The cell list adds and removes cells and edits their fields. A new cell
+  Ctrl+Z undoes cell edits. Its edges and corners can be dragged too, see Transform handles. The cell list adds and removes cells and edits their fields. A new cell
   goes into free space, growing the sheet downward when there is none. A single cell or the whole
   sheet can be edited in an external image editor, and PNGs can be imported or exported. Preset
   Info saves the cell metadata and PNGs with the preset assets, and Manager Apply writes them to
@@ -83,7 +83,7 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   collision or area overlay. Shift+click places the selected palette cell. Layers 0 to 18 hold sprite segs and layer 19 holds entities; click
   selects on the selected layer, Ctrl+click picks from any visible layer, clicking the same spot
   again goes to the object below, drag moves, right drag
-  rotates (Shift scales). Segs and entities can be placed from the sheet palette or monster list,
+  rotates (Shift scales). The selected seg also has transform handles. Segs and entities can be placed from the sheet palette or monster list,
   replaced, duplicated, deleted and reordered; sequence seg IDs follow deletes and reorders.
   Show underground view draws the inside layers in front instead of the outside ones, and Dim
   other view (on by default) fades the rest.
@@ -106,6 +106,13 @@ The game is detected from the selected folder. Salt and Sanctuary uses the lower
   Equipment, animation and sound values use pickers instead of raw ids. Every field has a reset
   button against vanilla, and props such as chests, switches and traps render their first animation
   when they have no idle animation.
+- Transform handles (both games): texture cells, monster hitboxes, animation parts, map segs and
+  skill tree backgrounds share the same controls. Drag an edge or corner to resize while the
+  opposite side stays put, with Shift to keep the proportions of a corner drag and Alt to resize from the center.
+  Drag the inside to move, holding Shift after the press to lock one axis. Drag just outside a corner to rotate
+  parts, segs and backgrounds around their origin, with Shift to snap to 15 degrees. Arrow keys nudge by 1, or by 10 with
+  Shift. Esc cancels a drag and Ctrl+Z undoes it in one step. Hitboxes only resize: their width is
+  always centered, and the bottom edge only moves in Salt and Sacrifice.
 - Manager and Preset Info: the same preset flow as Salt and Sacrifice. Apply writes every merged
   catalog to `BepInEx/config/amione.SaS1Resalter`, mirroring the game's relative layout. Game data
   files are never replaced or modified.
