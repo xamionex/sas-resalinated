@@ -47,6 +47,18 @@ impl ResalinatedApp {
                 }
             }
         }
+        if ui
+            .add_enabled(
+                crate::steam::games_missing(&self.config),
+                egui::Button::new("Find Games"),
+            )
+            .on_hover_text("Look for the games in your Steam libraries.\nFolders that already work are kept.")
+            .on_disabled_hover_text("Both games are already set.")
+            .clicked()
+        {
+            self.find_games(crate::steam::find_games());
+            ui.close();
+        }
         ui.separator();
         let target = other_game(self.current_game());
         let name = match target {
@@ -68,6 +80,26 @@ impl ResalinatedApp {
                 self.config.startup_game = None;
             }
             self.config_save_timer = 0.1;
+        }
+    }
+
+    /// Use the found folders for games without a working one and load the open game if it was one of them.
+    pub fn find_games(&mut self, found: Vec<(Game, PathBuf)>) {
+        let game = self.current_game();
+        let filled = crate::steam::fill_missing(&mut self.config, found);
+        self.error_message = None;
+        if filled.contains(&game) {
+            if let Some(folder) = self.config.game_path(game).cloned() {
+                self.set_game_path(folder);
+            }
+        } else if !filled.is_empty() {
+            self.config_save_timer = 0.1;
+        }
+        if !crate::steam::has_game(&self.config, game) {
+            self.error_message = Some(format!(
+                "{} was not found in your Steam libraries. Choose its folder with Set Game Folder.",
+                game.label()
+            ));
         }
     }
 

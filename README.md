@@ -11,7 +11,7 @@ for Salt and Sacrifice.
 
 ## Getting started
 
-1. Pick your game folder in the Game Paths menu.
+1. The editor finds your Steam games by itself. If it doesn't, pick the folder in the Game Paths menu.
 2. Change something in any of the tabs.
 3. In Preset Info, name your preset and save it.
 4. In Manager, enable the preset and click Apply Now.

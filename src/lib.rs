@@ -39,6 +39,7 @@ pub mod sidecars;
 pub mod skilltree;
 pub mod skilltree_sas2;
 pub mod spell_weapons;
+pub mod steam;
 pub mod spell_assets;
 pub mod spells;
 pub mod tabs;
@@ -282,6 +283,15 @@ fn apply_steam_deck_dpi_workaround() {
 
 /// Run a Resalinated edition. The edition decides the default supported game and config folder.
 pub fn run(edition: Edition) -> eframe::Result<()> {
+    start(edition, false)
+}
+
+/// Run without a fixed game: open the installed one, and ask on first open when both are installed.
+pub fn run_any_game() -> eframe::Result<()> {
+    start(Edition::Sas2, true)
+}
+
+fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
     sas_ui::attach_parent_console();
     sas_ui::install_crash_log(
         log_dir(),
@@ -322,6 +332,12 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
     }
 
     let mut config = ResalinatedConfig::load(edition);
+    let first_open = config.sas1_game_path.is_none() && config.sas2_game_path.is_none();
+    if steam::games_missing(&config)
+        && !steam::fill_missing(&mut config, steam::find_games()).is_empty()
+    {
+        config.save(edition);
+    }
     let mut startup_error = None;
     let mut folder_game = None;
     if let Some(folder) = startup.game_folder.clone() {
@@ -336,9 +352,17 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
         }
     }
     // A game folder on the command line names the game, so it skips the picker and the remembered game.
-    let pick_game = config.pick_game_on_startup && folder_game.is_none();
+    let mut pick_game = config.pick_game_on_startup && folder_game.is_none();
     let remembered = if pick_game { None } else { config.startup_game() };
-    let start_edition = folder_game.or(remembered).map(edition_for).unwrap_or(edition);
+    let mut start_edition = folder_game.or(remembered).map(edition_for).unwrap_or(edition);
+    let mut ask_first = false;
+    if any_game && !pick_game && folder_game.is_none() && remembered.is_none() {
+        match steam::first_game(&config, first_open) {
+            steam::FirstGame::Open(found) => start_edition = found,
+            steam::FirstGame::Ask => ask_first = true,
+        }
+    }
+    pick_game |= ask_first;
 
     let mut builder = egui::ViewportBuilder::default().with_title(window_title(start_edition));
     if config.save_window_position {
@@ -392,7 +416,8 @@ pub fn run(edition: Edition) -> eframe::Result<()> {
                 app.error_message = Some(error);
             }
             if pick_game {
-                app.startup_picker = Some(false);
+                // The first answer is remembered unless the user unticks it.
+                app.startup_picker = Some(ask_first);
                 app.pending_import = import_path;
             } else if let Some(path) = import_path {
                 run_startup_import(&mut app, &path);

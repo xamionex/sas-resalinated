@@ -39,6 +39,16 @@ fn paths_and_game_switching() {
         "setting the other path must not switch"
     );
 
+    // Found folders fill what is missing and load the open game, but never replace a working folder.
+    app.config.sas2_game_path = None;
+    app.find_games(Vec::new());
+    assert!(app.error_message.take().is_some());
+    app.find_games(vec![(Game::Sas1, root.join("other")), (Game::Sas2, sas2.clone())]);
+    assert_eq!(app.error_message, None);
+    assert_eq!(app.config.sas1_game_path.as_ref(), Some(&sas1));
+    assert_eq!(app.config.sas2_game_path.as_ref(), Some(&sas2));
+    assert_eq!(app.game_path.as_ref(), Some(&sas2));
+
     app.edit_folder_name = "unsaved".into();
     app.switch_game(&ctx, Game::Sas1);
     assert_eq!(app.active_game, Some(Game::Sas1));

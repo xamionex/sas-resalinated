@@ -4547,9 +4547,18 @@ impl eframe::App for ResalinatedApp {
                         current_game.label()
                     ),
                 );
-                if ui.button("Set Game Folder").clicked() {
-                    self.choose_game_folder();
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Set Game Folder").clicked() {
+                        self.choose_game_folder();
+                    }
+                    if ui
+                        .button("Find Games")
+                        .on_hover_text("Look for the games in your Steam libraries.")
+                        .clicked()
+                    {
+                        self.find_games(crate::steam::find_games());
+                    }
+                });
             }
             if let Some(err) = &self.catalog_error {
                 ui.colored_label(egui::Color32::RED, format!("Loot catalog error: {}", err));
