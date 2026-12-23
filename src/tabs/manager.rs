@@ -89,35 +89,38 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 });
             }
 
-            if ui.button("Import Preset").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+            let sas1 = app.active_game == Some(sas_parser::Game::Sas1);
+            let preset = ui.button("Import Preset").on_hover_text(if sas1 {
+                "Import a preset zip, or the zip of a Desalinated or Resalted style mod"
+            } else {
+                "Import a preset zip"
+            });
+            let mut chosen = None;
+            if preset.clicked() {
+                chosen = rfd::FileDialog::new()
                     .add_filter("Zip archive", &["zip"])
-                    .pick_file()
-                {
-                    if let Err(e) = app.preset_manager.import_preset(&path) {
-                        app.error_message = Some(e);
-                    } else {
-                        app.error_message = None;
-                    }
-                }
+                    .pick_file();
             }
-            if app.active_game == Some(sas_parser::Game::Sas1)
+            if sas1
                 && ui
-                    .button("Import Desalinated Folder")
+                    .button("Import Mod Folder")
                     .on_hover_text(
-                        "Read a Desalinated 3.0 or 2.1 mod folder into a new SaS1 preset",
+                        "Make a preset from an unpacked mod: Desalinated mods, weapon packs for Desalinated, mods with the game's data files, or .xnb textures.",
                     )
                     .clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
-                match crate::desalinated_import::import_folder_into_preset(app, &path) {
-                    Ok(folder) => {
-                        app.error_message = None;
-                        app.manager_selected_available = None;
-                        app.manager_selected_enabled = None;
-                        let _ = folder;
-                    }
-                    Err(error) => app.error_message = Some(error),
+                chosen = rfd::FileDialog::new().pick_folder();
+            }
+            if let Some(path) = chosen {
+                let result = if sas1 {
+                    crate::import_startup_path(app, &path).map(|_| ())
+                } else {
+                    app.preset_manager.import_preset(&path)
+                };
+                app.error_message = result.err();
+                if app.error_message.is_none() {
+                    app.manager_selected_available = None;
+                    app.manager_selected_enabled = None;
                 }
             }
         });
@@ -302,7 +305,7 @@ fn show_import_report(app: &mut ResalinatedApp, ui: &mut Ui) {
         return;
     };
     ui.separator();
-    egui::CollapsingHeader::new("Desalinated import report")
+    egui::CollapsingHeader::new("Import report")
         .default_open(true)
         .show(ui, |ui| {
             egui::ScrollArea::both()

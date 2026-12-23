@@ -2977,9 +2977,9 @@ impl ResalinatedApp {
 
         self.save_randomizer_to_preset(folder_name)?;
 
-        // Shop edits are a delta of the store scripts, so a preset keeps the game's dialog text.
+        // Only changed dialog nodes are stored, so the rest follows the game.
         if let (Some(vanilla), Some(working)) = (&self.sas1.vanilla_dialog, &self.sas1.dialog) {
-            let delta = sas_parser::sas1::dialog::store_script_delta(vanilla, working);
+            let delta = sas_parser::sas1::dialog::dialog_delta(vanilla, working);
             let bytes = delta.to_bytes().map_err(|e| e.to_string())?;
             self.preset_manager
                 .save_preset_file(folder_name, "shop_edits.zdx", &bytes)?;

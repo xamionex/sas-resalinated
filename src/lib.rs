@@ -128,9 +128,7 @@ fn print_help(prog: &str) {
     eprintln!("Usage: {prog} [options]");
     eprintln!();
     eprintln!("Options:");
-    eprintln!(
-        "  --import <path>       Import a preset zip or a Desalinated folder or zip at startup."
-    );
+    eprintln!("  --import <path>       Import a preset zip, a mod folder or a mod zip at startup.");
     eprintln!(
         "  --game-folder <path>  Use this game folder for this run without saving the config."
     );
@@ -142,14 +140,14 @@ fn print_help(prog: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ZipImportKind {
     Preset,
-    Desalinated,
+    Mod,
 }
 
 fn classify_import_zip(path: &Path) -> Result<ZipImportKind, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
     let mut has_preset = false;
-    let mut has_desalinated = false;
+    let mut has_mod = false;
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|error| error.to_string())?;
         let name = entry
@@ -160,17 +158,17 @@ fn classify_import_zip(path: &Path) -> Result<ZipImportKind, String> {
         if name == "preset.json" || name.ends_with("/preset.json") {
             has_preset = true;
         }
-        if name.contains("gamedata/") || name.starts_with("gamedata/") {
-            has_desalinated = true;
+        if crate::desalinated_import::recognizes(&name) {
+            has_mod = true;
         }
     }
-    if has_desalinated && !has_preset {
-        Ok(ZipImportKind::Desalinated)
+    if has_mod && !has_preset {
+        Ok(ZipImportKind::Mod)
     } else if has_preset {
         Ok(ZipImportKind::Preset)
     } else {
         Err(format!(
-            "{} is neither a preset zip nor a Desalinated zip.",
+            "{} has neither a preset nor a mod that can be imported.",
             path.display()
         ))
     }
@@ -225,30 +223,18 @@ fn extract_import_zip(path: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn unpacked_desalinated_source(root: &Path) -> PathBuf {
-    if crate::desalinated_import::locate_data_root(root).is_some() {
-        return root.to_path_buf();
-    }
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() && crate::desalinated_import::locate_data_root(&path).is_some() {
-                return path;
-            }
-        }
-    }
-    root.to_path_buf()
-}
-
-/// Apply a `--import` path: a preset zip, a Desalinated folder or a Desalinated zip.
+/// Import a mod folder, a mod zip or a preset zip. Used by `--import` and the Manager.
 pub fn import_startup_path(app: &mut ResalinatedApp, path: &Path) -> Result<String, String> {
     let metadata = fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let name = |stem: Option<&std::ffi::OsStr>| {
+        stem.map(|stem| stem.to_string_lossy().trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Imported mod".into())
+    };
     if metadata.is_dir() {
-        let folder = crate::desalinated_import::import_folder_into_preset(app, path)?;
-        return Ok(format!("Imported Desalinated folder into preset {folder}"));
-    }
-    if !metadata.is_file() {
-        return Err(format!("{} is not a file or folder.", path.display()));
+        let name = name(path.file_name());
+        crate::desalinated_import::import_folder_into_preset(app, path, &name)?;
+        return Ok(format!("Imported the mod as the preset {name}."));
     }
     let is_zip = path
         .extension()
@@ -256,7 +242,7 @@ pub fn import_startup_path(app: &mut ResalinatedApp, path: &Path) -> Result<Stri
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
     if !is_zip {
         return Err(format!(
-            "{} is not a zip file or Desalinated folder.",
+            "{} is not a zip file or folder. Unpack other archives first and import the folder.",
             path.display()
         ));
     }
@@ -265,12 +251,12 @@ pub fn import_startup_path(app: &mut ResalinatedApp, path: &Path) -> Result<Stri
             app.preset_manager.import_preset(path)?;
             Ok(format!("Imported preset zip {}.", path.display()))
         }
-        ZipImportKind::Desalinated => {
+        ZipImportKind::Mod => {
+            let name = name(path.file_stem());
             let temp = extract_import_zip(path)?;
-            let source = unpacked_desalinated_source(&temp);
-            let result = crate::desalinated_import::import_folder_into_preset(app, &source);
+            let result = crate::desalinated_import::import_folder_into_preset(app, &temp, &name);
             let _ = fs::remove_dir_all(&temp);
-            result.map(|folder| format!("Imported Desalinated zip into preset {folder}"))
+            result.map(|_| format!("Imported the mod as the preset {name}."))
         }
     }
 }
@@ -503,7 +489,7 @@ mod tests {
         );
         assert_eq!(
             classify_import_zip(&desalinated).unwrap(),
-            ZipImportKind::Desalinated
+            ZipImportKind::Mod
         );
         let other = write_zip("other.zip", &[("notes/readme.txt", "hi")]);
         assert!(classify_import_zip(&other).is_err());
