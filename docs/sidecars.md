@@ -899,9 +899,12 @@ Item and skill affixes in SaS1 know these keywords:
 | `wds`, `fat` | Wounds and fatigue |
 | `gold`, `salt`, `cpt` | Gold, salt and corruption |
 | `mainrank` | Upgrade level of the weapon |
-| `twohanded`, `fists`, `nobal` | 1 with a two handed grip, without a weapon, or with a ring that stops the balance |
+| `eqp` | Share of the equip load in use |
+| `twohanded`, `fists`, `nobal` | 1 with a two handed grip (not for bows), without a weapon, or with a ring that stops the balance |
 | `fire`, `light`, `poison`, `holy`, `arcane` | 1 when the weapon has that element |
-| `dagger`, `sword`, `greatsword` and the other weapon types | 1 when the weapon is of that type |
+| `dagger`, `sword`, `greatsword` and the other weapon types | 1 when the weapon in the main hand is of that type |
+| `wand`, `pistol`, `crossbow`, `shield` | 1 when it is in the off hand |
+| `greatweap`, `sword_class`, `berserk_class`, `macefighter_class`, `spear_class`, `whip_class`, `marksman_class` | 1 when the weapon belongs to that group |
 
 In Desalinated `hp` is the maximum and `xhp` the current value. The importer swaps them.
 
@@ -913,8 +916,9 @@ against `sas-parser/tests/fixtures/value_expr_vectors.json`.
 Manager makes a SaS1 preset from a Desalinated 3.0 or 2.1 mod, given as a folder or zip. It also takes raw
 game files (`loot.zlx`, `monsters.zox`, `dialog.zdx`) and textures.
 
-Items start as the game's own version, and only what the mod changed compared to Desalinated's vanilla data
-is applied. An item can hold one element, so mixed element damage becomes one attack value and the strongest
+Desalinated loads a mod as the complete game data, so its mods contain every item, changed or not. The
+importer compares them with Desalinated's vanilla data and applies only the differences to the game's own
+items. An item can hold one element, so mixed element damage becomes one attack value and the strongest
 element. Skill requirements become class ranks.
 
 The report in Manager lists what couldn't be converted. A mod that changes nothing isn't imported.
