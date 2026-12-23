@@ -39,7 +39,6 @@ pub mod skill_picker;
 pub mod skilltree;
 pub mod skilltree_sas2;
 pub mod skilltree_sas2_localization;
-pub mod spell_editor_support;
 pub mod spell_nodes;
 pub mod spells;
 pub mod talismans;
