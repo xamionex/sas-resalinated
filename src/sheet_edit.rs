@@ -26,7 +26,7 @@ pub fn load_sheet_image(png: &Path, xnb: &Path) -> Result<RgbaImage, String> {
     }
 }
 
-fn save_png(image: &RgbaImage, path: &Path) -> Result<(), String> {
+pub fn save_png(image: &RgbaImage, path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
@@ -37,7 +37,12 @@ fn save_png(image: &RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 pub fn save_blank_sheet(png: &Path) -> Result<(), String> {
-    save_png(&RgbaImage::new(BLANK_SHEET, BLANK_SHEET), png)
+    save_blank(png, BLANK_SHEET)
+}
+
+/// Write a transparent image with sides of `size` pixels.
+pub fn save_blank(png: &Path, size: u32) -> Result<(), String> {
+    save_png(&RgbaImage::new(size, size), png)
 }
 
 /// Open a file in the configured editor, or with the OS handler when none is set.
@@ -217,6 +222,56 @@ pub fn paste_cell(sheet: &mut RgbaImage, rect: CellRect, cell: &RgbaImage) -> Re
     Ok(())
 }
 
+pub fn overlaps(a: CellRect, b: CellRect) -> bool {
+    a.0 < b.0.saturating_add(b.2)
+        && b.0 < a.0.saturating_add(a.2)
+        && a.1 < b.1.saturating_add(b.3)
+        && b.1 < a.1.saturating_add(a.3)
+}
+
+pub fn check_size(image: &RgbaImage) -> Result<(), String> {
+    let usable = 1..=MAX_SHEET;
+    if usable.contains(&image.width()) && usable.contains(&image.height()) {
+        Ok(())
+    } else {
+        Err(format!("The image has to be between 1 and {MAX_SHEET} pixels on each side"))
+    }
+}
+
+/// Give one cell a new image and return where it now lies on the sheet.
+/// It stays in place when the size matches and no other cell shares its pixels. Otherwise it moves to free space, so the other cells keep their look.
+/// `others` are the other cells of the sheet, and `occupied` is what a moved cell has to stay clear of. A new cell has no size yet.
+pub fn replace_cell_image(
+    png: &Path,
+    xnb: &Path,
+    current: CellRect,
+    others: &[CellRect],
+    occupied: &[CellRect],
+    image: &RgbaImage,
+) -> Result<CellRect, String> {
+    check_size(image)?;
+    let (w, h) = (image.width() as i32, image.height() as i32);
+    let stays = (current.2, current.3) == (w, h) && !others.iter().any(|other| overlaps(current, *other));
+    let rect = if stays {
+        current
+    } else {
+        let placed = place_new_cell(png, xnb, occupied, w, h)?;
+        (placed.x, placed.y, w, h)
+    };
+    let mut sheet = load_sheet_image(png, xnb)?;
+    paste_cell(&mut sheet, rect, image)?;
+    save_png(&sheet, png)?;
+    Ok(rect)
+}
+
+/// Make a rectangle of the sheet transparent.
+pub fn clear_cell(png: &Path, rect: CellRect) -> Result<(), String> {
+    let mut sheet = load_sheet_image(png, Path::new(""))?;
+    let blank = RgbaImage::new(rect.2.max(0) as u32, rect.3.max(0) as u32);
+    imageops::replace(&mut sheet, &blank, rect.0 as i64, rect.1 as i64);
+    save_png(&sheet, png)
+}
+
 /// Folder for single cell PNGs. It is outside the preset working folder so they never reach a preset.
 pub fn cell_temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("sas-resalinated-cells-{}", std::process::id()))
@@ -224,7 +279,7 @@ pub fn cell_temp_dir() -> PathBuf {
 
 type Stamp = Option<(SystemTime, u64)>;
 
-fn stamp(path: &Path) -> Stamp {
+pub fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
@@ -232,7 +287,6 @@ fn stamp(path: &Path) -> Stamp {
 struct CellEdit {
     texture: String,
     index: usize,
-    rect: CellRect,
     temp: PathBuf,
     png: PathBuf,
     xnb: PathBuf,
@@ -276,7 +330,6 @@ impl CellEdits {
         self.0.push(CellEdit {
             texture: texture.to_string(),
             index,
-            rect,
             seen: stamp(&temp),
             temp: temp.clone(),
             png,
@@ -286,7 +339,8 @@ impl CellEdits {
     }
 
     /// Paste every cell PNG saved since the last poll back into its sheet override.
-    pub fn poll(&mut self) -> Vec<CellEditEvent> {
+    /// `rect_of` gives the place a cell has now, since it may have moved after it was opened.
+    pub fn poll(&mut self, rect_of: impl Fn(&str, usize) -> Option<CellRect>) -> Vec<CellEditEvent> {
         let mut events = Vec::new();
         for edit in &mut self.0 {
             let now = stamp(&edit.temp);
@@ -298,10 +352,13 @@ impl CellEdits {
                 continue;
             };
             edit.seen = now;
-            let result = load_sheet_image(&edit.png, &edit.xnb).and_then(|mut sheet| {
-                paste_cell(&mut sheet, edit.rect, &cell)?;
-                save_png(&sheet, &edit.png)
-            });
+            let result = rect_of(&edit.texture, edit.index)
+                .ok_or_else(|| "The cell no longer exists".to_string())
+                .and_then(|rect| {
+                    let mut sheet = load_sheet_image(&edit.png, &edit.xnb)?;
+                    paste_cell(&mut sheet, rect, &cell)?;
+                    save_png(&sheet, &edit.png)
+                });
             events.push(match result {
                 Ok(()) => CellEditEvent {
                     changed: Some(edit.texture.clone()),
@@ -371,6 +428,14 @@ impl<T: Clone + PartialEq> CellHistory<T> {
         self.open = false;
         self.undo.pop()
     }
+
+    /// Drop the steps of a texture whose cells were changed outside of this history.
+    pub fn forget(&mut self, texture: &str) {
+        if self.texture == texture {
+            self.undo.clear();
+            self.open = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -400,6 +465,29 @@ mod tests {
         );
         assert_eq!(find_free_spot((100, 100), &[(0, 0, 100, 100)], None, 1, 1), None);
         assert_eq!(find_free_spot((100, 100), &[], None, 101, 1), None);
+    }
+
+    #[test]
+    fn a_new_cell_image_stays_in_place_only_when_nothing_else_uses_the_pixels() {
+        let dir = temp_dir("replace");
+        let (png, xnb) = (dir.join("sheet.png"), dir.join("no.xnb"));
+        let old = Rgba([9, 8, 7, 255]);
+        let new = Rgba([1, 2, 3, 255]);
+        RgbaImage::from_pixel(64, 64, old).save(&png).unwrap();
+        let cell = (0, 0, 32, 32);
+        let other = (32, 0, 32, 32);
+        let same_size = RgbaImage::from_pixel(32, 32, new);
+        assert_eq!(replace_cell_image(&png, &xnb, cell, &[other], &[cell, other], &same_size).unwrap(), cell);
+        let bigger = RgbaImage::from_pixel(40, 40, new);
+        let moved = replace_cell_image(&png, &xnb, cell, &[other], &[cell, other], &bigger).unwrap();
+        assert_eq!(moved, (0, 65, 40, 40));
+        let shared = (10, 10, 32, 32);
+        let moved = replace_cell_image(&png, &xnb, cell, &[shared], &[cell, shared], &same_size).unwrap();
+        assert_ne!(moved, cell);
+        let sheet = load_sheet_image(&png, &xnb).unwrap();
+        assert_eq!(*sheet.get_pixel(32, 0), old);
+        assert_eq!(*sheet.get_pixel(39, 104), new);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -459,14 +547,15 @@ mod tests {
             .unwrap();
         assert_eq!(temp, dir.join("a_b_cell0.png"));
         assert_eq!(image::open(&temp).unwrap().to_rgba8().dimensions(), (8, 8));
-        assert!(edits.poll().is_empty());
+        let place = |_: &str, _: usize| Some((4, 4, 8, 8));
+        assert!(edits.poll(place).is_empty());
 
         // The stamp is cleared so the test does not depend on filesystem time resolution.
         RgbaImage::from_pixel(8, 8, Rgba([200, 0, 0, 255]))
             .save(&temp)
             .unwrap();
         edits.0[0].seen = None;
-        let events = edits.poll();
+        let events = edits.poll(place);
         assert_eq!(events[0].changed.as_deref(), Some("a/b"));
         let sheet = image::open(&png).unwrap().to_rgba8();
         assert_eq!(sheet.get_pixel(4, 4), &Rgba([200, 0, 0, 255]));
@@ -474,9 +563,15 @@ mod tests {
 
         RgbaImage::new(9, 8).save(&temp).unwrap();
         edits.0[0].seen = None;
-        let events = edits.poll();
+        let events = edits.poll(place);
         assert!(events[0].changed.is_none());
         assert!(events[0].message.contains("rejected"));
+        // A cell that is gone or has another size now takes nothing over.
+        RgbaImage::new(8, 8).save(&temp).unwrap();
+        for now in [None, Some((0, 0, 4, 4))] {
+            edits.0[0].seen = None;
+            assert!(edits.poll(|_, _| now)[0].changed.is_none());
+        }
         assert_eq!(image::open(&png).unwrap().to_rgba8(), sheet);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -1312,6 +1312,7 @@ impl Sas1State {
         Ok(dest)
     }
 
+    /// Reload a sheet whose image was saved in an external editor. Runs on every tab.
     pub(crate) fn poll_texture_override(&mut self) {
         let Some((path, last)) = self.texture_watch.clone() else {
             return;
@@ -1326,15 +1327,17 @@ impl Sas1State {
                 .unwrap_or_default()
                 .to_string();
             self.sheet_textures.remove(&name);
+            self.map_editor.missing_textures.remove(&name);
             self.texture_watch = Some((path, modified));
         }
     }
 
-    /// Add a blank cell to the sheet at `index`: reuse the first empty slot, otherwise append a
-    /// new cell at the end. Returns the new cell index.
+    /// Add a blank cell to the sheet at `index`: reuse the first empty slot, otherwise append a new cell at the end. Returns the new cell index.
+    /// Map sheets always get a new cell, since a map may still hold the index of an empty slot.
     pub(crate) fn add_sheet_cell(&mut self, index: usize) -> Option<usize> {
         let sheet = self.sheets.as_mut()?.sheets.get_mut(index)?;
-        let cell_index = if let Some(slot) = sheet.cells.iter().position(|cell| cell.is_none()) {
+        let empty = sheet.cells.iter().position(|cell| cell.is_none());
+        let cell_index = if let Some(slot) = empty.filter(|_| !crate::map_sprites::is_map_sheet(sheet.kind)) {
             sheet.cells[slot] = Some(sas_parser::sas1::texture_sheet::SpriteCell::default());
             slot
         } else {
@@ -1382,8 +1385,12 @@ impl Sas1State {
             .sheets
             .as_mut()
             .and_then(|catalog| catalog.sheets.get_mut(index))
-            && let Some(cells) = self.cell_history.undo(&sheet.name)
+            && let Some(mut cells) = self.cell_history.undo(&sheet.name)
         {
+            // A map may already use the added cells, and it can't be read when their indexes are gone.
+            if crate::map_sprites::is_map_sheet(sheet.kind) && cells.len() < sheet.cells.len() {
+                cells.resize(sheet.cells.len(), None);
+            }
             sheet.cells = cells;
             self.sheets_dirty = true;
             self.cell_selected = self
@@ -1476,9 +1483,15 @@ impl Sas1State {
 
     /// Pick up external cell saves. Runs on every tab.
     pub(crate) fn poll_cell_edits(&mut self) {
-        for event in self.cell_edits.poll() {
+        let sheets = self.sheets.as_ref();
+        let events = self.cell_edits.poll(|name, cell| {
+            let cell = sheets?.get(name)?.cells.get(cell)?.as_ref()?;
+            Some((cell.x, cell.y, cell.width, cell.height))
+        });
+        for event in events {
             if let Some(name) = event.changed {
                 self.sheet_textures.remove(&name);
+                self.map_editor.missing_textures.remove(&name);
             }
             self.status = event.message;
         }
@@ -2195,7 +2208,7 @@ mod tests {
         let mut catalog = sas_parser::sas1::TextureSheetCatalog::default();
         catalog.sheets.push(sas_parser::sas1::texture_sheet::TextureSheet {
             name: "test_sheet".to_string(),
-            kind: 2,
+            kind: 1,
             cells: vec![None, Some(sas_parser::sas1::texture_sheet::SpriteCell::default()), None],
         });
         catalog.by_name.insert("test_sheet".to_string(), 0);
@@ -2208,6 +2221,10 @@ mod tests {
         assert_eq!(sheet.cells.len(), 4);
         assert!(sheet.cells.iter().all(|cell| cell.is_some()));
         assert!(state.add_sheet_cell(9).is_none());
+        // Maps may still hold the index of an empty slot.
+        let sheet = &mut state.sheets.as_mut().unwrap().sheets[0];
+        (sheet.kind, sheet.cells[0]) = (crate::map_sprites::MAP_SHEET, None);
+        assert_eq!(state.add_sheet_cell(0), Some(4));
     }
 }
 

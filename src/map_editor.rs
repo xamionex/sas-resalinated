@@ -8,12 +8,13 @@ use sas_parser::sas1::map::{
     seg_has_flags,
 };
 use sas_parser::sas1::texture_sheet::TextureSheetCatalog;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const MAP_FILE: &str = "fortress.zax";
 const HISTORY_LIMIT: usize = 20;
+const MISSING_SPRITES_LISTED: usize = 8;
 
 /// Collision code names from the MapEdit collision palette (codes 0..19).
 pub const COLLISION_NAMES: [&str; 20] = [
@@ -272,6 +273,16 @@ pub struct MapHistory {
 }
 
 impl MapHistory {
+    /// Whether undo or redo can bring a sprite back onto the map.
+    pub fn uses(&self, sheet: &str, index: usize) -> bool {
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .filter_map(|snapshot| snapshot.objects.as_ref())
+            .flat_map(|objects| objects.layers.iter().flatten())
+            .any(|seg| usize::try_from(seg.idx) == Ok(index) && seg.texture == sheet)
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
@@ -718,6 +729,34 @@ pub fn validate_map(
             }
         }
     }
+    if let Some(sheets) = sheets {
+        let mut missing: BTreeMap<(&str, i32), usize> = BTreeMap::new();
+        for seg in map.layers.iter().flatten() {
+            let cell = usize::try_from(seg.idx)
+                .ok()
+                .and_then(|idx| sheets.get(&seg.texture)?.cells.get(idx)?.as_ref());
+            if cell.is_none() {
+                *missing.entry((&seg.texture, seg.idx)).or_default() += 1;
+            }
+        }
+        if !missing.is_empty() {
+            let mut names: Vec<String> = missing
+                .iter()
+                .take(MISSING_SPRITES_LISTED)
+                .map(|((sheet, idx), count)| format!("{sheet} {idx} ({count}x)"))
+                .collect();
+            if missing.len() > MISSING_SPRITES_LISTED {
+                names.push(format!("{} more", missing.len() - MISSING_SPRITES_LISTED));
+            }
+            issues.push(MapIssue {
+                error: false,
+                message: format!(
+                    "The map uses sprites that don't exist, which can crash the game: {}",
+                    names.join(", ")
+                ),
+            });
+        }
+    }
     if !monsters.is_empty() {
         let unknown: Vec<&str> = map
             .entities
@@ -806,6 +845,14 @@ pub struct MapEditor {
     pub revision: u64,
     /// Sheets whose image failed to load, so the canvas does not retry them every frame.
     pub missing_textures: HashSet<String>,
+    /// Pass the tab was last drawn in.
+    last_pass: u64,
+}
+
+/// Every edit of every map gets its own number, so counts kept for one map never pass for another.
+pub(crate) fn next_revision() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Default for MapEditor {
@@ -851,8 +898,9 @@ impl Default for MapEditor {
             frame_requested: true,
             issues: Vec::new(),
             issues_revision: u64::MAX,
-            revision: 0,
+            revision: next_revision(),
             missing_textures: HashSet::new(),
+            last_pass: 0,
         }
     }
 }
@@ -862,10 +910,22 @@ impl MapEditor {
         self.file.as_ref().map_or(Game::Sas1, MapFile::game)
     }
 
+    /// Whether the tab was just opened. Sprites may have changed elsewhere, so the map is checked again.
+    pub fn opened(&mut self, ctx: &eframe::egui::Context) -> bool {
+        let pass = ctx.cumulative_pass_nr();
+        let opened = self.last_pass == 0 || self.last_pass + 1 < pass;
+        self.last_pass = pass;
+        if opened {
+            self.issues_revision = u64::MAX;
+            self.missing_textures.clear();
+        }
+        opened
+    }
+
     /// Mark the map changed after an edit.
     pub fn touch(&mut self) {
         self.dirty = true;
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision();
     }
 
     /// Replace the map (load, import or new) and reset per-map state.
@@ -887,7 +947,7 @@ impl MapEditor {
         self.overlay_dirty = true;
         self.frame_requested = true;
         self.status = status;
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision();
     }
 
     /// Load the working override when present, otherwise the game map.

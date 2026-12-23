@@ -426,7 +426,6 @@ pub mod sas1 {
                 crate::tabs::utils::not_loaded(ui, "Load the game folder first.");
                 return;
             }
-            self.poll_texture_override();
             if undo_pressed(ui.ctx()) {
                 self.undo_cells();
             }

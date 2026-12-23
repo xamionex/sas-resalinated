@@ -34,7 +34,7 @@ Both games:
 - Skill tree, starting classes and player stats
 - Spells, with a node graph for scripting your own
 - Projectiles
-- Maps
+- Maps and map sprites, including new ones
 - Global combat values
 
 Only Salt and Sanctuary has Creed Items and Hit Table. Only Salt and Sacrifice has Talisman Boosts,
@@ -68,6 +68,13 @@ In the Map tab:
 | Ctrl+click | Select on any visible layer |
 | Shift+click | Place the selected sprite |
 | Right drag | Rotate, or scale with Shift |
+
+The Map Sprites tab shows every sprite the maps can use.
+You can replace a sprite's image, move its pivot, copy it or add your own images.
+Changing a sprite of the game changes it everywhere on the map, so make a copy if you only want it in some places.
+"Place on map" picks the sprite in the Map tab.
+Everyone in an online game needs the same preset.
+New sprites in Salt and Sanctuary need SaS1Resalter 1.2.0 or newer, or the game stops at startup.
 
 If a zoomed out map is slow, lower "Max sprites" in Settings -> Configure -> Display.
 

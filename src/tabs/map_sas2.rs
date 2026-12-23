@@ -4,10 +4,13 @@ use crate::app::ResalinatedApp;
 use crate::custom_map_sas2::{self as maps, MAP_DIR};
 use crate::map_editor::{MapEditor, MapFile};
 use crate::tabs::map::MapTab;
+use crate::map_editor_sas2::sheets_from_master;
+use crate::texture_editor::TextureEditor;
 use egui::{TextureHandle, Ui};
 use sas_parser::sas1::texture_sheet::TextureSheetCatalog;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Map shown first. Every player starts there.
 const FIRST_MAP: &str = "camp.zax";
@@ -18,8 +21,13 @@ pub struct MapTabSas2 {
     name: String,
     /// Names of the game's maps, with the folder they come from.
     names: Option<(PathBuf, Vec<String>)>,
-    sheets: Option<Result<TextureSheetCatalog, String>>,
-    textures: HashMap<String, TextureHandle>,
+    /// The preset's sheets in the form the map editor reads.
+    pub(crate) sheets: Option<TextureSheetCatalog>,
+    /// The game's own sheets.
+    pub(crate) vanilla_sheets: Option<TextureSheetCatalog>,
+    pub(crate) textures: HashMap<String, TextureHandle>,
+    /// Override images as they were when their texture was loaded.
+    stamps: HashMap<String, Option<(SystemTime, u64)>>,
 }
 
 impl MapTabSas2 {
@@ -27,11 +35,67 @@ impl MapTabSas2 {
     pub fn reload(&mut self) {
         self.editor = MapEditor::default();
         self.textures.clear();
+        self.stamps.clear();
+        self.sheets = None;
+        self.vanilla_sheets = None;
+    }
+
+    /// Take over the cells of the texture editor.
+    pub(crate) fn refresh_sheets(&mut self, source: &TextureEditor) {
+        let Some(defs) = &source.flag_defs else {
+            return;
+        };
+        self.sheets = source.master.as_ref().map(|master| sheets_from_master(master, defs));
+        if self.vanilla_sheets.is_none() {
+            self.vanilla_sheets = source.vanilla_master.as_ref().map(|master| sheets_from_master(master, defs));
+        }
+        self.editor.issues_revision = u64::MAX;
+    }
+
+    /// Load the sheets when there are none yet, or again when `opened`, since other tabs may have edited them.
+    pub(crate) fn ensure_sheets(&mut self, source: &mut TextureEditor, root: &Path, opened: bool) {
+        source.ensure_loaded(root);
+        if opened || self.sheets.is_none() {
+            self.refresh_sheets(source);
+            let stamps = &mut self.stamps;
+            self.textures.retain(|name, _| {
+                stamps.get(name).is_some_and(|seen| *seen == image_stamp(root, name))
+            });
+            stamps.retain(|name, _| self.textures.contains_key(name));
+        }
+    }
+
+    /// Note how the image of each new texture looked on disk.
+    pub(crate) fn stamp_textures(&mut self, root: &Path) {
+        for name in self.textures.keys() {
+            if !self.stamps.contains_key(name) {
+                self.stamps.insert(name.clone(), image_stamp(root, name));
+            }
+        }
+    }
+
+    pub(crate) fn image_changed(&mut self, sheet: &str) {
+        self.textures.remove(sheet);
+        self.stamps.remove(sheet);
+        self.editor.missing_textures.remove(sheet);
     }
 }
 
-fn sheet_image(root: &Path, name: &str) -> Option<image::RgbaImage> {
-    let png = crate::texture_editor::TextureEditor::png_override_path(root, name);
+impl MapTabSas2 {
+    /// Load the texture again if its image was saved since.
+    pub(crate) fn reload_if_saved(&mut self, root: &Path, sheet: &str) {
+        if self.stamps.get(sheet).is_some_and(|seen| *seen != image_stamp(root, sheet)) {
+            self.image_changed(sheet);
+        }
+    }
+}
+
+fn image_stamp(root: &Path, name: &str) -> Option<(SystemTime, u64)> {
+    crate::sheet_edit::stamp(&TextureEditor::png_override_path(root, name))
+}
+
+pub(crate) fn sheet_image(root: &Path, name: &str) -> Option<image::RgbaImage> {
+    let png = TextureEditor::png_override_path(root, name);
     if png.exists() {
         return Some(image::open(&png).ok()?.to_rgba8());
     }
@@ -46,23 +110,18 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     };
     let tab = &mut app.map_sas2;
     if tab.names.as_ref().is_none_or(|(dir, _)| *dir != root) {
-        tab.names = Some((root.clone(), maps::map_names(&root.join(MAP_DIR))));
-        tab.sheets = Some(
-            crate::catalog::load_texture_catalog(&root)
-                .map(|(master, defs)| crate::map_editor_sas2::sheets_from_master(&master, &defs)),
-        );
-        tab.name.clear();
-        tab.reload();
-    }
-    let (Some((_, names)), Some(sheets)) = (&tab.names, &tab.sheets) else {
-        return;
-    };
-    let sheets = match sheets {
-        Ok(sheets) => sheets,
-        Err(error) => {
-            ui.label(error);
-            return;
+        // The first time there is nothing to forget, and Map Sprites may already have picked a sprite.
+        if tab.names.is_some() {
+            tab.name.clear();
+            tab.reload();
         }
+        tab.names = Some((root.clone(), maps::map_names(&root.join(MAP_DIR))));
+    }
+    let opened = tab.editor.opened(ui.ctx());
+    tab.ensure_sheets(&mut app.texture_editor, &root, opened);
+    let (Some((_, names)), Some(sheets)) = (&tab.names, &tab.sheets) else {
+        ui.label(app.texture_editor.status.as_deref().unwrap_or("master.zcm not loaded."));
+        return;
     };
     if tab.name.is_empty() {
         let first = names.iter().find(|name| *name == FIRST_MAP).or(names.first());
@@ -126,4 +185,5 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         },
         sheets,
     );
+    tab.stamp_textures(&root);
 }

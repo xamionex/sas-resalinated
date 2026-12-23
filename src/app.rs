@@ -19,7 +19,6 @@ use sas_parser::monster_catalog::MonsterCatalog;
 use sas_parser::sas1::catalog::{
     LootCatalog as Sas1LootCatalog, MonsterCatalog as Sas1MonsterCatalog,
 };
-use sas_parser::subflags::SubFlagDefCatalog;
 use sas_parser::xtexture::MasterTextures;
 use sas_parser::{Edition, Game, detect_game_folder};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -376,6 +375,9 @@ pub struct ResalinatedApp {
     pub randomizer: crate::randomizer::RandomizerSettings,
     pub custom_maps_ui: crate::tabs::custom_maps_sas2::CustomMapsUi,
     pub map_sas2: crate::tabs::map_sas2::MapTabSas2,
+    pub map_sprites: crate::tabs::map_sprites::MapSpritesTab,
+    /// Texture sheets that several enabled presets change, noted by the last Apply.
+    pub shared_sheets: Vec<String>,
     pub templates_ui: crate::tabs::templates::TemplatesUi,
     pub skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor,
     pub creed_items: sas_parser::sidecars::CreedItemsFile,
@@ -564,6 +566,8 @@ impl ResalinatedApp {
             randomizer: Default::default(),
             custom_maps_ui: Default::default(),
             map_sas2: Default::default(),
+            map_sprites: Default::default(),
+            shared_sheets: Vec::new(),
             templates_ui: Default::default(),
             skilltree_sas2: crate::skilltree_sas2::SkillTreeSas2Editor::default(),
             creed_items: sas_parser::sidecars::CreedItemsFile::default(),
@@ -885,6 +889,8 @@ impl ResalinatedApp {
         self.character_sheet_ui = Default::default();
         self.item_ext = Default::default();
         self.desalinated_import_report = None;
+        self.map_sprites.reset();
+        self.shared_sheets.clear();
         let detected = detect_game_folder(game_path);
         if detected != self.active_game {
             // A preset from one game must never be saved into the other game's store.
@@ -1140,6 +1146,7 @@ impl ResalinatedApp {
         self.anim_editor = crate::anim_editor::AnimEditor::default();
         self.image_editor = crate::image_editor::ImageEditor::default();
         self.map_sas2.reload();
+        self.map_sprites.reset();
         if let Some(game_path) = self.game_path.clone() {
             self.skilltree_sas2.reload(&game_path);
         } else {
@@ -1163,7 +1170,7 @@ impl ResalinatedApp {
         let _ = std::fs::remove_file(cfg.join(crate::assets::MASTER_REL));
 
         let presets_dir = self.preset_manager.presets_dir().to_path_buf();
-        let mut master_paths: Vec<PathBuf> = Vec::new();
+        let mut sheet_presets: Vec<(String, PathBuf)> = Vec::new();
 
         for folder in self.preset_manager.enabled_presets() {
             if folder == "Vanilla (Base)" {
@@ -1183,15 +1190,12 @@ impl ResalinatedApp {
                 &pa.join(crate::assets::ICONS_DIR),
                 &cfg.join(crate::assets::ICONS_DIR),
             );
-            let m = pa.join(crate::assets::MASTER_REL);
-            if m.exists() {
-                master_paths.push(m);
-            }
+            sheet_presets.push((folder.clone(), pa));
         }
 
         // master.zcm: overlay each preset's changed entries onto vanilla.
-        if !master_paths.is_empty() {
-            if let Some(bytes) = self.merge_master_zcm(&gp, &master_paths) {
+        match self.merge_master_zcm(&gp, &sheet_presets) {
+            Ok(Some(bytes)) => {
                 let dest = cfg.join(crate::assets::MASTER_REL);
                 if let Some(parent) = dest.parent() {
                     let _ = std::fs::create_dir_all(parent);
@@ -1200,6 +1204,8 @@ impl ResalinatedApp {
                     self.error_message = Some(format!("Failed to write master.zcm: {}", e));
                 }
             }
+            Ok(None) => {}
+            Err(error) => self.error_message = Some(format!("Failed to merge master.zcm: {error}")),
         }
 
         // Custom icon atlas from the merged icon set.
@@ -1215,41 +1221,102 @@ impl ResalinatedApp {
     }
 
     /// Per-entry master.zcm merge: start from vanilla, overlay any entry a preset changed.
-    fn merge_master_zcm(&self, game_path: &Path, preset_masters: &[PathBuf]) -> Option<Vec<u8>> {
-        let flagdefs_path = game_path.join("Content").join("gfx").join("flagdefs.zfd");
-        let flag_defs = SubFlagDefCatalog::load_from_path(&flagdefs_path).ok()?;
-        let vanilla_path = game_path.join("Content").join("gfx").join("master.zcm");
-        let vanilla = MasterTextures::load_from_path(&vanilla_path, &flag_defs).ok()?;
-        let mut merged = vanilla.clone();
-        let mut changed = false;
-
-        for pm_path in preset_masters {
-            let Ok(pm) = MasterTextures::load_from_path(pm_path, &flag_defs) else {
-                continue;
+    /// `presets` holds the name and assets folder of each enabled preset. None means the game's file fits.
+    fn merge_master_zcm(
+        &mut self,
+        game_path: &Path,
+        presets: &[(String, PathBuf)],
+    ) -> Result<Option<Vec<u8>>, String> {
+        use crate::sheet_merge::{PresetSheets, image_names, merge, remove_dropped_images, shared_lines};
+        self.shared_sheets.clear();
+        let has_sheets = |assets: &PathBuf| {
+            assets.join(crate::assets::MASTER_REL).exists() || assets.join(crate::assets::TEXTURES_DIR).exists()
+        };
+        if !presets.iter().any(|(_, assets)| has_sheets(assets)) {
+            return Ok(None);
+        }
+        let (vanilla, flag_defs) = load_texture_catalog(game_path)?;
+        // The raw name stays with the sheet, since it may not be valid UTF-8.
+        let named = |master: MasterTextures| -> Vec<_> {
+            master
+                .entries
+                .into_iter()
+                .map(|entry| (String::from_utf8_lossy(&entry.0).into_owned(), entry))
+                .collect()
+        };
+        let mut sheets = Vec::new();
+        for (preset, assets) in presets {
+            let path = assets.join(crate::assets::MASTER_REL);
+            let master = if path.exists() {
+                MasterTextures::load_from_path(&path, &flag_defs)
+                    .map_err(|error| format!("{}: {error}", path.display()))?
+            } else {
+                MasterTextures::default()
             };
-            for (name_bytes, tex) in pm.entries {
-                let name = String::from_utf8_lossy(&name_bytes).into_owned();
-                if vanilla.get(&name) == Some(&tex) {
-                    continue; // unchanged from vanilla, nothing to overlay
-                }
-                if let Some(existing) = merged
-                    .entries
-                    .iter_mut()
-                    .find(|(n, _)| String::from_utf8_lossy(n) == name)
-                {
-                    existing.1 = tex;
-                } else {
-                    merged.entries.push((name_bytes, tex));
-                }
-                changed = true;
-            }
+            sheets.push(PresetSheets {
+                preset: preset.clone(),
+                sheets: named(master),
+                images: image_names(&assets.join(crate::assets::TEXTURES_DIR)),
+            });
         }
+        let merged = merge(named(vanilla), sheets);
+        self.shared_sheets = shared_lines(&merged.shared);
+        let textures = crate::assets::config_root(game_path).join(crate::assets::TEXTURES_DIR);
+        remove_dropped_images(&textures, &merged.drop_images)?;
+        if !merged.changed {
+            return Ok(None);
+        }
+        let master = MasterTextures {
+            entries: merged.sheets.into_iter().map(|(_, entry)| entry).collect(),
+        };
+        master.to_bytes(&flag_defs).map(Some).map_err(|error| error.to_string())
+    }
 
-        if changed {
-            merged.to_bytes(&flag_defs).ok()
-        } else {
-            None
+    /// Merge the SaS1 sheets of the enabled presets into the loader folder.
+    fn merge_sas1_sheets(&mut self, root: &Path, loader: &Path) -> Result<(), String> {
+        use crate::sheet_merge::{PresetSheets, image_names, merge, remove_dropped_images, shared_lines};
+        use sas_parser::sas1::texture_sheet::TextureSheetCatalog;
+        self.shared_sheets.clear();
+        let relative = Path::new("texturesheet/data/master.zcm");
+        let load = |path: &Path| -> Result<Vec<_>, String> {
+            if !path.exists() {
+                return Ok(Vec::new());
+            }
+            let catalog =
+                TextureSheetCatalog::load(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            Ok(catalog.sheets.into_iter().map(|sheet| (sheet.name.clone(), sheet)).collect())
+        };
+        let presets_dir = self.preset_manager.presets_dir().to_path_buf();
+        let mut sheets = Vec::new();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let assets = crate::assets::preset_assets_root(&presets_dir.join(folder));
+            sheets.push(PresetSheets {
+                preset: folder.clone(),
+                sheets: load(&assets.join(relative))?,
+                images: image_names(&assets.join("textures")),
+            });
         }
+        if sheets.iter().all(|preset| preset.sheets.is_empty() && preset.images.is_empty()) {
+            return Ok(());
+        }
+        let merged = merge(load(&root.join(relative))?, sheets);
+        self.shared_sheets = shared_lines(&merged.shared);
+        remove_dropped_images(&loader.join("textures"), &merged.drop_images)?;
+        if !merged.changed {
+            return Ok(());
+        }
+        let catalog = TextureSheetCatalog {
+            sheets: merged.sheets.into_iter().map(|(_, sheet)| sheet).collect(),
+            ..Default::default()
+        };
+        let path = loader.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        catalog.save(&path).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     /// Disabled loot names from all enabled presets.
@@ -2804,6 +2871,7 @@ impl ResalinatedApp {
         }
         self.sas1.reload_char_defs();
         self.error_message = None;
+        self.map_sprites.reset();
         if let Err(error) = self.sas1.reload_sheets_from_working() {
             self.error_message = Some(error);
         }
@@ -3291,12 +3359,11 @@ impl ResalinatedApp {
                     continue;
                 }
                 let assets = crate::assets::preset_assets_root(&presets_dir.join(folder_name));
-                let _ = crate::assets::copy_dir_all(
-                    &assets.join("texturesheet"),
-                    &loader.join("texturesheet"),
-                );
                 let _ =
                     crate::assets::copy_dir_all(&assets.join("textures"), &loader.join("textures"));
+            }
+            if let Err(error) = self.merge_sas1_sheets(&root, &loader) {
+                self.error_message = Some(format!("Failed to merge texture sheets: {error}"));
             }
         }
 
@@ -4394,9 +4461,16 @@ impl ResalinatedApp {
 
     /// Cells open in an external editor are pasted back whichever tab is shown.
     fn poll_cell_edits(&mut self, ctx: &egui::Context) {
-        self.texture_editor.poll_cell_edits();
+        for sheet in self.texture_editor.poll_cell_edits() {
+            self.map_sas2.image_changed(&sheet);
+        }
+        if let (Some(root), Some(sheet)) = (&self.game_path, self.texture_editor.watched_texture()) {
+            self.map_sas2.reload_if_saved(root, sheet);
+        }
         self.sas1.poll_cell_edits();
-        if !self.texture_editor.cell_edits.is_empty() || !self.sas1.cell_edits.is_empty() {
+        self.sas1.poll_texture_override();
+        crate::tabs::map_sprites::poll(self);
+        if self.map_sprites.is_editing() || !self.texture_editor.cell_edits.is_empty() || !self.sas1.cell_edits.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
@@ -4641,6 +4715,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
                     Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
                     Tab::Map => self.sas1.show_map(ui, &sas1_ctx, self.config.map_max_sprites),
+                    Tab::MapSprites => crate::tabs::map_sprites::show(self, ui),
                     Tab::CreedItems => creed_items::show(self, ui),
                     Tab::Helpers => helpers::show(self, ui),
                     Tab::Globals => globals::show(self, ui),
@@ -4703,6 +4778,7 @@ impl eframe::App for ResalinatedApp {
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
                 Tab::MageSpawns => crate::tabs::mage_spawns::show(self, ui),
                 Tab::Map => crate::tabs::map_sas2::show(self, ui),
+                Tab::MapSprites => crate::tabs::map_sprites::show(self, ui),
                 Tab::SkillTree => {
                     let ctx = ui.ctx().clone();
                     self.show_sas2_tree_templates(ui);

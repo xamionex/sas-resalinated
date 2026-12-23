@@ -171,6 +171,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         }
                     }
 
+                    for line in &app.shared_sheets {
+                        ui.colored_label(egui::Color32::YELLOW, line);
+                    }
+
                     let enabled: Vec<(String, String)> = enabled_list(app);
                     // Guard against a stale selection index (e.g. after a reorder) pointing past the list.
                     if let Some(idx) = app.manager_selected_enabled {

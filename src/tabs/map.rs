@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 macro_rules! touch {
     ($editor:expr) => {{
         $editor.dirty = true;
-        $editor.revision = $editor.revision.wrapping_add(1);
+        $editor.revision = crate::map_editor::next_revision();
     }};
 }
 
@@ -297,6 +297,7 @@ impl Sas1State {
             ui.label("Texture sheets are not loaded.");
             return;
         };
+        self.map_editor.opened(ctx);
         let monsters = &self.monsters;
         MapTab {
             map_editor: &mut self.map_editor,

@@ -1,3 +1,4 @@
+use crate::map_sprites::is_map_sheet;
 use crate::sheet_edit::{self, CellEdits, CellHistory};
 use crate::tabs::sheet_widgets::SheetCanvas;
 use egui::TextureHandle;
@@ -140,12 +141,13 @@ impl TextureEditor {
         Some(idx)
     }
 
-    /// Add a blank cell to the texture at `idx`: reuse the first empty slot, otherwise append
-    /// a new cell at the end, and select it.
+    /// Add a blank cell to the texture at `idx`: reuse the first empty slot, otherwise append a new cell at the end, and select it.
+    /// Map sheets always get a new cell, since a map may still hold the index of an empty slot.
     pub fn add_cell(&mut self, idx: usize) -> Option<usize> {
         let master = self.master.as_mut()?;
         let (_, tex) = master.entries.get_mut(idx)?;
-        let cell_index = if let Some(slot) = tex.cells.iter().position(|cell| cell.is_none()) {
+        let empty = tex.cells.iter().position(|cell| cell.is_none());
+        let cell_index = if let Some(slot) = empty.filter(|_| !is_map_sheet(tex.texture_type)) {
             tex.cells[slot] = Some(XSpriteRaw::default());
             slot
         } else {
@@ -191,8 +193,12 @@ impl TextureEditor {
         };
         let name = self.texture_name(idx);
         if let Some((_, tex)) = self.master.as_mut().and_then(|m| m.entries.get_mut(idx))
-            && let Some(cells) = self.history.undo(&name)
+            && let Some(mut cells) = self.history.undo(&name)
         {
+            // A map may already use the added cells, and it can't be read when their indexes are gone.
+            if is_map_sheet(tex.texture_type) && cells.len() < tex.cells.len() {
+                cells.resize(tex.cells.len(), None);
+            }
             tex.cells = cells;
             self.dirty = true;
             self.selected_cell = self
@@ -264,14 +270,26 @@ impl TextureEditor {
         Ok(temp)
     }
 
-    /// Pick up external cell saves. Runs on every tab.
-    pub fn poll_cell_edits(&mut self) {
-        for event in self.cell_edits.poll() {
-            if event.changed.is_some() {
+    /// Pick up external cell saves and return the names of the changed textures. Runs on every tab.
+    pub fn poll_cell_edits(&mut self) -> Vec<String> {
+        let master = self.master.as_ref();
+        let events = self
+            .cell_edits
+            .poll(|name, cell| Some(master?.get(name)?.cells.get(cell)?.as_ref()?.src_rect));
+        let mut changed = Vec::new();
+        for event in events {
+            if let Some(name) = event.changed {
                 self.sheet_for = None;
+                changed.push(name);
             }
             self.status = Some(event.message);
         }
+        changed
+    }
+
+    /// Name of the texture whose whole image was last opened or shown.
+    pub fn watched_texture(&self) -> Option<&str> {
+        self.watch_path.as_ref()?.file_stem()?.to_str()
     }
 
     /// Duplicate the texture at `idx` (cell metadata + sheet pixels) under a new unique name.
@@ -637,7 +655,7 @@ mod tests {
         master.entries.push((
             b"tex".to_vec(),
             XTextureRaw {
-                texture_type: 2,
+                texture_type: 1,
                 cells: vec![None, Some(XSpriteRaw::default()), None],
             },
         ));
@@ -660,6 +678,10 @@ mod tests {
                 .all(|cell| cell.is_some())
         );
         assert_eq!(editor.add_cell(9), None);
+        // Maps may still hold the index of an empty slot.
+        let sheet = &mut editor.master.as_mut().unwrap().entries[0].1;
+        (sheet.texture_type, sheet.cells[0]) = (crate::map_sprites::MAP_SHEET, None);
+        assert_eq!(editor.add_cell(0), Some(4));
     }
 
     #[test]

@@ -873,6 +873,25 @@ Custom maps are part of the preset's `assets` folder. The lowest enabled preset 
   the next Apply can remove them. Apply stops with an error if a map it needs to write already has an
   override that isn't on that list.
 
+### Texture sheets
+
+Texture edits are part of the preset's `assets` folder too.
+
+- SaS1: `texturesheet/data/master.zcm` holds the cells and `textures/<name>.png` the images.
+- SaS2: `Content/gfx/master.zcm` holds the cells and `textures/<name>.png` the images.
+
+Apply merges the enabled presets sheet by sheet. If two presets change the same sheet the lower one wins,
+and the Manager lists the sheet after Apply.
+Its cells always go with its own image, so an image of an earlier preset is left out even if the lower
+preset only moved a pivot.
+
+The PNG has straight alpha, like the game's own textures. Older loaders multiplied it, which darkened soft
+edges.
+
+New map sprites go in a sheet of their own, named `sprites_` and eight random characters, with texture
+type 2. Maps store the sheet name and the cell index, so don't rename the sheet or reorder its cells.
+SaS1 needs SaS1Resalter 1.2.0 or newer for these sheets, or the game stops at startup.
+
 ### randomizer.json
 
 `{"schema_version":1,"seed":0,"items":false,"enemies":false,"bosses":false,"keep_tiers":true}`

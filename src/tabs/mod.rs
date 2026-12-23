@@ -22,6 +22,7 @@ pub mod items;
 pub mod manager;
 pub mod map;
 pub mod map_sas2;
+pub mod map_sprites;
 pub mod monster_grid;
 pub mod monsters;
 pub mod multisel;
@@ -62,6 +63,7 @@ pub enum Tab {
     CharClasses,
     SkillTree,
     Map,
+    MapSprites,
     Talismans,
     Artifacts,
     Projectiles,
@@ -92,6 +94,7 @@ impl Tab {
             Tab::CharClasses => "CharClasses",
             Tab::SkillTree => "SkillTree",
             Tab::Map => "Map",
+            Tab::MapSprites => "MapSprites",
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",
@@ -140,7 +143,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 24] = [
+const TAB_ENTRIES: [TabEntry; 25] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -254,6 +257,11 @@ const TAB_ENTRIES: [TabEntry; 24] = [
     TabEntry {
         tab: Tab::Map,
         label: "Map",
+        group: None,
+    },
+    TabEntry {
+        tab: Tab::MapSprites,
+        label: "Map Sprites",
         group: None,
     },
     TabEntry {
@@ -498,6 +506,7 @@ mod tests {
                 "Pierce",
                 "Globals",
                 "Map",
+                "Map Sprites",
                 "Textures",
             ]
         );
@@ -525,6 +534,7 @@ mod tests {
                 "Hit Table",
                 "Globals",
                 "Map",
+                "Map Sprites",
                 "Textures",
             ]
         );
@@ -552,6 +562,7 @@ mod tests {
                 "Creatures: Monsters, Animations, Hazeburnt Spawns, Mage Spawns",
                 "Combat: Spells, Projectiles, Pierce, Globals",
                 "Map",
+                "Map Sprites",
                 "Textures",
             ]
         );
@@ -579,6 +590,7 @@ mod tests {
                 "Creatures: Monsters, Animations",
                 "Combat: Spells, Projectiles, Hit Table, Globals",
                 "Map",
+                "Map Sprites",
                 "Textures",
             ]
         );
