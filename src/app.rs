@@ -368,8 +368,6 @@ pub struct ResalinatedApp {
     pub spell_editor: crate::tabs::spell_nodes::SpellEditorState,
     /// Salt and Sanctuary projectile rules of the edited preset.
     pub projectile_rules: crate::tabs::projectile_rules::State,
-    /// The SaS2 Projectiles tab shows the rules instead of the pierce selection.
-    pub show_projectile_rules: bool,
     pub charclasses: crate::charclass::CharacterClassesFile,
     pub charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile,
     pub charclasses_ui: crate::tabs::charclasses::CharclassesUi,
@@ -559,7 +557,6 @@ impl ResalinatedApp {
             spells_ui: crate::tabs::spells::SpellUiState::default(),
             spell_editor: crate::tabs::spell_nodes::SpellEditorState::default(),
             projectile_rules: Default::default(),
-            show_projectile_rules: false,
             charclasses: crate::charclass::CharacterClassesFile::default(),
             charclasses_sas2: sas_parser::charclass_sas2::Sas2CharacterClassesFile::default(),
             charclasses_ui: crate::tabs::charclasses::CharclassesUi::default(),
@@ -598,6 +595,7 @@ impl ResalinatedApp {
                 "Items" => Tab::Items,
                 "Monsters" => Tab::Monsters,
                 "Projectiles" => Tab::Projectiles,
+                "Pierce" => Tab::Pierce,
                 "HazeburntSpawns" => Tab::HazeburntSpawns,
                 "MageSpawns" => Tab::MageSpawns,
                 "Animations" => Tab::Animations,
@@ -4694,21 +4692,10 @@ impl eframe::App for ResalinatedApp {
                 Tab::Talismans => talismans::show(self, ui),
                 Tab::Artifacts => artifacts::show(self, ui),
                 Tab::Projectiles => {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.show_projectile_rules, false, "Pierce");
-                        ui.selectable_value(
-                            &mut self.show_projectile_rules,
-                            true,
-                            "Rules and custom projectiles",
-                        );
-                    });
-                    if self.show_projectile_rules {
-                        crate::tabs::projectile_rules::show(self, ui);
-                        crate::tabs::spell_nodes::show_overlay(self, ui.ctx());
-                    } else {
-                        projectiles::show(self, ui);
-                    }
+                    crate::tabs::projectile_rules::show(self, ui);
+                    crate::tabs::spell_nodes::show_overlay(self, ui.ctx());
                 }
+                Tab::Pierce => projectiles::show(self, ui),
                 Tab::Helpers => helpers::show(self, ui),
                 Tab::WeaponClasses => crate::tabs::weapon_classes::show(self, ui),
                 Tab::Globals => globals::show(self, ui),

@@ -2,7 +2,8 @@
 //!
 //! `flags` is the particle's aux value, which picks the kind of a ranged shot. None matches every aux value, as for spells where it is the element.
 
-use crate::projectile_rules::{Builtin, Catalog, Field, Icon};
+use crate::projectile_rules::{Builtin, Catalog, Field, Icon, Pierce, ProjectilesFile};
+use sas_parser::loot_catalog::LootDef;
 
 pub const ELEMENTS: [&str; 6] = ["physical", "fire", "cold", "poison", "light", "dark"];
 
@@ -12,6 +13,7 @@ pub const SAS2: Catalog = Catalog {
 };
 
 const RANGED: i32 = 17;
+const BOMB: i32 = 52;
 
 const fn entry(
     id: &'static str, icon: &'static str,
@@ -58,7 +60,7 @@ pub const BUILTINS: &[Builtin] = &[
     shot("player:throwing_axe", "throwing_axe", "Throwing axes", true, 6, 2000.0),
     shot("player:channel", "channeler_sage", "Channeled shot", true, 10, 0.0),
     shot("player:runed_throw", "mech_thrown", "Runed throwing weapons", true, 12, 2000.0),
-    entry("player:bomb", "firebomb", "Bombs", "Thrown items", true, 52, None, 1600.0, 2000.0),
+    entry("player:bomb", "firebomb", "Bombs", "Thrown items", true, BOMB, None, 1600.0, 2000.0),
     spell("player:blast", "magic_blast", "Blast spells", true, 30),
     spell("player:seeker", "magic_seekers", "Seeker spells", true, 33),
     spell("player:area", "elem_fungal_column", "Area spells", true, 26),
@@ -132,9 +134,113 @@ pub fn note(builtin: &Builtin) -> Option<&'static str> {
     }
 }
 
+/// Elemental weapons whose shot turns into a spell projectile, which its projectile rule does not reach.
+fn turns_into_spell(aux: i32, weapon: &LootDef) -> bool {
+    let element = weapon.flags.iter().find(|flag| **flag <= 20);
+    match (aux, element) {
+        (0, Some(2)) | (2, Some(5)) | (10, Some(9 | 11 | 19)) | (12, _) => true,
+        _ => false,
+    }
+}
+
+/// The projectile whose own Pierce setting overrides the Pierce tab for this item. `shoots` is the item's custom projectile.
+pub fn pierce_override(
+    file: &ProjectilesFile,
+    shoots: Option<&str>,
+    item: &LootDef,
+) -> Option<(String, Pierce)> {
+    let (particle, aux) = match (item.type_, item.sub_type) {
+        (2, 0) => (RANGED, 5),
+        (2, 1) => (RANGED, 2),
+        (2, 3) => (RANGED, 0),
+        (2, 6) => (RANGED, 6),
+        (2, 7) => (RANGED, 10),
+        (2, _) => (RANGED, -1),
+        (3, _) if item.flags.contains(&5) => (BOMB, 0),
+        _ => return None,
+    };
+    let custom = shoots.and_then(|name| file.custom.get_key_value(name));
+    let (name, pierce, particle, aux) = if let Some((name, custom)) = custom {
+        (name.as_str(), custom.pierce, custom.particle, custom.spawn_flags.unwrap_or(0))
+    } else {
+        let builtin = BUILTINS.iter().find(|b| {
+            b.player && b.particle == particle && b.flags.is_none_or(|flags| flags == aux)
+        })?;
+        (builtin.name, file.projectiles.get(builtin.id)?.pierce, particle, aux)
+    };
+    if pierce.is_follow() || (particle == RANGED && turns_into_spell(aux, item)) {
+        return None;
+    }
+    Some((name.to_string(), pierce))
+}
+
+/// Every projectile with its own Pierce setting, as shown in the Pierce tab.
+pub fn pierce_overrides(file: &ProjectilesFile) -> Vec<String> {
+    let builtins = BUILTINS.iter().filter_map(|builtin| {
+        let pierce = file.projectiles.get(builtin.id)?.pierce;
+        let side = if builtin.player { "player" } else { "enemy" };
+        (!pierce.is_follow()).then(|| format!("{} ({side}, {})", builtin.name, pierce.label(true)))
+    });
+    let custom = file.custom.iter().filter(|(_, settings)| !settings.pierce.is_follow());
+    builtins
+        .chain(custom.map(|(name, settings)| format!("{name} (custom, {})", settings.pierce.label(true))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn loot(type_: i32, sub_type: i32, flags: &[i32]) -> LootDef {
+        LootDef {
+            id: 0,
+            name: "item".into(),
+            title: Vec::new(),
+            description: Vec::new(),
+            type_,
+            sub_type,
+            cost: 0.0,
+            img: 0,
+            alt_img: 0,
+            texture: String::new(),
+            fields: Vec::new(),
+            flags: flags.to_vec(),
+            token_loot: String::new(),
+            token_cost: 0,
+        }
+    }
+
+    #[test]
+    fn pierce_overrides_follow_the_shot_an_item_fires() {
+        let mut file = ProjectilesFile::default();
+        let (bow, electro_bow) = (loot(2, 3, &[]), loot(2, 3, &[2]));
+        let (bolt, rune) = (loot(2, 1, &[]), loot(7, 0, &[]));
+        let bomb = loot(3, 0, &[3, 5, 14]);
+        assert_eq!(pierce_override(&file, None, &bow), None);
+        for (id, pierce) in [("player:arrow", Pierce::Never), ("player:bomb", Pierce::Pierce), ("enemy:arrow", Pierce::Pierce)] {
+            let mut settings = SAS2.builtin(id).unwrap().settings();
+            settings.pierce = pierce;
+            file.projectiles.insert(id.into(), settings);
+        }
+        assert_eq!(pierce_override(&file, None, &bow), Some(("Bow arrows".into(), Pierce::Never)));
+        assert_eq!(pierce_override(&file, None, &bomb), Some(("Bombs".into(), Pierce::Pierce)));
+        // This bow's arrow becomes a spell projectile, which still uses the Pierce tab.
+        assert_eq!(pierce_override(&file, None, &electro_bow), None);
+        assert_eq!(pierce_override(&file, None, &bolt), None);
+        assert_eq!(pierce_override(&file, None, &rune), None);
+
+        // A custom projectile replaces the shot, so its own setting counts.
+        let mut custom = SAS2.builtin("player:bolt").unwrap().clone_settings(None);
+        file.custom.insert("plain".into(), custom.clone());
+        custom.pierce = Pierce::Pierce;
+        file.custom.insert("lance".into(), custom);
+        assert_eq!(pierce_override(&file, Some("plain"), &bow), None);
+        assert_eq!(pierce_override(&file, Some("lance"), &electro_bow), Some(("lance".into(), Pierce::Pierce)));
+        assert_eq!(
+            pierce_overrides(&file),
+            ["Bow arrows (player, Never pierce)", "Bombs (player, Pierce)", "Arrows (enemy, Pierce)", "lance (custom, Pierce)"]
+        );
+    }
 
     #[test]
     fn ids_are_unique_and_each_entry_matches_one_spawn() {

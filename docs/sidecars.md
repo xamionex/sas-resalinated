@@ -795,7 +795,7 @@ On SaS2:
 - `flags` is the particle's aux value, which picks the kind of a ranged shot.
 - Elements are physical, fire, cold, poison, light and dark.
 - An `effect` effect names a custom projectile.
-- `pierce` wins over `magic_pierce.json`.
+- `pierce` wins over the Pierce tab, which is stored in `magic_pierce.json`.
 
 ## World
 

@@ -1,4 +1,8 @@
+//! The Pierce tab of Salt and Sacrifice: which items and monsters fire piercing shots.
+
 use crate::app::ResalinatedApp;
+use crate::projectile_rules_sas2::{pierce_override, pierce_overrides};
+use crate::tabs::monster_grid::MODIFIED_COLOR;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::loot_catalog::{LootCatalog, LootDef};
@@ -9,6 +13,8 @@ struct ItemEntry {
     key: String,
     display: String,
     img: i32,
+    /// Why the Projectiles tab decides for this item instead of this tab.
+    overridden: Option<String>,
 }
 
 /// One enemy: display name, sprite source, pierce key and role group.
@@ -28,6 +34,7 @@ struct PlayerItems {
 }
 
 fn collect(
+    app: &ResalinatedApp,
     catalog: &LootCatalog,
     search: &str,
     filter: impl Fn(&LootDef) -> bool,
@@ -50,18 +57,33 @@ fn collect(
                 .cloned()
                 .unwrap_or_else(|| d.name.clone()),
             img: d.img,
+            overridden: override_reason(app, d),
         })
         .collect()
 }
 
-fn collect_player_items(catalog: &LootCatalog, search: &str) -> PlayerItems {
+fn override_reason(app: &ResalinatedApp, item: &LootDef) -> Option<String> {
+    let shoots = app
+        .item_ext
+        .items
+        .get(&item.name)
+        .and_then(|ext| ext.fields.get("shoots"))
+        .and_then(|value| value.as_str());
+    let (name, pierce) = pierce_override(&app.projectile_rules.file, shoots, item)?;
+    Some(format!(
+        "Overridden: {name} is set to {} in the Projectiles tab.\nChanging it here has no effect.",
+        pierce.label(true)
+    ))
+}
+
+fn collect_player_items(app: &ResalinatedApp, catalog: &LootCatalog, search: &str) -> PlayerItems {
     PlayerItems {
         // Every LootMagic rune.
-        magic: collect(catalog, search, |d| d.type_ == 7),
+        magic: collect(app, catalog, search, |d| d.type_ == 7),
         // LootRanged: bows, crossbows, throwing weapons and channeling rods.
-        ranged: collect(catalog, search, |d| d.type_ == 2),
+        ranged: collect(app, catalog, search, |d| d.type_ == 2),
         // Consumables with the "+Throwable" flag: bombs and decoctions.
-        thrown: collect(catalog, search, |d| d.type_ == 3 && d.flags.contains(&3)),
+        thrown: collect(app, catalog, search, |d| d.type_ == 3 && d.flags.contains(&3)),
     }
 }
 
@@ -69,8 +91,12 @@ fn tile_font(ui: &Ui) -> f32 {
     ui.style().text_styles[&egui::TextStyle::Small].size
 }
 
-fn pierce_state(ui: &mut Ui, enabled: bool) {
+fn pierce_state(ui: &mut Ui, enabled: bool, overridden: bool) {
     let small = tile_font(ui);
+    if overridden {
+        ui.label(egui::RichText::new("overridden").size(small - 1.0).color(MODIFIED_COLOR));
+        return;
+    }
     ui.label(
         egui::RichText::new(if enabled { "pierce on" } else { "off" })
             .size(small - 1.0)
@@ -187,10 +213,21 @@ fn set_pierce(
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.label(
-        "Magic and ranged projectiles normally disappear on the first enemy they touch. With \
-         pierce on, they fly through enemies, hit each of them once and are only stopped by \
-         terrain. Player projectiles are chosen per item, enemy projectiles per monster.",
+        "Projectiles normally disappear on the first enemy they touch.\nWith pierce on, they fly through enemies, hit each of them once and only stop at terrain.\nPlayer projectiles are chosen per item, enemy projectiles per monster.",
     );
+    let overrides = pierce_overrides(&app.projectile_rules.file);
+    if !overrides.is_empty() {
+        ui.colored_label(
+            MODIFIED_COLOR,
+            format!(
+                "These have their own Pierce setting in the Projectiles tab, which overrides this tab: {}.",
+                overrides.join(", ")
+            ),
+        );
+        if ui.button("Go to Projectiles").clicked() {
+            app.active_tab = crate::tabs::Tab::Projectiles;
+        }
+    }
     ui.add_space(6.0);
 
     let search = app.pierce_item_search.to_lowercase();
@@ -198,7 +235,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let player_items = app
         .working_catalog
         .as_ref()
-        .map(|c| collect_player_items(c, &search))
+        .map(|c| collect_player_items(app, c, &search))
         .unwrap_or(PlayerItems {
             magic: Vec::new(),
             ranged: Vec::new(),
@@ -449,14 +486,15 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     metrics.font_size,
                     is_sel,
                 );
-                pierce_state(ui, enabled);
-                if enabled {
+                pierce_state(ui, enabled, item.overridden.is_some());
+                if enabled && item.overridden.is_none() {
                     crate::tabs::multisel::paint_sel_outline(ui, response.rect, true);
                 }
-                let hover = format!(
-                    "{}\n{}\nClick to toggle pierce, right-click or drag to select",
-                    item.display, item.key
-                );
+                let hint = item
+                    .overridden
+                    .as_deref()
+                    .unwrap_or("Click to toggle pierce, right-click or drag to select");
+                let hover = format!("{}\n{}\n{hint}", item.display, item.key);
                 let response = response.on_hover_text(hover);
                 if response.clicked() {
                     set_pierce(
@@ -480,7 +518,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 };
                 let response =
                     monster_tile(ui, tex.as_ref(), &entry.display_name, metrics, is_sel, None);
-                pierce_state(ui, enabled);
+                pierce_state(ui, enabled, false);
                 if enabled {
                     crate::tabs::multisel::paint_sel_outline(ui, response.rect, true);
                 }

@@ -54,8 +54,10 @@ impl Pierce {
         *self == Pierce::Follow
     }
 
-    pub fn label(self) -> &'static str {
+    /// `sas2` has a Pierce tab, which decides unless the projectile has its own setting.
+    pub fn label(self, sas2: bool) -> &'static str {
         match self {
+            Pierce::Follow if sas2 => "Use Pierce tab",
             Pierce::Follow => "Follow weapon",
             Pierce::Pierce => "Pierce",
             Pierce::Never => "Never pierce",

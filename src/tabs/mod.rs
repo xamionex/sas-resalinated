@@ -65,6 +65,7 @@ pub enum Tab {
     Talismans,
     Artifacts,
     Projectiles,
+    Pierce,
     HazeburntSpawns,
     MageSpawns,
     CreedItems,
@@ -94,6 +95,7 @@ impl Tab {
             Tab::Talismans => "Talismans",
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",
+            Tab::Pierce => "Pierce",
             Tab::HazeburntSpawns => "HazeburntSpawns",
             Tab::MageSpawns => "MageSpawns",
             Tab::CreedItems => "CreedItems",
@@ -138,7 +140,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 23] = [
+const TAB_ENTRIES: [TabEntry; 24] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -235,6 +237,11 @@ const TAB_ENTRIES: [TabEntry; 23] = [
         group: Some(COMBAT_TAB_GROUP),
     },
     TabEntry {
+        tab: Tab::Pierce,
+        label: "Pierce",
+        group: Some(COMBAT_TAB_GROUP),
+    },
+    TabEntry {
         tab: Tab::HitTable,
         label: "Hit Table",
         group: Some(COMBAT_TAB_GROUP),
@@ -265,6 +272,7 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
                 | Tab::HazeburntSpawns
                 | Tab::MageSpawns
                 | Tab::WeaponClasses
+                | Tab::Pierce
         ),
         sas_parser::Game::Sas2 => !matches!(
             tab,
@@ -487,6 +495,7 @@ mod tests {
                 "Mage Spawns",
                 "Spells",
                 "Projectiles",
+                "Pierce",
                 "Globals",
                 "Map",
                 "Textures",
@@ -541,7 +550,7 @@ mod tests {
                 "Items: Items, Weapon Classes, Talisman Boosts, Artifact Boosts, Shop, Scaling & Upgrades, Item Icons",
                 "Player: Character Sheet, Character Classes, Skill Tree",
                 "Creatures: Monsters, Animations, Hazeburnt Spawns, Mage Spawns",
-                "Combat: Spells, Projectiles, Globals",
+                "Combat: Spells, Projectiles, Pierce, Globals",
                 "Map",
                 "Textures",
             ]

@@ -416,7 +416,7 @@ fn show_fields(
                 Some(reason) => {
                     ui.weak(reason);
                 }
-                None => pierce_combo(ui, ("pierce", &tile.key), &mut settings.pierce),
+                None => pierce_combo(ui, ("pierce", &tile.key), &mut settings.pierce, tile.builtin.is_some_and(|b| b.sas2)),
             }
             ui.end_row();
 
@@ -443,12 +443,17 @@ fn show_fields(
     }
 }
 
-fn pierce_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, pierce: &mut Pierce) {
+fn pierce_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    pierce: &mut Pierce,
+    sas2: bool,
+) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(pierce.label())
+        .selected_text(pierce.label(sas2))
         .show_ui(ui, |ui| {
             for value in [Pierce::Follow, Pierce::Pierce, Pierce::Never] {
-                ui.selectable_value(pierce, value, value.label());
+                ui.selectable_value(pierce, value, value.label(sas2));
             }
         });
 }
@@ -540,6 +545,7 @@ fn open_script(app: &mut ResalinatedApp, name: &str) {
 }
 
 fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
+    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
     let names = data::custom_names(&app.projectile_rules.file);
     let catalog = catalog(app);
     match selected {
@@ -637,7 +643,7 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
             ui.label(format!("Pierce can be set on {} of them.", allowed.len()));
             ui.horizontal_wrapped(|ui| {
                 for value in [Pierce::Follow, Pierce::Pierce, Pierce::Never] {
-                    if ui.button(value.label()).clicked() {
+                    if ui.button(value.label(sas2)).clicked() {
                         for tile in &allowed {
                             let mut settings = current_settings(&app.projectile_rules.file, tile);
                             settings.pierce = value;
@@ -656,16 +662,20 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
-    if app.active_game != Some(sas_parser::Game::Sas2) {
+    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
+    if !sas2 {
         app.sas1.ensure_atlas(ui.ctx());
         let _ = app.sas1.sheet_texture(ui.ctx(), "sprites");
     }
 
-    ui.label(
-        "Player and enemy projectiles are set separately, even when they look the same. \
-         Only changed values are saved. Pierce other than Follow weapon overrides the weapon's \
-         own pierce setting. In co-op every player needs the same preset.",
-    );
+    let pierce = if sas2 {
+        "Pierce normally comes from the Pierce tab. Choosing Pierce or Never pierce here overrides that tab."
+    } else {
+        "Pierce normally comes from the weapon. Choosing Pierce or Never pierce here overrides the weapon."
+    };
+    ui.label(format!(
+        "Player and enemy projectiles are set separately, even when they look the same.\n{pierce}\nIn co-op every player needs the same preset."
+    ));
     ui.horizontal(|ui| {
         ui.label("Search:");
         ui.add(
