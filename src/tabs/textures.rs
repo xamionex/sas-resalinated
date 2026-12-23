@@ -13,7 +13,7 @@ use egui::{Color32, Ui};
 /// Right:  numeric editor for the selected cell plus pixel actions (import / open externally).
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(game_path) = app.game_path.clone() else {
-        ui.label("Game folder not set. Set it in Settings to edit textures.");
+        crate::tabs::utils::not_loaded(ui, "Game folder not set. Set it to edit textures.");
         return;
     };
 
@@ -423,7 +423,7 @@ pub mod sas1 {
     impl Sas1State {
         pub fn show_textures(&mut self, ui: &mut Ui, ctx: &egui::Context, external_editor: &str) {
             if self.sheets.is_none() {
-                ui.label("Load the game folder first.");
+                crate::tabs::utils::not_loaded(ui, "Load the game folder first.");
                 return;
             }
             self.poll_texture_override();

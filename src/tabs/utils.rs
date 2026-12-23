@@ -4,6 +4,24 @@ use sas_parser::Game;
 
 pub(crate) const CHANGED_COLOR: Color32 = Color32::from_rgb(200, 160, 0);
 
+fn manager_request() -> egui::Id {
+    egui::Id::new("go_to_manager")
+}
+
+/// Say why a tab is empty, with a button that opens Manager.
+pub fn not_loaded(ui: &mut Ui, reason: &str) {
+    ui.label(reason);
+    if ui.button("Go to Manager").clicked() {
+        ui.data_mut(|data| data.insert_temp(manager_request(), true));
+    }
+}
+
+/// True once after the button of `not_loaded` was clicked.
+pub fn take_manager_request(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp::<bool>(manager_request()))
+        .unwrap_or(false)
+}
+
 /// Full name of a data language slot. SaS1 has Turkish at slot 12; SaS2 leaves 12 and later unused.
 pub fn language_name(game: Game, index: usize) -> String {
     const NAMES: [&str; 12] = [

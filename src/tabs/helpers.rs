@@ -25,7 +25,7 @@ enum PickTarget {
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(game) = app.active_game else {
-        ui.label("Set a game folder to use the helpers.");
+        crate::tabs::utils::not_loaded(ui, "Set a game folder to use the helpers.");
         return;
     };
     egui::ScrollArea::vertical().show(ui, |ui| {

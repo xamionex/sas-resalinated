@@ -108,7 +108,7 @@ fn sas2_item_modified(app: &ResalinatedApp, def: &LootDef) -> bool {
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     if app.working_catalog.is_none() {
-        ui.label("No catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No catalog loaded.");
         return;
     }
 
@@ -2654,7 +2654,7 @@ pub mod sas1 {
             item_ext: &mut ItemExtFile,
         ) {
             if self.loot.is_none() {
-                ui.label("Load the game folder first.");
+                crate::tabs::utils::not_loaded(ui, "Load the game folder first.");
                 return;
             }
             if let Some(root) = self.root.clone() {

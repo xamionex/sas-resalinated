@@ -10,7 +10,7 @@ use sas_parser::Game;
 /// Icons are stored in the working folder, saved into presets, and composited into the live config on Apply.
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(game_path) = app.game_path.clone() else {
-        ui.label("Game folder not set. Set it in Settings to manage icons.");
+        crate::tabs::utils::not_loaded(ui, "Game folder not set. Set it to manage icons.");
         return;
     };
     let game = app.active_game.unwrap_or(Game::Sas2);
@@ -23,7 +23,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 /// SaS1 Item Icons tab. Uses its own working-assets folder so custom icons never mix with SaS2.
 pub fn show_sas1(state: &mut Sas1State, ui: &mut Ui) {
     let Some(game_path) = state.root.clone() else {
-        ui.label("Game folder not set. Set it in Settings to manage icons.");
+        crate::tabs::utils::not_loaded(ui, "Game folder not set. Set it to manage icons.");
         return;
     };
     let base_dir = crate::assets::working_root_for(Game::Sas1);

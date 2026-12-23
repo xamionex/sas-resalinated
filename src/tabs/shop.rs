@@ -812,12 +812,12 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     let Some(dialog) = app.working_dialog.as_ref() else {
         ui.heading("Shop");
-        ui.label("No dialog catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No dialog catalog loaded.");
         return;
     };
     let Some(cat) = app.working_catalog.as_ref() else {
         ui.heading("Shop");
-        ui.label("No catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No catalog loaded.");
         return;
     };
 
@@ -2130,7 +2130,7 @@ pub mod sas1 {
     pub fn show(state: &mut Sas1State, ui: &mut Ui, config: &ResalinatedConfig) {
         if state.dialog.is_none() {
             ui.heading("Shop");
-            ui.label("Dialog catalog not loaded. Set the game folder first.");
+            crate::tabs::utils::not_loaded(ui, "Dialog catalog not loaded. Set the game folder first.");
             return;
         }
         if let Some(root) = state.root.clone() {

@@ -341,7 +341,7 @@ fn entry_note(entry: &Entry, area: i32) -> Option<(String, egui::Color32)> {
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     if app.working_monster_catalog.is_none() {
-        ui.label("No monster catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No monster catalog loaded.");
         return;
     }
 

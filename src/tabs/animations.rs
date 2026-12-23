@@ -132,7 +132,7 @@ fn script_command_editor(ui: &mut Ui, script: &mut String) -> bool {
 /// Phase 4: animation timeline editor for character defs (.zsx).
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(game_path) = app.game_path.clone() else {
-        ui.label("Game folder not set. Set it in Settings to edit animations.");
+        crate::tabs::utils::not_loaded(ui, "Game folder not set. Set it to edit animations.");
         return;
     };
 

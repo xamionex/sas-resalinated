@@ -199,7 +199,7 @@ fn sas2_monster_modified(vanilla: Option<&MonsterCatalog>, def: &MonsterDef) -> 
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     if app.working_monster_catalog.is_none() {
-        ui.label("No monster catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No monster catalog loaded.");
         return;
     }
 
@@ -3137,7 +3137,7 @@ pub mod sas1 {
 
         pub fn show_monsters(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
             if self.monsters.is_none() {
-                ui.label("Load the game folder first.");
+                crate::tabs::utils::not_loaded(ui, "Load the game folder first.");
                 return;
             }
             ui.horizontal(|ui| {

@@ -244,7 +244,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         Game::Sas2 => app.working_catalog.is_some(),
     };
     if !has_catalog {
-        ui.label("Load the game folder first.");
+        crate::tabs::utils::not_loaded(ui, "Load the game folder first.");
         return;
     }
     if let Some(game_path) = app.game_path.clone() {

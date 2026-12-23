@@ -613,6 +613,7 @@ impl ResalinatedApp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PresetTabWarningChoice {
     Okay,
+    GoToManager,
     GoToPresetInfo,
     Ignore,
     Cancel,
@@ -714,6 +715,13 @@ impl ResalinatedApp {
                     if ui.button("Okay").clicked() {
                         choice = Some(PresetTabWarningChoice::Okay);
                     }
+                    if ui
+                        .button("Go to Manager")
+                        .on_hover_text("Load one of your presets with Edit")
+                        .clicked()
+                    {
+                        choice = Some(PresetTabWarningChoice::GoToManager);
+                    }
                     if ui.button("Go to preset info").clicked() {
                         choice = Some(PresetTabWarningChoice::GoToPresetInfo);
                     }
@@ -740,6 +748,10 @@ impl ResalinatedApp {
                 if let Some(tab) = requested {
                     self.active_tab = tab;
                 }
+                self.pending_preset_tab = None;
+            }
+            PresetTabWarningChoice::GoToManager => {
+                self.active_tab = Tab::Manager;
                 self.pending_preset_tab = None;
             }
             PresetTabWarningChoice::GoToPresetInfo => {
@@ -4706,6 +4718,9 @@ impl eframe::App for ResalinatedApp {
             }
             self.show_sas1_mode_switch_popup(ui.ctx());
             self.show_preset_tab_warning_popup(ui.ctx());
+            if crate::tabs::utils::take_manager_request(ui.ctx()) {
+                self.active_tab = Tab::Manager;
+            }
         });
         self.record_tab_history();
 
@@ -6033,6 +6048,11 @@ mod tests {
         assert!(app.focus_preset_name);
 
         app.apply_tab_bar_request(Tab::Items);
+        app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::GoToManager));
+        assert_eq!(app.active_tab, Tab::Manager);
+        assert!(app.pending_preset_tab.is_none());
+
+        app.apply_tab_bar_request(Tab::Items);
         assert_eq!(app.pending_preset_tab, Some(Tab::Items));
         app.apply_preset_tab_warning_choice(Some(PresetTabWarningChoice::Ignore));
         assert_eq!(app.active_tab, Tab::Items);
@@ -6097,6 +6117,7 @@ mod tests {
             "texts: {joined:?}"
         );
         assert!(joined.contains("Okay"), "texts: {joined:?}");
+        assert!(joined.contains("Go to Manager"), "texts: {joined:?}");
         assert!(joined.contains("Go to preset info"), "texts: {joined:?}");
         assert!(joined.contains("Ignore"), "texts: {joined:?}");
         assert_eq!(app.pending_preset_tab, Some(Tab::Items));

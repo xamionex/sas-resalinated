@@ -290,7 +290,7 @@ pub struct MapTab<'a> {
 impl Sas1State {
     pub fn show_map(&mut self, ui: &mut Ui, ctx: &egui::Context, max_sprites: usize) {
         let Some(root) = self.root.clone() else {
-            ui.label("Set the Salt and Sanctuary game folder to edit the map.");
+            crate::tabs::utils::not_loaded(ui, "Set the Salt and Sanctuary game folder to edit the map.");
             return;
         };
         let Some(sheets) = self.sheets.as_ref() else {

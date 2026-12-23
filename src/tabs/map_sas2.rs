@@ -41,7 +41,7 @@ fn sheet_image(root: &Path, name: &str) -> Option<image::RgbaImage> {
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(root) = app.game_path.clone() else {
-        ui.label("Set the Salt and Sacrifice game folder to edit the maps.");
+        crate::tabs::utils::not_loaded(ui, "Set the Salt and Sacrifice game folder to edit the maps.");
         return;
     };
     let tab = &mut app.map_sas2;

@@ -73,7 +73,7 @@ fn mission_label(mission: &Mission, loc_strings: &[String]) -> String {
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let Some(catalog) = &app.working_monster_catalog else {
-        ui.label("No monster catalog loaded.");
+        crate::tabs::utils::not_loaded(ui, "No monster catalog loaded.");
         return;
     };
     let mut missions: Vec<Mission> = app.missions_sas2.missions.iter().filter(|m| is_listed(m)).cloned().collect();

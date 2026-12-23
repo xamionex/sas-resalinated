@@ -304,7 +304,7 @@ impl Sas1State {
 
         if self.root.is_none() {
             ui.centered_and_justified(|ui| {
-                ui.label("Set the Salt and Sanctuary game folder to edit the skill tree.");
+                crate::tabs::utils::not_loaded(ui, "Set the Salt and Sanctuary game folder to edit the skill tree.");
             });
             return;
         }

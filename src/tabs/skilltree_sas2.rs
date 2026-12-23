@@ -234,7 +234,7 @@ impl SkillTreeSas2Editor {
 
         let Some(root) = self.root.clone() else {
             ui.centered_and_justified(|ui| {
-                ui.label("Set the Salt and Sacrifice game folder to edit the skill tree.");
+                crate::tabs::utils::not_loaded(ui, "Set the Salt and Sacrifice game folder to edit the skill tree.");
             });
             return;
         };
