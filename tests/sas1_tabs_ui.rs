@@ -569,3 +569,27 @@ fn animations_tab_draws_a_loaded_character_def() {
     w.state.anim_playing = true;
     screen.settle(&mut w, &run);
 }
+
+#[test]
+fn extended_fields_show_only_what_works() {
+    let mut screen = Screen::new();
+    screen.size = egui::vec2(1600.0, 3000.0);
+    let mut w = world(&screen);
+    w.state.item_selected = Some(1);
+    screen.settle(&mut w, &run);
+    let header = screen.text("Extended Item Fields (item_ext.json)").unwrap();
+    screen.click(header, &mut w, &run);
+    screen.settle(&mut w, &run);
+    assert!(screen.text("weaponShieldLink").is_some());
+    assert!(screen.text("weaponSpellDamage").is_some());
+    assert!(screen.text("swooshColors").is_none());
+    assert!(
+        screen
+            .text("From an older import and without effect: swooshColors")
+            .is_none()
+    );
+    assert!(
+        w.item_ext.items.values().all(|ext| ext.fields.is_empty()),
+        "drawing stores nothing"
+    );
+}

@@ -1,43 +1,22 @@
 //! Extended item fields and affix editor for the SaS1 Items tab.
 
 use crate::affix_names::AFFIX_INFOS;
-use crate::item_ext::{
-    ITEM_EXT_FIELD_KEYS, SCALING_KEYS, damage_table_default, item_ext_is_empty,
-    requirements_default, scaling_default, swoosh_default, transmute_path_default,
-};
+use crate::item_ext::{DAMAGE_KEYS, SCALING_KEYS, item_ext_is_empty, range_middle, working_fields};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::sas1::catalog::LootDef;
 use sas_parser::sidecars::{AffixDef, ItemExt};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const COSMETIC_FLAGS: [&str; 17] = [
-    "NONE", "FEM2", "ROBES", "ROBES_FEM2", "CAPE", "CAPE_FEM2", "CAPE_SURCOAT",
-    "CAPE_SURCOAT_FEM2", "SCARF", "SCARF_FEM2", "COAT", "COAT_FEM2", "SURCOAT",
-    "SURCOAT_FEM2", "MASK_HELM", "BEARD_COVER_HELM", "HAT",
-];
-const CONSUME_TYPES: [&str; 13] = [
-    "QUICK_USE", "THROW", "LOB", "AMMO_ARROW", "AMMO_BOLT", "AMMO_FLINTSHOT", "ELEM_SPELL",
-    "ELEM_INCANT", "PRAYER_SPELL", "PRAYER_INCANT", "BLOOD_SPELL", "BLOOD_INCANT", "HIDDEN",
-];
-const BALANCE_TYPES: [&str; 4] = ["NONE", "BLOOD", "FIRE", "LIT"];
 const PARRY_ANIMS: [&str; 3] = ["parry", "shieldsmash", "attack"];
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TransmuteRow {
-    #[serde(default)]
-    required_loot: String,
-    #[serde(default)]
-    secondary_loot: String,
-    #[serde(default)]
-    secondary_count: i64,
-    #[serde(default)]
-    salt_cost: i64,
-}
+/// Values of requirements.requiredSkill with their labels.
+const ONE_HANDED: [(&str, &str); 3] = [
+    ("", "By class rank"),
+    ("twohand", "As soon as it can be held in two hands"),
+    ("never", "Never"),
+];
 
 fn expression_context() -> BTreeMap<String, f64> {
     let mut context = BTreeMap::new();
@@ -184,270 +163,103 @@ fn show_text(
     }
 }
 
-fn show_scaling(
-    ui: &mut Ui,
-    ext: &mut ItemExt,
-    key: &str,
-    defaults: &Value,
-) {
+/// A table of numbers stored as one object. Damage is stored as Desalinated's "min,max" texts.
+fn show_table(ui: &mut Ui, ext: &mut ItemExt, key: &str, names: &[&str], damage: bool) {
     let stored = ext.fields.get(key).cloned();
-    let modified = stored.is_some();
-    let mut values = [0.0_f64; 4];
-    for (index, name) in SCALING_KEYS.iter().enumerate() {
-        values[index] = stored
-            .as_ref()
-            .and_then(|value| value.get(name))
-            .and_then(Value::as_f64)
-            .or_else(|| defaults.get(name).and_then(Value::as_f64))
-            .unwrap_or(0.0);
-    }
+    let read = |name: &str| {
+        let value = stored.as_ref().and_then(|value| value.get(name));
+        range_middle(value)
+    };
+    let mut values: Vec<f64> = names.iter().map(|name| read(name)).collect();
     let mut changed = false;
-    ui.horizontal(|ui| {
-        modified_label(ui, key, modified);
-        for (index, name) in SCALING_KEYS.iter().enumerate() {
-            ui.label(*name);
+    ui.horizontal_wrapped(|ui| {
+        modified_label(ui, key, stored.is_some());
+        for (name, value) in names.iter().zip(&mut values) {
+            ui.label(name.trim_end_matches("MinMax"));
+            let speed = if damage { 0.5 } else { 0.01 };
             changed |= ui
                 .add(
-                    egui::DragValue::new(&mut values[index])
-                        .speed(0.01)
-                        .max_decimals(4),
+                    egui::DragValue::new(value)
+                        .speed(speed)
+                        .range(0.0..=100000.0)
+                        .max_decimals(3),
                 )
                 .changed();
         }
+        if reset_button(ui, stored.is_some()) {
+            store_field(ext, key, None);
+        }
     });
     if changed {
-        let mut next = serde_json::Map::new();
-        for (index, name) in SCALING_KEYS.iter().enumerate() {
-            next.insert((*name).to_string(), Value::from(values[index]));
-        }
-        let value = Value::Object(next);
-        if &value == defaults {
-            store_field(ext, key, None);
-        } else {
-            store_field(ext, key, Some(value));
-        }
-    }
-    if reset_button(ui, modified) {
-        store_field(ext, key, None);
+        let table: serde_json::Map<String, Value> = names
+            .iter()
+            .zip(values)
+            .map(|(name, value)| {
+                let value = if damage {
+                    format!("{value},{value}").into()
+                } else {
+                    value.into()
+                };
+                (name.to_string(), value)
+            })
+            .collect();
+        store_field(ext, key, Some(Value::Object(table)));
     }
 }
 
-fn show_requirements(ui: &mut Ui, ext: &mut ItemExt, key: &str) {
-    let defaults = requirements_default();
-    let stored = ext.fields.get(key).cloned();
-    let modified = stored.is_some();
-    let mut object = stored
-        .clone()
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let mut changed = false;
-    ui.group(|ui| {
-        modified_label(ui, key, modified);
-        egui::Grid::new(("sas1_item_ext_requirements", key))
-            .num_columns(2)
-            .show(ui, |ui| {
-                for field in [
-                    "primaryClassRank",
-                    "secondaryClassRank",
-                    "requiredSkill",
-                    "reqSkillRank",
-                    "requiredSkill2",
-                    "reqSkillRank2",
-                    "twohandRequiredSkill",
-                    "twohandRequiredSkillRank",
-                ] {
-                    let default_value = defaults.get(field).cloned().unwrap_or(Value::Null);
-                    let is_text = default_value.is_string();
-                    ui.label(field);
-                    let value = object
-                        .entry(field.to_string())
-                        .or_insert_with(|| default_value.clone());
-                    if is_text {
-                        let mut text = value.as_str().unwrap_or("").to_string();
-                        if ui.text_edit_singleline(&mut text).changed() {
-                            *value = Value::String(text);
-                            changed = true;
-                        }
-                    } else {
-                        let mut number = value.as_f64().unwrap_or(0.0);
-                        if ui
-                            .add(egui::DragValue::new(&mut number).max_decimals(2))
-                            .changed()
-                        {
-                            *value = Value::from(number);
-                            changed = true;
-                        }
-                    }
-                    ui.end_row();
+fn show_one_handed(ui: &mut Ui, ext: &mut ItemExt) {
+    let stored = ext
+        .fields
+        .get("requirements")
+        .and_then(|value| value.get("requiredSkill"));
+    let current = stored.and_then(Value::as_str).unwrap_or("").to_string();
+    let mut chosen = current.clone();
+    let label = |value: &str| {
+        ONE_HANDED
+            .iter()
+            .find(|(known, _)| *known == value)
+            .map_or("By class rank", |entry| entry.1)
+    };
+    ui.horizontal(|ui| {
+        modified_label(ui, "Use in one hand", label(&current) != ONE_HANDED[0].1);
+        egui::ComboBox::from_id_salt("sas1_item_ext_one_handed")
+            .selected_text(label(&current))
+            .show_ui(ui, |ui| {
+                for (value, label) in ONE_HANDED {
+                    ui.selectable_value(&mut chosen, value.to_string(), label);
                 }
             });
     });
-    if changed {
-        let value = Value::Object(object);
-        if value == defaults {
-            store_field(ext, key, None);
-        } else {
-            store_field(ext, key, Some(value));
-        }
-    }
-    if modified && ui.small_button("Reset requirements").clicked() {
-        store_field(ext, key, None);
+    if chosen != current {
+        let value = (!chosen.is_empty()).then(|| serde_json::json!({ "requiredSkill": chosen }));
+        store_field(ext, "requirements", value);
     }
 }
 
-fn show_damage_table(ui: &mut Ui, ext: &mut ItemExt, key: &str) {
-    let defaults = damage_table_default();
-    let stored = ext.fields.get(key).cloned();
-    let modified = stored.is_some();
-    let mut object = stored
-        .clone()
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let mut changed = false;
-    ui.group(|ui| {
-        modified_label(ui, key, modified);
-        egui::Grid::new(("sas1_item_ext_damage", key))
-            .num_columns(2)
-            .show(ui, |ui| {
-                for field in ITEM_EXT_FIELD_KEYS {
-                    ui.label(field);
-                    let value = object
-                        .entry(field.to_string())
-                        .or_insert_with(|| Value::String("0,0".into()));
-                    let mut text = value.as_str().unwrap_or("0,0").to_string();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut text).desired_width(110.0))
-                        .changed()
-                    {
-                        *value = Value::String(text);
-                        changed = true;
-                    }
-                    ui.end_row();
-                }
-            });
-    });
-    if changed {
-        let value = Value::Object(object);
-        if value == defaults {
-            store_field(ext, key, None);
-        } else {
-            store_field(ext, key, Some(value));
-        }
+/// Fields of older imports that nothing reads.
+fn show_leftovers(ui: &mut Ui, ext: &mut ItemExt, category: i32) {
+    let working = working_fields(category);
+    let unused: Vec<String> = ext
+        .fields
+        .keys()
+        .filter(|key| !working.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    if unused.is_empty() {
+        return;
     }
-    if modified && ui.small_button("Reset damage table").clicked() {
-        store_field(ext, key, None);
-    }
-}
-
-fn show_swoosh(ui: &mut Ui, ext: &mut ItemExt, key: &str) {
-    let defaults = swoosh_default();
-    let stored = ext.fields.get(key).cloned();
-    let modified = stored.is_some();
-    let mut object = stored
-        .clone()
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let mut changed = false;
-    ui.group(|ui| {
-        modified_label(ui, key, modified);
-        for channel in ["red", "blue", "green", "alpha", "size"] {
-            ui.horizontal(|ui| {
-                ui.label(channel);
-                let values = object
-                    .entry(channel.to_string())
-                    .or_insert_with(|| serde_json::json!([0.0, 0.0, 0.0]));
-                let mut components = [0.0_f64; 3];
-                for (index, component) in components.iter_mut().enumerate() {
-                    *component = values
-                        .get(index)
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0);
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(component)
-                                .speed(0.01)
-                                .range(-10.0..=1000.0)
-                                .max_decimals(4),
-                        )
-                        .changed();
-                }
-                if changed {
-                    *values = serde_json::json!([components[0], components[1], components[2]]);
-                }
-            });
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "From an older import and without effect: {}",
+                unused.join(", ")
+            ),
+        );
+        if ui.button("Remove").clicked() {
+            ext.fields.retain(|key, _| !unused.contains(key));
         }
     });
-    if changed {
-        let value = Value::Object(object);
-        if value == defaults {
-            store_field(ext, key, None);
-        } else {
-            store_field(ext, key, Some(value));
-        }
-    }
-    if modified && ui.small_button("Reset swoosh colors").clicked() {
-        store_field(ext, key, None);
-    }
-}
-
-fn show_transmute_path(ui: &mut Ui, ext: &mut ItemExt, key: &str) {
-    let defaults = transmute_path_default();
-    let stored = ext.fields.get(key).cloned();
-    let modified = stored.is_some();
-    let mut rows: Vec<TransmuteRow> = stored
-        .clone()
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
-    let mut changed = false;
-    let mut remove_row = None;
-    ui.group(|ui| {
-        modified_label(ui, key, modified);
-        for (index, row) in rows.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(format!("#{}", index + 1));
-                ui.label("required");
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut row.required_loot).desired_width(110.0))
-                    .changed();
-                ui.label("secondary");
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut row.secondary_loot).desired_width(110.0))
-                    .changed();
-                ui.label("count");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut row.secondary_count))
-                    .changed();
-                ui.label("salt");
-                changed |= ui.add(egui::DragValue::new(&mut row.salt_cost)).changed();
-                if ui.small_button("Remove").clicked() {
-                    remove_row = Some(index);
-                }
-            });
-        }
-        if let Some(index) = remove_row {
-            rows.remove(index);
-            changed = true;
-        }
-        if ui.button("Add transmute row").clicked() {
-            rows.push(TransmuteRow::default());
-            changed = true;
-        }
-    });
-    if changed {
-        if rows.is_empty() {
-            store_field(ext, key, None);
-        } else {
-            let value = serde_json::to_value(&rows).unwrap_or_else(|_| defaults.clone());
-            if value == defaults {
-                store_field(ext, key, None);
-            } else {
-                store_field(ext, key, Some(value));
-            }
-        }
-    }
-    if modified && ui.small_button("Reset transmute path").clicked() {
-        store_field(ext, key, None);
-    }
 }
 
 fn affix_description(eid: &str) -> &'static str {
@@ -555,7 +367,10 @@ fn show_affix_editor(ui: &mut Ui, ext: &mut ItemExt, category: i32) {
         .default_open(false)
         .show(ui, |ui| {
             ui.label(
-                "Dynamic keywords: lvl, str, end, dex, will, mag, wis, scalem, scalew, eqp, xhp, hp, xmp, mp, xsp, sp, fat, wds, cpt, salt, gold, weapon, mainrank, element, brand, nobal, corrupt, softcap, vit, luck, vala, valb.",
+                "Values: lvl, str, end, dex, will, mag, wis, vit, luck, scalem, scalew, hp, xhp, mp, xmp, sp, xsp, wds, fat, cpt, salt, gold, mainrank. The x stands for the maximum.",
+            );
+            ui.label(
+                "1 while true, else 0: twohanded, fists, nobal, the weapon's element (fire, light, poison, holy, arcane) and its type (dagger, sword, greatsword and so on).",
             );
             ui.label(
                 "Operators: + - * / %, comparisons, and/or/not, ternary ? :, parentheses, min/max/abs/sqrt/floor/ceil/round/clamp/pow.",
@@ -572,7 +387,7 @@ pub fn show_section(ui: &mut Ui, def: &LootDef, ext: &mut ItemExt) {
         .default_open(false)
         .show(ui, |ui| {
             ui.label(
-                "Desalinated extended fields not stored in the binary loot catalog. Only changed values are written to item_ext.json.",
+                "Item settings the game's own files have no room for. SaS1Resalter applies them.",
             );
             if ui.button("Reset extended fields to vanilla").clicked() {
                 ext.fields.clear();
@@ -580,53 +395,33 @@ pub fn show_section(ui: &mut Ui, def: &LootDef, ext: &mut ItemExt) {
             }
             match def.category {
                 sas_parser::sas1::loot_names::CATEGORY_WEAPON => {
-                    show_number(ui, ext, "weaponSpellDamage", 0.0, 0.01);
                     show_text(ui, ext, "weaponShieldLink", "", &[]);
-                    let physical = scaling_default(true, def);
-                    let elemental = scaling_default(false, def);
-                    show_scaling(ui, ext, "StatScalingPhysical", &physical);
-                    show_scaling(ui, ext, "StatScalingElemental", &elemental);
-                    show_requirements(ui, ext, "requirements");
-                    show_transmute_path(ui, ext, "transmutePath");
-                    show_swoosh(ui, ext, "swooshColors");
+                    show_number(ui, ext, "weaponSpellDamage", 0.0, 0.1);
+                    ui.weak("weaponSpellDamage replaces the weapon's attack for spell damage. Staves and wands have 10 to 28.");
+                    show_one_handed(ui, ext);
                 }
                 sas_parser::sas1::loot_names::CATEGORY_SHIELD => {
-                    show_number(ui, ext, "parryTime", 0.0, 0.01);
                     show_text(ui, ext, "parryAnim", "", &PARRY_ANIMS);
-                    show_requirements(ui, ext, "equipReqs");
-                    show_transmute_path(ui, ext, "transmutePath");
-                }
-                sas_parser::sas1::loot_names::CATEGORY_ARMOR => {
-                    show_text(ui, ext, "cosmeticFlag", "NONE", &COSMETIC_FLAGS);
-                    show_requirements(ui, ext, "requirements");
-                    show_transmute_path(ui, ext, "transmutePath");
-                }
-                sas_parser::sas1::loot_names::CATEGORY_RING => {
-                    show_text(ui, ext, "charmTexture", "", &[]);
+                    show_number(ui, ext, "parryTime", 0.0, 0.01);
+                    ui.weak("parryTime only works with a parryAnim.");
+                    show_table(ui, ext, "bashDamage", &DAMAGE_KEYS, true);
+                    show_table(ui, ext, "bashScaling", &SCALING_KEYS, false);
+                    ui.weak("Bash damage is used by shields with the shieldsmash animation.");
                 }
                 sas_parser::sas1::loot_names::CATEGORY_CONSUMABLE => {
-                    show_text(ui, ext, "type", "", &CONSUME_TYPES);
-                    show_number(ui, ext, "missileSpeed", 0.0, 1.0);
-                    show_number(ui, ext, "focusCost", 0.0, 0.1);
+                    show_text(ui, ext, "actionEffect", "", &[]);
+                    show_bool(ui, ext, "affixesReplaceEffect", false);
+                    show_bool(ui, ext, "consumeDepletes", true);
                     show_number(ui, ext, "staminaCost", 0.0, 0.1);
-                    show_bool(ui, ext, "consumeDepletes", false);
-                    show_damage_table(ui, ext, "itemDamage");
-                    show_scaling(ui, ext, "statScaling", &scaling_default(false, def));
-                    show_requirements(ui, ext, "equipReqs");
+                    show_number(ui, ext, "focusCost", 0.0, 0.1);
                 }
                 sas_parser::sas1::loot_names::CATEGORY_MAGIC => {
-                    show_text(ui, ext, "actionEffect", "", &[]);
-                    show_number(ui, ext, "missileSpeed", 0.0, 1.0);
-                    show_number(ui, ext, "focusCost", 0.0, 0.1);
-                    show_number(ui, ext, "staminaCost", 0.0, 0.1);
-                    show_text(ui, ext, "balanceType", "NONE", &BALANCE_TYPES);
-                    show_number(ui, ext, "balanceValue", 0.0, 0.1);
-                    show_damage_table(ui, ext, "spellDamage");
-                    show_scaling(ui, ext, "statScaling", &scaling_default(false, def));
-                    show_requirements(ui, ext, "equipReqs");
+                    show_bool(ui, ext, "affixesReplaceEffect", false);
+                    ui.weak("Costs, balance and projectile are in the Spells tab.");
                 }
                 _ => {}
             }
+            show_leftovers(ui, ext, def.category);
             ui.separator();
             show_affix_editor(ui, ext, def.category);
         });

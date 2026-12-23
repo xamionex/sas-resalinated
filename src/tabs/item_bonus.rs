@@ -48,7 +48,7 @@ pub fn set_custom_shots(ctx: &egui::Context, names: Vec<String>) {
 type BonusGroup = (&'static str, &'static [(&'static str, &'static str)]);
 
 /// What SaS1Resalter provides to item affix formulas.
-const VARIABLES: [Variable; 17] = [
+const VARIABLES: [Variable; 22] = [
     ("lvl", "Character level"),
     ("str", "Strength"),
     ("end", "Endurance"),
@@ -61,7 +61,12 @@ const VARIABLES: [Variable; 17] = [
     ("hp", "Current health"),
     ("xhp", "Max health"),
     ("mp", "Current focus"),
+    ("xmp", "Max focus"),
     ("sp", "Current stamina"),
+    ("xsp", "Max stamina"),
+    ("twohanded", "1 while the weapon is held in two hands"),
+    ("fists", "1 while no weapon is held"),
+    ("mainrank", "Upgrade level of the weapon"),
     ("gold", "Gold held"),
     ("salt", "Salt held"),
     ("scalem", "Magic scaling"),

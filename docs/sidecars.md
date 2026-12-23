@@ -30,17 +30,9 @@ Keyed by the item's internal name.
       "script_id": "lit_bolt_script",
       "action_effect": "LitBolt",
       "focus_cost": 8.0,
-      "stamina_cost": 0.0,
+      "stamina_cost": 18.0,
       "balance_type": "lit",
-      "balance_value": 0.1,
-      "spell_damage": 12.0,
-      "missile_speed": 600.0,
-      "scale_stat": "magic",
-      "damage": { "lightning": [10.0, 20.0] },
-      "stagger": [4.0, 6.0],
-      "affixes": [
-        { "eid": "MULT_ALL_MAGIC_ATK", "value": "0.1", "duration": "0", "property": "0" }
-      ],
+      "balance_value": 2.0,
       "notes": ""
     }
   }
@@ -48,6 +40,15 @@ Keyed by the item's internal name.
 ```
 
 Every field is optional, but a later preset replaces the whole entry.
+
+- `focus_cost` replaces the spell's cost in the item. Weight, charms and affixes still change it.
+- `stamina_cost` is the stamina a cast uses.
+- `balance_type` is `fire`, `lit`, `blood` or `none`. Leave it out to keep the game's.
+- `balance_value` is how far a cast moves the balance, which runs from 10 for fire to 10 for lightning. For
+  `blood` it's the length of the buff in seconds.
+
+Damage, speed and element are in [`rules/projectiles.json`](#rulesprojectilesjson). Old files can also hold
+`spell_damage`, `missile_speed`, `scale_stat`, `damage`, `stagger` and `affixes`. Nothing reads those.
 
 `script_id` is a key in `spell_scripts.json`. If it's empty, `action_effect` picks a built-in effect:
 
@@ -287,20 +288,23 @@ one.
 
 #### SaS1
 
-The importer and editor use Desalinated's field names:
+The names come from Desalinated. SaS1Resalter reads these:
 
-| Item | Fields |
-|---|---|
-| Weapons | `weaponSpellDamage`, `weaponShieldLink`, `StatScalingPhysical`, `StatScalingElemental`, `requirements`, `transmutePath`, `swooshColors` |
-| Shields | `parryTime`, `parryAnim`, `equipReqs`, `transmutePath` |
-| Armor | `cosmeticFlag`, `requirements`, `transmutePath` |
-| Rings and charms | `charmTexture` |
-| Consumables | `type`, `actionEffect`, `missileSpeed`, `focusCost`, `staminaCost`, `consumeDepletes`, `itemDamage`, `statScaling`, `equipReqs` |
-| Magic | `actionEffect`, `missileSpeed`, `focusCost`, `staminaCost`, `balanceType`, `balanceValue`, `spellDamage`, `statScaling`, `equipReqs` |
+| Item | Field | Effect |
+|---|---|---|
+| Weapons | `weaponSpellDamage` | Replaces the weapon's attack when it powers a spell. Staves and wands have 10 to 28. |
+| Weapons | `weaponShieldLink` | Parries with this shield while no real shield is held. |
+| Weapons | `requirements.requiredSkill` | `never` keeps it two handed. `twohand` allows one hand as soon as you can hold it in two. |
+| Shields | `parryAnim`, `parryTime` | The parry animation, and its length when the animation is set. |
+| Shields | `bashDamage`, `bashScaling` | Damage by type and scaling by stat for shields with the `shieldsmash` animation. |
+| Consumables, ammo | `actionEffect` | One of the effects listed under `spell_defs.json`. |
+| Consumables | `consumeDepletes` | `false` keeps the item after use. |
+| Consumables | `staminaCost`, `focusCost` | Charged on use. |
+| Consumables, magic | `affixesReplaceEffect` | `true` runs only the item's affixes and leaves out the game's own effect. |
 
-SaS1Resalter only uses `actionEffect` (not on weapons), `weaponShieldLink`, `parryTime`, `parryAnim` and
-`requirements.requiredSkill`. For that one, `never` keeps a weapon two handed and `twohand` lets you use it
-in one hand as soon as you can hold it in two. The other fields are stored but do nothing in game.
+The importer converts everything else to the item itself: damage, scaling, defense, class ranks, upgrade
+paths and looks. Files from older imports can hold more fields. They do nothing, and the Items tab can
+remove them.
 
 An affix has an `eid`, a `value` (number or [expression](#expressions)), a `duration` and a `property`.
 The editor's picker lists every `eid` with a description. Affixes work for:
@@ -884,14 +888,36 @@ Affixes, rules and boosts can use numbers, keywords, arithmetic, comparisons, `a
 `a ? b : c`, parentheses, and `min`, `max`, `abs`, `sqrt`, `floor`, `ceil`, `round`, `clamp` and `pow`. An
 unknown keyword is an error.
 
+Item and skill affixes in SaS1 know these keywords:
+
+| Keyword | Value |
+|---|---|
+| `lvl`, `str`, `end`, `dex`, `will`, `mag`, `wis`, `vit`, `luck` | Level and stats |
+| `scalem`, `scalew` | Magic and wisdom scaling |
+| `hp`, `mp`, `sp` | Current health, focus and stamina |
+| `xhp`, `xmp`, `xsp` | Maximum health, focus and stamina |
+| `wds`, `fat` | Wounds and fatigue |
+| `gold`, `salt`, `cpt` | Gold, salt and corruption |
+| `mainrank` | Upgrade level of the weapon |
+| `twohanded`, `fists`, `nobal` | 1 with a two handed grip, without a weapon, or with a ring that stops the balance |
+| `fire`, `light`, `poison`, `holy`, `arcane` | 1 when the weapon has that element |
+| `dagger`, `sword`, `greatsword` and the other weapon types | 1 when the weapon is of that type |
+
+In Desalinated `hp` is the maximum and `xhp` the current value. The importer swaps them.
+
 The code is in `sas-parser/src/value_expr.rs` and in `ValueExpr.cs` of both loaders. All three are tested
 against `sas-parser/tests/fixtures/value_expr_vectors.json`.
 
 ## Desalinated importer
 
-Manager -> Import Desalinated Folder makes a SaS1 preset from a Desalinated 3.0 or 2.1 gamedata folder. It
-converts the SJSON files to the sidecars above, and loot and the skill tree to the game's formats. Keys it
-can't convert are listed in a report in Manager. It only reads the mod's data folder, no credentials.
+Manager makes a SaS1 preset from a Desalinated 3.0 or 2.1 mod, given as a folder or zip. It also takes raw
+game files (`loot.zlx`, `monsters.zox`, `dialog.zdx`) and textures.
+
+Items start as the game's own version, and only what the mod changed compared to Desalinated's vanilla data
+is applied. An item can hold one element, so mixed element damage becomes one attack value and the strongest
+element. Skill requirements become class ranks.
+
+The report in Manager lists what couldn't be converted. A mod that changes nothing isn't imported.
 
 ## Template presets (SaS1)
 

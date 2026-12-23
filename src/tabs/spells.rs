@@ -1,16 +1,14 @@
 //! Spells tab: modify magic items, extended spell definitions, custom spells and their scripts.
 
 use crate::app::ResalinatedApp;
+use crate::projectile_rules::{BUILTINS, ELEMENTS, Field, Icon, ProjectilesFile};
 use crate::script::graph::starter_graph_script;
 use crate::spell_assets::SpellSheetCell;
 use crate::spell_weapons::{
     WEAPON_MAGIC_SLOT_LABELS, assign_spell_to_weapon_slot, clear_spell_from_all_weapons,
     clear_weapon_slot, has_weapon_magic_slots, slot_letter, weapon_slots, weapons_using_spell,
 };
-use crate::spells::{
-    ElementDamage, SpellAffix, SpellDef, SpellScriptsFile,
-    add_sas1_spell, add_sas2_spell, unique_name,
-};
+use crate::spells::{SpellDef, SpellScriptsFile, add_sas1_spell, add_sas2_spell, unique_name};
 use crate::tabs::picker::ChoiceEntry;
 use eframe::egui;
 use egui::{Color32, Ui};
@@ -540,7 +538,17 @@ fn show_spell_details(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &
         .unwrap_or_default();
     let before = def.clone();
     ui.collapsing("Extended spell definition", |ui| {
-        show_extended_def(ui, &mut def, name, &mut app.spell_scripts, &mut app.spells_ui);
+        show_extended_def(
+            ui,
+            game,
+            &mut def,
+            name,
+            &mut app.spell_scripts,
+            &mut app.spells_ui,
+        );
+        if game == Game::Sas1 {
+            show_projectile(ui, &mut app.projectile_rules.file, name);
+        }
     });
     if def != before {
         def.prune_defaults();
@@ -1450,8 +1458,91 @@ fn spell_type_name(t: i32) -> &'static str {
     }
 }
 
+/// Damage, speed and element of the spell's projectile, stored with the other projectiles.
+fn show_projectile(ui: &mut Ui, file: &mut ProjectilesFile, name: &str) {
+    ui.separator();
+    let builtin = BUILTINS
+        .iter()
+        .find(|entry| entry.player && matches!(entry.icon, Icon::Item(item) if item == name));
+    let custom = file.custom.contains_key(name);
+    let Some((id, mut settings)) = file
+        .custom
+        .get(name)
+        .map(|settings| (name.to_string(), settings.clone()))
+        .or_else(|| {
+            let entry = builtin?;
+            let stored = file.projectiles.get(entry.id).cloned();
+            Some((
+                entry.id.to_string(),
+                stored.unwrap_or_else(|| entry.settings()),
+            ))
+        })
+    else {
+        ui.weak("The game fixes the damage and speed of this spell.");
+        return;
+    };
+    let base = if custom {
+        BUILTINS.iter().find(|entry| entry.id == settings.base)
+    } else {
+        builtin
+    };
+    let blocked = |field: Field| base.and_then(|entry| entry.blocked(field));
+    let before = settings.clone();
+    ui.label("Projectile")
+        .on_hover_text("The Projectiles tab has the same values and more.");
+    for (label, field, value) in [
+        ("Damage", Field::Damage, &mut settings.damage),
+        ("Speed", Field::Speed, &mut settings.speed),
+    ] {
+        ui.horizontal(|ui| {
+            ui.label(label);
+            if let Some(reason) = blocked(field) {
+                ui.weak(format!("Fixed: {reason}"));
+                return;
+            }
+            let mut factor = value.unwrap_or(1.0);
+            let drag = egui::DragValue::new(&mut factor)
+                .speed(0.01)
+                .range(0.0..=100.0)
+                .prefix("x");
+            if ui.add(drag).changed() {
+                *value = (factor != 1.0).then_some(factor);
+            }
+        });
+    }
+    if blocked(Field::Element).is_none() {
+        ui.horizontal(|ui| {
+            ui.label("Element");
+            let shown = if settings.element.is_empty() {
+                "Unchanged"
+            } else {
+                &settings.element
+            }
+            .to_string();
+            egui::ComboBox::from_id_salt("spell_projectile_element")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut settings.element, String::new(), "Unchanged");
+                    for element in ELEMENTS {
+                        ui.selectable_value(&mut settings.element, element.to_string(), element);
+                    }
+                });
+        });
+    }
+    if settings != before {
+        let target = if custom {
+            &mut file.custom
+        } else {
+            &mut file.projectiles
+        };
+        target.insert(id, settings);
+        file.prune();
+    }
+}
+
 fn show_extended_def(
     ui: &mut Ui,
+    game: Game,
     def: &mut SpellDef,
     spell_name: &str,
     scripts: &mut SpellScriptsFile,
@@ -1479,125 +1570,37 @@ fn show_extended_def(
             ui_state.status = Some("Created starter script".to_string());
         }
     });
-    ui.horizontal(|ui| {
-        ui.label("Action effect:");
-        ui.add(
-            egui::TextEdit::singleline(&mut def.action_effect)
-                .desired_width(220.0)
-                .hint_text("vanilla/desalinated action name"),
-        );
-    });
-    optional_f32(ui, "Focus cost", &mut def.focus_cost, 0.1);
-    optional_f32(ui, "Stamina cost", &mut def.stamina_cost, 0.1);
-    ui.horizontal(|ui| {
-        ui.label("Balance type:");
-        egui::ComboBox::from_id_salt("spell_balance_type")
-            .selected_text(if def.balance_type.is_empty() {
-                "none".to_string()
-            } else {
-                def.balance_type.clone()
-            })
-            .show_ui(ui, |ui| {
-                for t in ["", "none", "fire", "lit", "blood"] {
-                    let label = if t.is_empty() { "none" } else { t };
-                    if ui
-                        .selectable_label(
-                            def.balance_type == t
-                                || (t == "none" && def.balance_type.is_empty()),
-                            label,
-                        )
-                        .clicked()
-                    {
-                        def.balance_type = t.to_string();
+    if game == Game::Sas1 {
+        ui.horizontal(|ui| {
+            ui.label("Action effect:");
+            ui.add(
+                egui::TextEdit::singleline(&mut def.action_effect)
+                    .desired_width(220.0)
+                    .hint_text("built-in effect or custom projectile"),
+            );
+        });
+        optional_f32(ui, "Focus cost", &mut def.focus_cost, 0.1);
+        optional_f32(ui, "Stamina cost", &mut def.stamina_cost, 0.1);
+        let label = |kind: &str| match kind {
+            "none" => "None",
+            "fire" => "Fire",
+            "lit" => "Lightning",
+            "blood" => "Blood",
+            _ => "Unchanged",
+        };
+        ui.horizontal(|ui| {
+            ui.label("Balance:");
+            egui::ComboBox::from_id_salt("spell_balance_type")
+                .selected_text(label(&def.balance_type))
+                .show_ui(ui, |ui| {
+                    for kind in ["", "none", "fire", "lit", "blood"] {
+                        ui.selectable_value(&mut def.balance_type, kind.to_string(), label(kind));
                     }
-                }
-            });
-    });
-    optional_f32(ui, "Balance value", &mut def.balance_value, 0.05);
-    optional_f32(ui, "Spell damage", &mut def.spell_damage, 0.5);
-    optional_f32(ui, "Missile speed", &mut def.missile_speed, 10.0);
-    ui.horizontal(|ui| {
-        ui.label("Scale stat:");
-        egui::ComboBox::from_id_salt("spell_scale_stat")
-            .selected_text(if def.scale_stat.is_empty() {
-                "wisdom".to_string()
-            } else {
-                def.scale_stat.clone()
-            })
-            .show_ui(ui, |ui| {
-                for t in ["", "wisdom", "magic", "balanced", "spirit"] {
-                    if ui
-                        .selectable_label(def.scale_stat == t, if t.is_empty() { "wisdom" } else { t })
-                        .clicked()
-                    {
-                        def.scale_stat = t.to_string();
-                    }
-                }
-            });
-    });
-
-    ui.collapsing("Element damage (min, max)", |ui| {
-        let damage = def.damage.get_or_insert_with(ElementDamage::default);
-        let pairs: [(&str, &mut Option<[f32; 2]>); 7] = [
-            ("blunt", &mut damage.blunt),
-            ("slash", &mut damage.slash),
-            ("poison", &mut damage.poison),
-            ("fire", &mut damage.fire),
-            ("lightning", &mut damage.lightning),
-            ("holy", &mut damage.holy),
-            ("arcane", &mut damage.arcane),
-        ];
-        for (label, pair) in pairs {
-            ui.horizontal(|ui| {
-                let mut on = pair.is_some();
-                if ui.checkbox(&mut on, "").changed() {
-                    *pair = if on { Some([0.0, 0.0]) } else { None };
-                }
-                ui.label(label);
-                if let Some(v) = pair.as_mut() {
-                    ui.add(egui::DragValue::new(&mut v[0]).speed(0.5));
-                    ui.label("-");
-                    ui.add(egui::DragValue::new(&mut v[1]).speed(0.5));
-                }
-            });
-        }
-    });
-    ui.horizontal(|ui| {
-        let mut on = def.stagger.is_some();
-        if ui.checkbox(&mut on, "Stagger").changed() {
-            def.stagger = if on { Some([0.0, 0.0]) } else { None };
-        }
-        if let Some(v) = def.stagger.as_mut() {
-            ui.add(egui::DragValue::new(&mut v[0]));
-            ui.label("-");
-            ui.add(egui::DragValue::new(&mut v[1]));
-        }
-    });
-
-    ui.collapsing(format!("Affixes ({})", def.affixes.len()), |ui| {
-        let mut remove = None;
-        for (index, affix) in def.affixes.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label("eid:");
-                ui.add(egui::TextEdit::singleline(&mut affix.eid).desired_width(150.0));
-                ui.label("value:");
-                ui.add(egui::TextEdit::singleline(&mut affix.value).desired_width(90.0));
-                ui.label("duration:");
-                ui.add(egui::TextEdit::singleline(&mut affix.duration).desired_width(50.0));
-                ui.label("property:");
-                ui.add(egui::TextEdit::singleline(&mut affix.property).desired_width(60.0));
-                if ui.small_button("x").clicked() {
-                    remove = Some(index);
-                }
-            });
-        }
-        if let Some(index) = remove {
-            def.affixes.remove(index);
-        }
-        if ui.button("Add affix").clicked() {
-            def.affixes.push(SpellAffix::default());
-        }
-    });
+                });
+        });
+        optional_f32(ui, "Balance amount", &mut def.balance_value, 0.05);
+        ui.weak("The balance runs from 10 for fire to 10 for lightning. For blood the amount is seconds.");
+    }
     ui.horizontal(|ui| {
         ui.label("Notes:");
         ui.add(
