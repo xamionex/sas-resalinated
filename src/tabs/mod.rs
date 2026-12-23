@@ -7,6 +7,7 @@ pub mod creed_items;
 pub mod custom_maps_sas2;
 pub mod globals;
 pub mod hazeburnt_spawns;
+pub mod mage_spawns;
 pub mod helpers;
 pub mod hitbox;
 pub mod hit_table;
@@ -65,6 +66,7 @@ pub enum Tab {
     Artifacts,
     Projectiles,
     HazeburntSpawns,
+    MageSpawns,
     CreedItems,
     Helpers,
     Globals,
@@ -93,6 +95,7 @@ impl Tab {
             Tab::Artifacts => "Artifacts",
             Tab::Projectiles => "Projectiles",
             Tab::HazeburntSpawns => "HazeburntSpawns",
+            Tab::MageSpawns => "MageSpawns",
             Tab::CreedItems => "CreedItems",
             Tab::Helpers => "Scaling & Upgrades",
             Tab::Globals => "Globals",
@@ -135,7 +138,7 @@ pub struct TabBarLayout {
     pub groups: Vec<(&'static str, eframe::egui::Rect)>,
 }
 
-const TAB_ENTRIES: [TabEntry; 22] = [
+const TAB_ENTRIES: [TabEntry; 23] = [
     TabEntry {
         tab: Tab::Manager,
         label: "Manager",
@@ -217,6 +220,11 @@ const TAB_ENTRIES: [TabEntry; 22] = [
         group: Some(CREATURES_TAB_GROUP),
     },
     TabEntry {
+        tab: Tab::MageSpawns,
+        label: "Mage Spawns",
+        group: Some(CREATURES_TAB_GROUP),
+    },
+    TabEntry {
         tab: Tab::Spells,
         label: "Spells",
         group: Some(COMBAT_TAB_GROUP),
@@ -255,6 +263,7 @@ fn game_supports_tab(game: sas_parser::Game, tab: Tab) -> bool {
             Tab::Talismans
                 | Tab::Artifacts
                 | Tab::HazeburntSpawns
+                | Tab::MageSpawns
                 | Tab::WeaponClasses
         ),
         sas_parser::Game::Sas2 => !matches!(
@@ -475,6 +484,7 @@ mod tests {
                 "Monsters",
                 "Animations",
                 "Hazeburnt Spawns",
+                "Mage Spawns",
                 "Spells",
                 "Projectiles",
                 "Globals",
@@ -530,7 +540,7 @@ mod tests {
                 "Preset Info",
                 "Items: Items, Weapon Classes, Talisman Boosts, Artifact Boosts, Shop, Scaling & Upgrades, Item Icons",
                 "Player: Character Sheet, Character Classes, Skill Tree",
-                "Creatures: Monsters, Animations, Hazeburnt Spawns",
+                "Creatures: Monsters, Animations, Hazeburnt Spawns, Mage Spawns",
                 "Combat: Spells, Projectiles, Globals",
                 "Map",
                 "Textures",

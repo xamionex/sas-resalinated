@@ -309,3 +309,40 @@ fn item_bonuses_round_trip_apply_and_remove_stale_file() {
     fixture.app.apply_sas2_rules();
     assert!(!fixture.config_file("item_ext.json").exists());
 }
+
+#[test]
+fn mage_spawns_merge_per_slot_and_remove_stale_file() {
+    use crate::mage_spawns::MAGE_SPAWNS_FILE;
+    use sas_parser::sidecars::{MageSlot, MageSpawnsFile};
+    let slot = |mage: &str, tier| MageSlot { mage: Some(mage.into()), tier, ..Default::default() };
+    let mut fixture = Fixture::new("mages");
+    let mut save = |name: &str, slots: Vec<(usize, MageSlot)>| {
+        fixture.preset(name);
+        fixture.app.mage_spawns = Default::default();
+        let mission = fixture.app.mage_spawns.missions.entry("w_village".into()).or_default();
+        mission.targets.extend(slots);
+        fixture.app.save_sas2_rules(name).unwrap();
+        fixture.app.preset_manager.enable_preset(name);
+    };
+    save("P1", vec![(0, slot("custom_a", Some(9))), (3, slot("custom_a", None))]);
+    save("P2", vec![(0, slot("custom_b", None)), (1, MageSlot { off: true, ..Default::default() })]);
+    let order = fixture.app.preset_manager.enabled_presets().to_vec();
+    let winner = order.iter().rfind(|name| name.starts_with('P')).unwrap().clone();
+
+    fixture.app.apply_sas2_rules();
+    let written = std::fs::read(fixture.config_file(MAGE_SPAWNS_FILE)).unwrap();
+    let file: MageSpawnsFile = serde_json::from_slice(&written).unwrap();
+    let targets = &file.missions["w_village"].targets;
+    assert_eq!(targets.len(), 3);
+    assert_eq!(targets[&0], if winner == "P1" { slot("custom_a", Some(9)) } else { slot("custom_b", None) });
+    assert!(targets[&1].off);
+    assert_eq!(targets[&3], slot("custom_a", None));
+
+    fixture.app.load_sas2_rules("P1");
+    assert_eq!(fixture.app.mage_spawns.missions["w_village"].targets.len(), 2);
+    for name in ["P1", "P2"] {
+        fixture.app.preset_manager.disable_preset(name).unwrap();
+    }
+    fixture.app.apply_sas2_rules();
+    assert!(!fixture.config_file(MAGE_SPAWNS_FILE).exists());
+}

@@ -47,6 +47,7 @@ pub mod templates_sas2;
 pub mod texture_editor;
 pub mod theme;
 pub mod weapon_classes;
+pub mod mage_spawns;
 
 use crate::app::{ResalinatedApp, edition_for, window_title};
 use crate::config::ResalinatedConfig;

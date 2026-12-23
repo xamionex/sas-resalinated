@@ -807,6 +807,46 @@ earlier entry. SaS2Resalter patches `PlayerEquipment.GetEquipmentStamina`,
 `GetMeleeAtkPoise` and `GetRangedStamina`. Artifact, weapon flag and stamina multipliers still
 apply on top of the configured value.
 
+## rules/magespawns.json (schema version 1)
+
+Salt and Sacrifice only. Replaces the mages of roaming areas, hunts and bounty templates.
+
+```json
+{
+  "schema_version": 1,
+  "missions": {
+    "w_village": {
+      "targets": {
+        "0": { "mage": "my_mage", "tier": 3, "ambush_rage": true },
+        "4": { "off": true }
+      }
+    },
+    "m_pyro": {
+      "title": "Devour My Mage",
+      "description": "A new threat.",
+      "targets": { "0": { "mage": "my_mage", "objective": "My Mage Devoured" } }
+    }
+  },
+  "minions_from": { "my_mage": "pyromancer" }
+}
+```
+
+`missions` is keyed by the mission names of `Missions/data/missions.zms`, and `targets` by the
+position of the mage in that mission, starting at 0. Every field is optional and keeps the
+game's value when missing. `mage` must be a monster with the Mage flag, otherwise the loader
+logs it and keeps the vanilla mage. `tier` is 0 to 255. `off` leaves a slot empty and is ignored
+for a mage the hunt needs. `ambush_summon`, `ambush_rage`, `eye_seeker` and `heart_seeker` turn
+the matching target flags on or off. Texts replace every language.
+
+Progress follows the vanilla mage of a slot: a replacement starts roaming, and opens its fated
+hunt, once the mage it replaces was hunted. A mage without minions of its own summons those of
+the mage it replaces, and `minions_from` sets another source. The path of a slot does not change.
+
+Merging replaces whole target entries, while `title` and `description` merge separately. Changes
+load outside missions. Daily bounties that were already rolled keep their mages until the next
+roll. Mages of the arena gauntlet are not covered. In online co-op the host decides which mages
+spawn, and custom mages need the same monster catalog for every player.
+
 ## charm_boosts.json and artifact_boosts.json expressions
 
 Salt and Sacrifice talisman boosts (keyed by charm flag) and artifact boosts (keyed by artifact

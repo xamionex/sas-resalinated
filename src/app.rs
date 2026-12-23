@@ -1,6 +1,6 @@
 use crate::atlas::{ItemAtlas, MonsterTextureCache};
 use crate::catalog::{
-    load_dialog_catalog, load_loc_strings, load_loot_catalog, load_monster_catalog,
+    load_dialog_catalog, load_loc_strings, load_loot_catalog, load_missions, load_monster_catalog,
     load_texture_catalog,
 };
 use crate::charm_boost::CharmBoostRange;
@@ -385,6 +385,11 @@ pub struct ResalinatedApp {
     pub loot_upgrades: sas_parser::sidecars::LootUpgradesFile,
     /// SaS2 stamina and poise per weapon class.
     pub weapon_classes: sas_parser::sidecars::WeaponClassesFile,
+    /// SaS2 mage replacements per mission slot.
+    pub mage_spawns: sas_parser::sidecars::MageSpawnsFile,
+    pub mage_spawns_ui: crate::tabs::mage_spawns::MageSpawnsUi,
+    /// Vanilla SaS2 missions, only read to list the mage slots.
+    pub missions_sas2: sas_parser::missions::MissionCatalog,
     pub helpers_ui: crate::tabs::helpers::HelpersUi,
     pub globals: sas_parser::sidecars::GlobalsFile,
     pub hit_table: sas_parser::sidecars::HitTableFile,
@@ -568,6 +573,9 @@ impl ResalinatedApp {
             letter_scaling: sas_parser::sidecars::LetterScalingFile::default(),
             loot_upgrades: sas_parser::sidecars::LootUpgradesFile::default(),
             weapon_classes: Default::default(),
+            mage_spawns: Default::default(),
+            mage_spawns_ui: Default::default(),
+            missions_sas2: Default::default(),
             helpers_ui: crate::tabs::helpers::HelpersUi::default(),
             globals: sas_parser::sidecars::GlobalsFile::default(),
             hit_table: sas_parser::sidecars::HitTableFile::default(),
@@ -591,6 +599,7 @@ impl ResalinatedApp {
                 "Monsters" => Tab::Monsters,
                 "Projectiles" => Tab::Projectiles,
                 "HazeburntSpawns" => Tab::HazeburntSpawns,
+                "MageSpawns" => Tab::MageSpawns,
                 "Animations" => Tab::Animations,
                 "Manager" => Tab::Manager,
                 _ => app.active_tab,
@@ -856,6 +865,7 @@ impl ResalinatedApp {
         self.letter_scaling = Default::default();
         self.loot_upgrades = Default::default();
         self.weapon_classes = Default::default();
+        self.mage_spawns = Default::default();
         self.skilltree_sas2.ext = Default::default();
         self.helpers_ui = Default::default();
         self.globals = Default::default();
@@ -974,6 +984,12 @@ impl ResalinatedApp {
                 self.catalog_error = Some(e);
             }
         }
+
+        // Missing missions only cost the Mage Spawns tab.
+        self.missions_sas2 = load_missions(game_path).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            Default::default()
+        });
 
         // Area and other UI names. Missing strings.ztx only costs the area names.
         match load_loc_strings(game_path) {
@@ -4677,6 +4693,7 @@ impl eframe::App for ResalinatedApp {
                 Tab::Globals => globals::show(self, ui),
                 Tab::CharacterSheet => character_sheet::show(self, ui),
                 Tab::HazeburntSpawns => hazeburnt_spawns::show(self, ui),
+                Tab::MageSpawns => crate::tabs::mage_spawns::show(self, ui),
                 Tab::Map => crate::tabs::map_sas2::show(self, ui),
                 Tab::SkillTree => {
                     let ctx = ui.ctx().clone();

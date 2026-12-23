@@ -271,8 +271,10 @@ graph script editor with value wires, custom functions, validation and dry-run. 
 deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder; see
 `docs/sidecars.md`.
 
-Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Weapon Classes, Projectiles and
-Hazeburnt Spawns. Weapon Classes sets stamina cost and poise damage per weapon and ranged
+Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Weapon Classes, Projectiles,
+Hazeburnt Spawns and Mage Spawns. Mage Spawns picks the mage of every roaming, hunt and bounty
+slot, with its tier, behavior and hunt texts, in `rules/magespawns.json`. Mages cloned in the
+Monsters tab can be used too. Weapon Classes sets stamina cost and poise damage per weapon and ranged
 subtype in `rules/weaponclasses.json`. Talisman and artifact boosts can also take an expression
 of the player's level, stats, current pools, silver and experience instead of a numeric range.
 
@@ -344,7 +346,7 @@ default, 0 for no limit). Lower it if a zoomed out map is slow.
 The top tab bar wraps onto extra lines when needed. "Use dropdown tabs" (on by default in
 Settings -> Configure -> Display) groups related tabs under hover or click dropdowns: Items (Items, Weapon Classes,
 Talisman Boosts, Artifact Boosts, Creed Items, Shop, Scaling & Upgrades, Item Icons), Player (Character Sheet,
-Character Classes, Skill Tree), Creatures (Monsters, Animations, Hazeburnt Spawns) and Combat
+Character Classes, Skill Tree), Creatures (Monsters, Animations, Hazeburnt Spawns, Mage Spawns) and Combat
 (Spells, Projectiles, Hit Table, Globals). Each game lists only the tabs it has. Manager, Preset
 Info, Map and Textures stay direct buttons. Turning it off shows every tab inline in the same
 grouped order, wrapping across lines.

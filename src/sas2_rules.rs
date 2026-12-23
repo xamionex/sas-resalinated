@@ -1,6 +1,7 @@
 //! SaS2 rule sidecars: preset save and load, Apply merge and stale file removal.
 
 use crate::app::ResalinatedApp;
+use crate::mage_spawns::{MAGE_SPAWNS_FILE, merge_mage_spawns, write_mage_spawns};
 use crate::projectile_rules::{self, PROJECTILES_FILE, ProjectilesFile};
 use crate::sidecars::{
     CHARACTER_SHEET_FILE, GLOBALS_FILE, ITEM_EXT_FILE, LETTER_SCALING_FILE, LOOT_UPGRADES_FILE,
@@ -8,7 +9,7 @@ use crate::sidecars::{
 };
 use crate::weapon_classes::{WEAPON_CLASSES_FILE, merge_weapon_classes, write_weapon_classes};
 use sas_parser::sas1::skilltree_ext::{SKILLTREE_EXT_FILE, SkillTreeExtFile, merge_skilltree_ext};
-use sas_parser::sidecars::WeaponClassesFile;
+use sas_parser::sidecars::{MageSpawnsFile, WeaponClassesFile};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -17,6 +18,7 @@ impl ResalinatedApp {
         self.save_rule_file(folder_name, LETTER_SCALING_FILE, &self.letter_scaling)?;
         self.save_rule_file(folder_name, LOOT_UPGRADES_FILE, &self.loot_upgrades)?;
         self.save_rule_file(folder_name, WEAPON_CLASSES_FILE, &self.weapon_classes)?;
+        self.save_rule_file(folder_name, MAGE_SPAWNS_FILE, &self.mage_spawns)?;
         self.save_rule_file(folder_name, CHARACTER_SHEET_FILE, &self.character_sheet)?;
         self.save_rule_file(folder_name, GLOBALS_FILE, &self.globals)?;
         self.save_rule_file(folder_name, ITEM_EXT_FILE, &self.item_ext)?;
@@ -32,6 +34,7 @@ impl ResalinatedApp {
         self.letter_scaling = self.load_rule_file(folder_name, LETTER_SCALING_FILE);
         self.loot_upgrades = self.load_rule_file(folder_name, LOOT_UPGRADES_FILE);
         self.weapon_classes = self.load_rule_file(folder_name, WEAPON_CLASSES_FILE);
+        self.mage_spawns = self.load_rule_file(folder_name, MAGE_SPAWNS_FILE);
         self.character_sheet = self.load_rule_file(folder_name, CHARACTER_SHEET_FILE);
         self.globals = self.load_rule_file(folder_name, GLOBALS_FILE);
         self.item_ext = self.load_rule_file(folder_name, ITEM_EXT_FILE);
@@ -88,6 +91,17 @@ impl ResalinatedApp {
             }
             Err(error) => {
                 self.error_message = Some(format!("Failed to merge weapon classes: {error}"));
+            }
+        }
+        match self.merged_mage_spawns() {
+            Ok(file) => {
+                if let Err(error) = write_mage_spawns(&config_dir, &file) {
+                    self.error_message = Some(format!("Failed to write mage spawns: {error}"));
+                }
+                self.mage_spawns = file;
+            }
+            Err(error) => {
+                self.error_message = Some(format!("Failed to merge mage spawns: {error}"));
             }
         }
         match self.merged_character_sheet() {
@@ -166,6 +180,25 @@ impl ResalinatedApp {
                 format!("Invalid {WEAPON_CLASSES_FILE} in '{folder}': {error}")
             })?;
             merge_weapon_classes(&mut merged, &overlay);
+        }
+        Ok(merged)
+    }
+
+    fn merged_mage_spawns(&self) -> Result<MageSpawnsFile, String> {
+        let mut merged = MageSpawnsFile::default();
+        for folder in self.preset_manager.enabled_presets() {
+            if folder == "Vanilla (Base)" {
+                continue;
+            }
+            let Some(data) = self.preset_manager.get_preset_file(folder, MAGE_SPAWNS_FILE) else {
+                continue;
+            };
+            if data.iter().all(|byte| byte.is_ascii_whitespace()) {
+                continue;
+            }
+            let overlay: MageSpawnsFile = serde_json::from_slice(&data)
+                .map_err(|error| format!("Invalid {MAGE_SPAWNS_FILE} in '{folder}': {error}"))?;
+            merge_mage_spawns(&mut merged, &overlay);
         }
         Ok(merged)
     }

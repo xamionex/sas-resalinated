@@ -1,6 +1,7 @@
 use sas_parser::dialog::DialogCatalog;
 use sas_parser::loot_catalog::LootCatalog;
 use sas_parser::map::MapData;
+use sas_parser::missions::MissionCatalog;
 use sas_parser::monster_catalog::MonsterCatalog;
 use sas_parser::skilltree::SkillTreeCatalog;
 use sas_parser::subflags::SubFlagDefCatalog;
@@ -75,6 +76,12 @@ pub fn load_monster_catalog(game_path: &Path) -> Result<MonsterCatalog, String> 
     }
     let data = fs::read(&monsters_path).map_err(|e| e.to_string())?;
     MonsterCatalog::load_from_bytes(&data).map_err(|e| e.to_string())
+}
+
+pub fn load_missions(game_path: &Path) -> Result<MissionCatalog, String> {
+    let path = game_path.join("Missions").join("data").join("missions.zms");
+    let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    MissionCatalog::load_from_bytes(&data).map_err(|e| e.to_string())
 }
 
 /// Loc strings from Dialog/data/strings.ztx, indexed like LocStrings.GetLocStr.
