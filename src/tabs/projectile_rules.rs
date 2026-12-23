@@ -1,13 +1,15 @@
 //! Projectile rules of both games: per side settings of built in projectiles and custom clones.
 
 use crate::app::ResalinatedApp;
+use crate::projectile_members::{Members, item_members, monster_members};
 use crate::projectile_rules::{
     self as data, Builtin, Catalog, Effect, Field, Icon, Pierce, ProjectilesFile, Settings,
 };
 use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, placeholder_tile, tile_grid};
 use eframe::egui;
 use egui::Ui;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub struct State {
@@ -19,6 +21,19 @@ pub struct State {
     new_name: String,
     /// Custom projectile whose node script is open in the node editor.
     pub editing_script: Option<String>,
+    /// Built in projectiles that show their items or monsters, by id.
+    expanded: HashSet<&'static str>,
+    /// Monsters of each projectile with the game folder they were read from.
+    monsters: Option<(PathBuf, Members)>,
+}
+
+/// An item or monster shown under its projectile.
+#[derive(Clone)]
+struct Member {
+    /// "item:name" or "monster:name".
+    source: String,
+    /// Index in the loot or monster catalog.
+    index: usize,
 }
 
 #[derive(Clone)]
@@ -29,6 +44,14 @@ struct Tile {
     title: String,
     builtin: Option<&'static Builtin>,
     changed: bool,
+    /// Set on the tiles inside an expanded projectile, whose `builtin` is that projectile.
+    member: Option<Member>,
+    /// Items or monsters this projectile can expand into.
+    inside: usize,
+    /// How many of them have their own changes.
+    changed_inside: usize,
+    /// Color of the frame around an expanded projectile and everything inside it.
+    frame: Option<egui::Color32>,
 }
 
 fn catalog(app: &ResalinatedApp) -> &'static Catalog {
@@ -67,6 +90,88 @@ fn title_of(app: &ResalinatedApp, builtin: &Builtin) -> String {
     }
 }
 
+fn first_title(titles: &[String], name: &str) -> String {
+    titles
+        .first()
+        .filter(|title| !title.is_empty())
+        .cloned()
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// Name of a member's item or monster in the open game.
+pub fn source_title(app: &ResalinatedApp, source: &str) -> String {
+    let (kind, name) = source.split_once(':').unwrap_or(("", source));
+    let title = if kind == "monster" {
+        app.working_monster_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.monsters.iter().find(|m| m.name == name))
+            .map(|m| first_title(&m.titles, name))
+    } else {
+        app.working_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.loot_defs.iter().find(|d| d.name == name))
+            .map(|d| first_title(&d.title, name))
+    };
+    title.unwrap_or_else(|| name.to_string())
+}
+
+fn draw_loot_icon(app: &ResalinatedApp, ui: &mut Ui, img: i32, size: f32) -> egui::Response {
+    if let Some(atlas) = app.item_atlas.as_ref()
+        && let Some(uv) = atlas.icon_uv_for_img(img)
+    {
+        return ui.add(egui::Button::image(
+            egui::Image::from_texture(&atlas.texture)
+                .fit_to_exact_size(egui::vec2(size, size))
+                .uv(uv),
+        ));
+    }
+    placeholder_tile(ui, size)
+}
+
+/// The icon of a tile. Members use the picture of their item or monster.
+fn draw_tile_icon(app: &mut ResalinatedApp, ui: &mut Ui, tile: &Tile, size: f32) -> egui::Response {
+    let Some(member) = &tile.member else {
+        return draw_icon(app, ui, tile.builtin.map(|b| b.icon), size);
+    };
+    if member.source.starts_with("monster:") {
+        let monster = app
+            .working_monster_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.monsters.get(member.index))
+            .map(|m| (m.def.clone(), m.texture.clone()));
+        if let Some((def, texture)) = monster
+            && !texture.is_empty()
+            && let Some(handle) = app.monster_texture_cache.get_or_assemble(ui.ctx(), &def, &texture)
+        {
+            let pad = 2.0 * ui.spacing().button_padding;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size) + pad, egui::Sense::click());
+            let fill = ui.style().interact(&response).weak_bg_fill;
+            ui.painter().rect_filled(rect, 2.0, fill);
+            let full = handle.size_vec2();
+            let fitted = full * (size / full.x.max(full.y).max(1.0));
+            egui::Image::from_texture(&handle)
+                .paint_at(ui, egui::Rect::from_center_size(rect.center(), fitted));
+            return response;
+        }
+        return placeholder_tile(ui, size);
+    }
+    let img = app
+        .working_catalog
+        .as_ref()
+        .and_then(|catalog| catalog.loot_defs.get(member.index))
+        .map(|def| def.img);
+    match img {
+        Some(img) => draw_loot_icon(app, ui, img, size),
+        None => placeholder_tile(ui, size),
+    }
+}
+
+/// Frame color of an expanded projectile. Neighbors in the list get clearly different hues.
+fn frame_color(builtin: &Builtin, catalog: &Catalog) -> egui::Color32 {
+    let index = catalog.builtins.iter().position(|b| b.id == builtin.id).unwrap_or(0);
+    egui::ecolor::Hsva::new((0.55 + index as f32 * 0.618) % 1.0, 0.7, 0.95, 1.0).into()
+}
+
 fn draw_icon(app: &ResalinatedApp, ui: &mut Ui, icon: Option<Icon>, size: f32) -> egui::Response {
     let size_vec = egui::vec2(size, size);
     let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
@@ -74,14 +179,8 @@ fn draw_icon(app: &ResalinatedApp, ui: &mut Ui, icon: Option<Icon>, size: f32) -
         Some(Icon::Item(name)) if sas2 => {
             if let Some(catalog) = app.working_catalog.as_ref()
                 && let Some(def) = catalog.loot_defs.iter().find(|def| def.name == name)
-                && let Some(atlas) = app.item_atlas.as_ref()
-                && let Some(uv) = atlas.icon_uv_for_img(def.img)
             {
-                return ui.add(egui::Button::image(
-                    egui::Image::from_texture(&atlas.texture)
-                        .fit_to_exact_size(size_vec)
-                        .uv(uv),
-                ));
+                return draw_loot_icon(app, ui, def.img, size);
             }
         }
         Some(Icon::Item(name)) => {
@@ -136,64 +235,154 @@ fn draw_icon(app: &ResalinatedApp, ui: &mut Ui, icon: Option<Icon>, size: f32) -
     placeholder_tile(ui, size)
 }
 
+/// Items and monsters of every projectile. Only Salt and Sacrifice groups several under one.
+fn all_members(app: &mut ResalinatedApp) -> Members {
+    if app.active_game != Some(sas_parser::Game::Sas2) {
+        return Members::new();
+    }
+    if let (Some(game), Some(catalog)) = (&app.game_path, &app.working_monster_catalog) {
+        let state = &mut app.projectile_rules;
+        if state.monsters.as_ref().is_none_or(|(read, _)| read != game) {
+            state.monsters = Some((game.clone(), monster_members(game, catalog)));
+        }
+    }
+    let mut members = app.working_catalog.as_ref().map(item_members).unwrap_or_default();
+    if let Some((_, monsters)) = &app.projectile_rules.monsters {
+        members.extend(monsters.iter().map(|(id, list)| (*id, list.clone())));
+    }
+    members
+}
+
+fn member_tiles(app: &ResalinatedApp, builtin: &'static Builtin, indices: &[usize]) -> Vec<Tile> {
+    indices
+        .iter()
+        .filter_map(|&index| {
+            let (source, title) = if builtin.player {
+                let def = app.working_catalog.as_ref()?.loot_defs.get(index)?;
+                (format!("item:{}", def.name), first_title(&def.title, &def.name))
+            } else {
+                let monster = app.working_monster_catalog.as_ref()?.monsters.get(index)?;
+                (format!("monster:{}", monster.name), first_title(&monster.titles, &monster.name))
+            };
+            let key = data::member_key(builtin.id, &source);
+            Some(Tile {
+                changed: app
+                    .projectile_rules
+                    .file
+                    .members
+                    .get(&key)
+                    .is_some_and(Settings::has_changes),
+                key,
+                custom: false,
+                title,
+                builtin: Some(builtin),
+                member: Some(Member { source, index }),
+                inside: 0,
+                changed_inside: 0,
+                frame: None,
+            })
+        })
+        .collect()
+}
+
 /// Tiles in grid order, grouped by side and kind.
-fn tiles(app: &ResalinatedApp) -> Vec<(String, Vec<Tile>)> {
+fn tiles(app: &ResalinatedApp, members: &Members) -> Vec<(String, Vec<Tile>)> {
     let state = &app.projectile_rules;
     let catalog = catalog(app);
     let search = state.search.to_lowercase();
     let mut groups: Vec<(String, Vec<Tile>)> = Vec::new();
-    let mut push = |group: String, tile: Tile| {
-        if !search.is_empty()
-            && !tile.title.to_lowercase().contains(&search)
-            && !tile.key.to_lowercase().contains(&search)
-        {
-            return;
-        }
-        match groups.iter_mut().find(|(name, _)| *name == group) {
+    let found = |tile: &Tile| {
+        search.is_empty()
+            || tile.title.to_lowercase().contains(&search)
+            || tile.key.to_lowercase().contains(&search)
+    };
+    let mut push = |group: String, tile: Tile| match groups.iter_mut().find(|(name, _)| *name == group) {
             Some((_, list)) => list.push(tile),
             None => groups.push((group, vec![tile])),
-        }
-    };
+        };
     for (name, settings) in &state.file.custom {
-        push(
-            "Custom".to_string(),
-            Tile {
-                key: name.clone(),
-                custom: true,
-                title: name.clone(),
-                builtin: catalog.builtin(&settings.base),
-                changed: false,
-            },
-        );
+        let tile = Tile {
+            key: name.clone(),
+            custom: true,
+            title: name.clone(),
+            builtin: catalog.builtin(&settings.base),
+            changed: false,
+            member: None,
+            inside: 0,
+            changed_inside: 0,
+            frame: None,
+        };
+        if found(&tile) {
+            push("Custom".to_string(), tile);
+        }
     }
     for builtin in catalog.builtins {
         let side = if builtin.player { "Player" } else { "Enemy" };
-        push(
-            format!("{side}: {}", builtin.group),
-            Tile {
-                key: builtin.id.to_string(),
-                custom: false,
-                title: title_of(app, builtin),
-                builtin: Some(builtin),
-                changed: state
-                    .file
-                    .projectiles
-                    .get(builtin.id)
-                    .is_some_and(Settings::has_changes),
-            },
-        );
+        let inside = members
+            .get(builtin.id)
+            .map(|indices| member_tiles(app, builtin, indices))
+            .unwrap_or_default();
+        let tile = Tile {
+            key: builtin.id.to_string(),
+            custom: false,
+            title: title_of(app, builtin),
+            builtin: Some(builtin),
+            changed: state
+                .file
+                .projectiles
+                .get(builtin.id)
+                .is_some_and(Settings::has_changes),
+            member: None,
+            inside: inside.len(),
+            changed_inside: inside.iter().filter(|tile| tile.changed).count(),
+            frame: None,
+        };
+        let expanded = state.expanded.contains(builtin.id);
+        // A search that only fits something inside a projectile shows just that.
+        let whole = found(&tile);
+        let mut run = vec![tile];
+        run.extend(inside.into_iter().filter(|tile| {
+            if whole { expanded } else { found(tile) }
+        }));
+        if !whole && run.len() == 1 {
+            continue;
+        }
+        if let [_, .., _] = run[..] {
+            let color = frame_color(builtin, catalog);
+            for tile in &mut run {
+                tile.frame = Some(color);
+            }
+        }
+        for tile in run {
+            push(format!("{side}: {}", builtin.group), tile);
+        }
     }
     groups
+}
+
+/// Where the changes of a tile that is not a custom projectile are kept.
+fn built_in_entries<'a>(file: &'a ProjectilesFile, tile: &Tile) -> &'a BTreeMap<String, Settings> {
+    if tile.member.is_some() { &file.members } else { &file.projectiles }
+}
+
+fn built_in_entries_mut<'a>(
+    file: &'a mut ProjectilesFile,
+    tile: &Tile,
+) -> &'a mut BTreeMap<String, Settings> {
+    if tile.member.is_some() { &mut file.members } else { &mut file.projectiles }
 }
 
 fn current_settings(file: &ProjectilesFile, tile: &Tile) -> Settings {
     let stored = if tile.custom {
         file.custom.get(&tile.key)
     } else {
-        file.projectiles.get(&tile.key)
+        built_in_entries(file, tile).get(&tile.key)
     };
     match (stored, tile.builtin) {
         (Some(settings), _) => settings.clone(),
+        (None, Some(builtin)) if let Some(member) = &tile.member => {
+            builtin.member_settings(&member.source)
+        }
         (None, Some(builtin)) => builtin.settings(),
         (None, None) => Settings::default(),
     }
@@ -206,9 +395,9 @@ fn store(file: &mut ProjectilesFile, tile: &Tile, mut settings: Settings) {
     if tile.custom {
         file.custom.insert(tile.key.clone(), settings);
     } else if settings.has_changes() {
-        file.projectiles.insert(tile.key.clone(), settings);
+        built_in_entries_mut(file, tile).insert(tile.key.clone(), settings);
     } else {
-        file.projectiles.remove(&tile.key);
+        built_in_entries_mut(file, tile).remove(&tile.key);
     }
 }
 
@@ -216,16 +405,25 @@ fn blocked(tile: &Tile, field: Field) -> Option<&'static str> {
     tile.builtin.and_then(|b| b.blocked(field))
 }
 
+/// What a number is while it is not changed.
+#[derive(Clone, Copy)]
+enum Unset {
+    Game(f32),
+    /// A member follows the projectile it belongs to.
+    Group(f32),
+}
+
 /// A row with a checkbox that stores a value only while it is changed.
 fn number_row(
     ui: &mut Ui,
     label: &str,
     value: &mut Option<f32>,
-    default: f32,
+    unset: Unset,
     range: std::ops::RangeInclusive<f32>,
     speed: f64,
     reason: Option<&str>,
 ) {
+    let (Unset::Game(default) | Unset::Group(default)) = unset;
     ui.add_enabled_ui(reason.is_none(), |ui| {
         let mut enabled = value.is_some();
         if ui.checkbox(&mut enabled, label).changed() {
@@ -242,7 +440,10 @@ fn number_row(
                 ui.add(egui::DragValue::new(number).range(range).speed(speed));
             }
             None => {
-                ui.weak(format!("game value ({default})"));
+                ui.weak(match unset {
+                    Unset::Game(value) => format!("game value ({value})"),
+                    Unset::Group(value) => format!("same as group ({value})"),
+                });
             }
         }
     });
@@ -385,16 +586,21 @@ fn show_fields(
     settings: &mut Settings,
     names: &[String],
     catalog: &Catalog,
+    group: Option<&Settings>,
 ) {
+    let unset = |value: fn(&Settings) -> Option<f32>, game: f32| match group {
+        Some(group) => Unset::Group(value(group).unwrap_or(game)),
+        None => Unset::Game(game),
+    };
     let gravity = tile.builtin.map_or(0.0, |b| b.gravity);
     egui::Grid::new(("projectile_rules_fields", &tile.key))
         .num_columns(2)
         .show(ui, |ui| {
-            number_row(ui, "Speed multiplier", &mut settings.speed, 1.0, 0.05..=10.0, 0.01, blocked(tile, Field::Speed));
-            number_row(ui, "Gravity", &mut settings.gravity, gravity, -5000.0..=10000.0, 10.0, blocked(tile, Field::Gravity));
-            number_row(ui, "Lifetime multiplier", &mut settings.lifetime, 1.0, 0.05..=20.0, 0.01, blocked(tile, Field::Lifetime));
-            number_row(ui, "Size multiplier", &mut settings.size, 1.0, 0.1..=10.0, 0.01, blocked(tile, Field::Size));
-            number_row(ui, "Damage multiplier", &mut settings.damage, 1.0, 0.0..=100.0, 0.01, blocked(tile, Field::Damage));
+            number_row(ui, "Speed multiplier", &mut settings.speed, unset(|s| s.speed, 1.0), 0.05..=10.0, 0.01, blocked(tile, Field::Speed));
+            number_row(ui, "Gravity", &mut settings.gravity, unset(|s| s.gravity, gravity), -5000.0..=10000.0, 10.0, blocked(tile, Field::Gravity));
+            number_row(ui, "Lifetime multiplier", &mut settings.lifetime, unset(|s| s.lifetime, 1.0), 0.05..=20.0, 0.01, blocked(tile, Field::Lifetime));
+            number_row(ui, "Size multiplier", &mut settings.size, unset(|s| s.size, 1.0), 0.1..=10.0, 0.01, blocked(tile, Field::Size));
+            number_row(ui, "Damage multiplier", &mut settings.damage, unset(|s| s.damage, 1.0), 0.0..=100.0, 0.01, blocked(tile, Field::Damage));
 
             ui.label("Element");
             match blocked(tile, Field::Element) {
@@ -406,7 +612,7 @@ fn show_fields(
                     ("element", &tile.key),
                     catalog.elements,
                     &mut settings.element,
-                    Some("game value"),
+                    Some(if group.is_some() { "same as group" } else { "game value" }),
                 ),
             }
             ui.end_row();
@@ -416,12 +622,12 @@ fn show_fields(
                 Some(reason) => {
                     ui.weak(reason);
                 }
-                None => pierce_combo(ui, ("pierce", &tile.key), &mut settings.pierce, tile.builtin.is_some_and(|b| b.sas2)),
+                None => pierce_combo(ui, ("pierce", &tile.key), &mut settings.pierce, tile_follow_label(tile)),
             }
             ui.end_row();
 
             if settings.pierce == Pierce::Pierce && blocked(tile, Field::Pierce).is_none() {
-                number_row(ui, "Damage kept per extra target", &mut settings.pierce_kept, 1.0, 0.0..=2.0, 0.01, None);
+                number_row(ui, "Damage kept per extra target", &mut settings.pierce_kept, unset(|s| s.pierce_kept, 1.0), 0.0..=2.0, 0.01, None);
             }
         });
     if let Some(note) = tile.builtin.and_then(Builtin::note) {
@@ -437,9 +643,22 @@ fn show_fields(
             Some(reason) => {
                 ui.weak(reason);
             }
-            None => show_effects(ui, title, effects, names, catalog),
+            None => {
+                if effects.is_empty() && group.is_some() {
+                    ui.weak("Same as group. Adding one here replaces the group's.");
+                }
+                show_effects(ui, title, effects, names, catalog);
+            }
         }
         ui.add_space(4.0);
+    }
+}
+
+fn tile_follow_label(tile: &Tile) -> &'static str {
+    if tile.member.is_some() {
+        "Same as group"
+    } else {
+        Pierce::Follow.label(tile.builtin.is_some_and(|b| b.sas2))
     }
 }
 
@@ -447,13 +666,17 @@ fn pierce_combo(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     pierce: &mut Pierce,
-    sas2: bool,
+    follow: &str,
 ) {
+    let label = |value: Pierce| match value {
+        Pierce::Follow => follow,
+        other => other.label(true),
+    };
     egui::ComboBox::from_id_salt(id)
-        .selected_text(pierce.label(sas2))
+        .selected_text(label(*pierce))
         .show_ui(ui, |ui| {
             for value in [Pierce::Follow, Pierce::Pierce, Pierce::Never] {
-                ui.selectable_value(pierce, value, value.label(sas2));
+                ui.selectable_value(pierce, value, label(value));
             }
         });
 }
@@ -555,7 +778,7 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
         [tile] => {
             ui.horizontal(|ui| {
                 let size = app.config.item_icon_size;
-                draw_icon(app, ui, tile.builtin.map(|b| b.icon), size);
+                draw_tile_icon(app, ui, tile, size);
                 ui.vertical(|ui| {
                     ui.heading(&tile.title);
                     let side = if tile.custom {
@@ -595,15 +818,32 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
                 if !app.projectile_rules.file.custom.contains_key(&tile.key) {
                     return;
                 }
-            } else if ui.button("Reset to game values").clicked() {
-                app.projectile_rules.file.projectiles.remove(&tile.key);
+            } else {
+                let group = tile.member.as_ref().and(tile.builtin);
+                if let Some(group) = group {
+                    ui.label(format!(
+                        "Part of {}.\nOnly this one changes. Anything you don't set follows the group.",
+                        group.name
+                    ));
+                }
+                let label = if group.is_some() { "Reset to group values" } else { "Reset to game values" };
+                if ui.button(label).clicked() {
+                    built_in_entries_mut(&mut app.projectile_rules.file, tile).remove(&tile.key);
+                }
             }
             ui.separator();
             let mut settings = current_settings(&app.projectile_rules.file, tile);
             let before = settings.clone();
-            show_fields(ui, tile, &mut settings, &names, catalog);
+            let group = tile.member.as_ref().and(tile.builtin).map(|builtin| {
+                let stored = app.projectile_rules.file.projectiles.get(builtin.id).cloned();
+                stored.unwrap_or_else(|| builtin.settings())
+            });
+            show_fields(ui, tile, &mut settings, &names, catalog, group.as_ref());
             if settings != before {
                 store(&mut app.projectile_rules.file, tile, settings);
+            }
+            if tile.member.is_some() {
+                return;
             }
             ui.separator();
             ui.strong("Clone as custom projectile");
@@ -652,13 +892,34 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
                     }
                 }
             });
-            if ui.button("Reset selected to game values").clicked() {
+            if ui.button("Reset selected").clicked() {
                 for tile in many.iter().filter(|t| !t.custom) {
-                    app.projectile_rules.file.projectiles.remove(&tile.key);
+                    built_in_entries_mut(&mut app.projectile_rules.file, tile).remove(&tile.key);
                 }
             }
         }
     }
+}
+
+/// Expand or collapse a projectile. The selection is kept by key, since the tiles after it move.
+fn toggle(app: &mut ResalinatedApp, id: &'static str, before: &[Tile], members: &Members) {
+    let state = &mut app.projectile_rules;
+    if !state.expanded.remove(id) {
+        state.expanded.insert(id);
+    }
+    let after: Vec<String> = tiles(app, members)
+        .into_iter()
+        .flat_map(|(_, list)| list)
+        .map(|tile| tile.key)
+        .collect();
+    let moved = |index: &usize| {
+        let key = &before.get(*index)?.key;
+        after.iter().position(|other| other == key)
+    };
+    let state = &mut app.projectile_rules;
+    state.selected = state.selected.as_ref().and_then(moved);
+    state.selected_many = state.selected_many.iter().filter_map(moved).collect();
+    state.grid_sel.anchor = None;
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -676,6 +937,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.label(format!(
         "Player and enemy projectiles are set separately, even when they look the same.\n{pierce}\nIn co-op every player needs the same preset."
     ));
+    if sas2 {
+        ui.label("Right-click a projectile to show the spells, weapons or monsters that use it, and change them one by one.\nRight-click again to hide them.");
+    }
     ui.horizontal(|ui| {
         ui.label("Search:");
         ui.add(
@@ -687,7 +951,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     });
     ui.separator();
 
-    let groups = tiles(app);
+    let members = all_members(app);
+    let groups = tiles(app, &members);
     let flat: Vec<Tile> = groups.iter().flat_map(|(_, list)| list.clone()).collect();
     let mut selected: Vec<usize> = app
         .projectile_rules
@@ -714,14 +979,14 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let tile_groups: Vec<TileGroup> = groups
         .iter()
         .map(|(title, list)| TileGroup {
-            title: format!("{title} ({})", list.len()),
+            title: format!("{title} ({})", list.iter().filter(|tile| tile.member.is_none()).count()),
             entries: list
                 .iter()
                 .map(|tile| {
                     let entry = TileEntry {
                         id: next,
                         display_name: tile.title.clone(),
-                        extra_lines: 1,
+                        extra_lines: usize::from(tile.changed || tile.changed_inside > 0),
                     };
                     next += 1;
                     entry
@@ -734,6 +999,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let mut gsel = std::mem::take(&mut app.projectile_rules.grid_sel);
     let mut single = app.projectile_rules.selected;
     let mut multi = std::mem::take(&mut app.projectile_rules.selected_many);
+    let mut toggled = None;
+    let mut frames: BTreeMap<&str, (egui::Color32, egui::Rect)> = BTreeMap::new();
+    let mut clip = egui::Rect::NOTHING;
     egui::CentralPanel::default().show(ui, |ui| {
         tile_grid(
             ui,
@@ -751,7 +1019,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 let Some(tile) = flat.get(entry.id) else {
                     return placeholder_tile(ui, metrics.icon_size);
                 };
-                let response = draw_icon(app, ui, tile.builtin.map(|b| b.icon), metrics.icon_size);
+                let response = draw_tile_icon(app, ui, tile, metrics.icon_size);
+                if response.secondary_clicked() && (tile.inside > 0 || tile.member.is_some()) {
+                    toggled = tile.builtin.map(|b| b.id);
+                }
                 ui.set_max_width(response.rect.width());
                 crate::tabs::monster_grid::wrapped_label(
                     ui,
@@ -761,12 +1032,47 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 );
                 if tile.changed {
                     ui.colored_label(crate::tabs::monster_grid::MODIFIED_COLOR, "changed");
+                } else if tile.changed_inside > 0 {
+                    ui.colored_label(
+                        crate::tabs::monster_grid::MODIFIED_COLOR,
+                        format!("{} inside", tile.changed_inside),
+                    );
                 }
-                response.on_hover_text(&tile.key)
+                if let (Some(color), Some(builtin)) = (tile.frame, tile.builtin) {
+                    // Tiles scrolled far out of view are not drawn, which puts that edge out of view too.
+                    let (_, rect) = frames.entry(builtin.id).or_insert((color, egui::Rect::NOTHING));
+                    *rect = rect.union(ui.min_rect());
+                    // The first tile touches the edge of the scroll area, so leave room for the line beside it.
+                    clip = ui.clip_rect();
+                    clip.min.x -= 6.0;
+                }
+                if tile.inside == 0 {
+                    return response.on_hover_text(&tile.key);
+                }
+                let what = match tile.builtin {
+                    Some(b) if !b.player => "monsters",
+                    Some(b) if b.group == "Spells" => "spells",
+                    _ => "items",
+                };
+                response.on_hover_text(format!(
+                    "{}\nRight-click to show or hide its {} {what}\n{} changed",
+                    tile.key, tile.inside, tile.changed_inside
+                ))
             },
         );
+        for (color, rect) in frames.values() {
+            ui.painter().with_clip_rect(clip).rect_stroke(
+                rect.expand2(egui::vec2(4.0, 3.0)),
+                3.0,
+                egui::Stroke::new(2.0, *color),
+                egui::StrokeKind::Middle,
+            );
+        }
     });
     app.projectile_rules.grid_sel = gsel;
     app.projectile_rules.selected = single;
+    if let Some(id) = toggled {
+        toggle(app, id, &flat, &members);
+    }
     app.projectile_rules.selected_many = multi;
 }

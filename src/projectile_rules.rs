@@ -90,7 +90,10 @@ pub struct Settings {
     pub particle: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<i32>,
-    /// Id of the built in projectile a custom one was cloned from.
+    /// The item or monster a member entry is about, as "item:name" or "monster:name".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Id of the built in projectile a custom one was cloned from or a member belongs to.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub base: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,6 +148,8 @@ impl Settings {
         self.side = over.side.clone();
         self.particle = over.particle;
         self.flags = over.flags;
+        self.source = over.source.clone();
+        self.base = over.base.clone();
         macro_rules! take {
             ($($field:ident),*) => { $( if over.$field.is_some() { self.$field = over.$field; } )* };
         }
@@ -164,6 +169,11 @@ impl Settings {
     }
 }
 
+/// Key of one item or monster of a built in projectile.
+pub fn member_key(group: &str, source: &str) -> String {
+    format!("{group}/{source}")
+}
+
 fn schema() -> u32 {
     PROJECTILES_SCHEMA_VERSION
 }
@@ -175,6 +185,9 @@ pub struct ProjectilesFile {
     /// Changed built in projectiles, keyed by catalog id.
     #[serde(default)]
     pub projectiles: BTreeMap<String, Settings>,
+    /// Changes for one item or monster of a built in projectile, keyed by `member_key`. Unset fields follow the built in.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub members: BTreeMap<String, Settings>,
     /// Custom projectiles, keyed by the name weapons and consumables select.
     #[serde(default)]
     pub custom: BTreeMap<String, Settings>,
@@ -185,6 +198,7 @@ impl Default for ProjectilesFile {
         Self {
             schema_version: PROJECTILES_SCHEMA_VERSION,
             projectiles: BTreeMap::new(),
+            members: BTreeMap::new(),
             custom: BTreeMap::new(),
         }
     }
@@ -192,12 +206,13 @@ impl Default for ProjectilesFile {
 
 impl ProjectilesFile {
     pub fn is_empty(&self) -> bool {
-        self.projectiles.is_empty() && self.custom.is_empty()
+        self.projectiles.is_empty() && self.members.is_empty() && self.custom.is_empty()
     }
 
     /// Drop built in entries that no longer change anything.
     pub fn prune(&mut self) {
         self.projectiles.retain(|_, settings| settings.has_changes());
+        self.members.retain(|_, settings| settings.has_changes());
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
@@ -222,11 +237,13 @@ impl ProjectilesFile {
 
     /// Later presets win field by field for built ins and as a whole for custom projectiles.
     pub fn merge(&mut self, over: &ProjectilesFile) {
-        for (id, settings) in &over.projectiles {
-            self.projectiles
-                .entry(id.clone())
-                .or_default()
-                .overlay(settings);
+        for (own, over) in [
+            (&mut self.projectiles, &over.projectiles),
+            (&mut self.members, &over.members),
+        ] {
+            for (id, settings) in over {
+                own.entry(id.clone()).or_default().overlay(settings);
+            }
         }
         for (name, settings) in &over.custom {
             self.custom.insert(name.clone(), settings.clone());
@@ -496,6 +513,15 @@ impl Builtin {
             particle: self.particle,
             flags: self.flags,
             ..Default::default()
+        }
+    }
+
+    /// A fresh sidecar entry for one item or monster that fires this projectile.
+    pub fn member_settings(&self, source: &str) -> Settings {
+        Settings {
+            source: source.to_string(),
+            base: self.id.to_string(),
+            ..self.settings()
         }
     }
 

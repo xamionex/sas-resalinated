@@ -795,6 +795,9 @@ On SaS2:
 - `flags` is the particle's aux value, which picks the kind of a ranged shot.
 - Elements are physical, fire, cold, poison, light and dark.
 - An `effect` effect names a custom projectile.
+- `members` holds changes for one spell, weapon or monster of a built-in projectile.
+  The key is `<projectile id>/<source>`, `base` is the projectile id and `source` is `item:<name>` or `monster:<name>`.
+  Anything a member doesn't set comes from its projectile in `projectiles`.
 - `pierce` wins over the Pierce tab, which is stored in `magic_pierce.json`.
 
 ## World

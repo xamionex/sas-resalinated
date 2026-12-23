@@ -27,6 +27,7 @@ pub mod map_editor;
 pub mod map_editor_sas2;
 pub mod preset;
 pub mod projectile_icons;
+pub mod projectile_members;
 pub mod projectile_rules;
 pub mod projectile_rules_sas2;
 pub mod randomizer;

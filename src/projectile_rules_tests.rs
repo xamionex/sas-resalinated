@@ -162,3 +162,26 @@ fn newer_schema_versions_are_rejected() {
     assert!(ProjectilesFile::from_bytes(br#"{"schema_version": 2}"#).is_err());
     assert!(ProjectilesFile::from_bytes(b"  ").unwrap().is_empty());
 }
+
+#[test]
+fn members_merge_field_by_field_and_drop_empty_entries() {
+    use crate::projectile_rules_sas2::SAS2;
+    let blast = SAS2.builtin("player:blast").unwrap();
+    let key = member_key(blast.id, "item:rune");
+    let member = |damage, speed| ProjectilesFile {
+        members: [(key.clone(), Settings { damage, speed, ..blast.member_settings("item:rune") })].into(),
+        ..Default::default()
+    };
+    let mut file = member(Some(2.0), None);
+    file.merge(&member(None, Some(3.0)));
+    let read = ProjectilesFile::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    assert_eq!(read, file);
+    let merged = &read.members[&key];
+    assert_eq!((merged.damage, merged.speed, merged.particle), (Some(2.0), Some(3.0), 30));
+    assert_eq!((merged.source.as_str(), merged.base.as_str()), ("item:rune", "player:blast"));
+    assert!(!read.is_empty());
+
+    let mut unchanged = member(None, None);
+    unchanged.prune();
+    assert!(unchanged.is_empty());
+}

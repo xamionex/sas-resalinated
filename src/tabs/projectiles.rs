@@ -215,7 +215,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.label(
         "Projectiles normally disappear on the first enemy they touch.\nWith pierce on, they fly through enemies, hit each of them once and only stop at terrain.\nPlayer projectiles are chosen per item, enemy projectiles per monster.",
     );
-    let overrides = pierce_overrides(&app.projectile_rules.file);
+    let overrides = pierce_overrides(&app.projectile_rules.file, |source| {
+        crate::tabs::projectile_rules::source_title(app, source)
+    });
     if !overrides.is_empty() {
         ui.colored_label(
             MODIFIED_COLOR,

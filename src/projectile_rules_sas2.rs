@@ -2,7 +2,10 @@
 //!
 //! `flags` is the particle's aux value, which picks the kind of a ranged shot. None matches every aux value, as for spells where it is the element.
 
-use crate::projectile_rules::{Builtin, Catalog, Field, Icon, Pierce, ProjectilesFile};
+use crate::projectile_members::ranged_kind;
+use crate::projectile_rules::{
+    Builtin, Catalog, Field, Icon, Pierce, ProjectilesFile, member_key,
+};
 use sas_parser::loot_catalog::LootDef;
 
 pub const ELEMENTS: [&str; 6] = ["physical", "fire", "cold", "poison", "light", "dark"];
@@ -149,14 +152,9 @@ pub fn pierce_override(
     shoots: Option<&str>,
     item: &LootDef,
 ) -> Option<(String, Pierce)> {
-    let (particle, aux) = match (item.type_, item.sub_type) {
-        (2, 0) => (RANGED, 5),
-        (2, 1) => (RANGED, 2),
-        (2, 3) => (RANGED, 0),
-        (2, 6) => (RANGED, 6),
-        (2, 7) => (RANGED, 10),
-        (2, _) => (RANGED, -1),
-        (3, _) if item.flags.contains(&5) => (BOMB, 0),
+    let (particle, aux) = match item.type_ {
+        2 => (RANGED, ranged_kind(item.sub_type).unwrap_or(-1)),
+        3 if item.flags.contains(&5) => (BOMB, 0),
         _ => return None,
     };
     let custom = shoots.and_then(|name| file.custom.get_key_value(name));
@@ -166,7 +164,12 @@ pub fn pierce_override(
         let builtin = BUILTINS.iter().find(|b| {
             b.player && b.particle == particle && b.flags.is_none_or(|flags| flags == aux)
         })?;
-        (builtin.name, file.projectiles.get(builtin.id)?.pierce, particle, aux)
+        let own = file.members.get(&member_key(builtin.id, &format!("item:{}", item.name)));
+        let pierce = own
+            .filter(|settings| !settings.pierce.is_follow())
+            .or_else(|| file.projectiles.get(builtin.id))?
+            .pierce;
+        (builtin.name, pierce, particle, aux)
     };
     if pierce.is_follow() || (particle == RANGED && turns_into_spell(aux, item)) {
         return None;
@@ -175,14 +178,21 @@ pub fn pierce_override(
 }
 
 /// Every projectile with its own Pierce setting, as shown in the Pierce tab.
-pub fn pierce_overrides(file: &ProjectilesFile) -> Vec<String> {
+/// `title` names a source such as "item:bow".
+pub fn pierce_overrides(file: &ProjectilesFile, title: impl Fn(&str) -> String) -> Vec<String> {
     let builtins = BUILTINS.iter().filter_map(|builtin| {
         let pierce = file.projectiles.get(builtin.id)?.pierce;
         let side = if builtin.player { "player" } else { "enemy" };
         (!pierce.is_follow()).then(|| format!("{} ({side}, {})", builtin.name, pierce.label(true)))
     });
     let custom = file.custom.iter().filter(|(_, settings)| !settings.pierce.is_follow());
+    let members = file
+        .members
+        .values()
+        .filter(|settings| !settings.pierce.is_follow())
+        .map(|settings| format!("{} ({}, {})", title(&settings.source), settings.side, settings.pierce.label(true)));
     builtins
+        .chain(members)
         .chain(custom.map(|(name, settings)| format!("{name} (custom, {})", settings.pierce.label(true))))
         .collect()
 }
@@ -229,6 +239,12 @@ mod tests {
         assert_eq!(pierce_override(&file, None, &bolt), None);
         assert_eq!(pierce_override(&file, None, &rune), None);
 
+        // One bow can differ from all other bows.
+        let mut own = SAS2.builtin("player:arrow").unwrap().member_settings("item:item");
+        own.pierce = Pierce::Pierce;
+        file.members.insert(member_key("player:arrow", "item:item"), own);
+        assert_eq!(pierce_override(&file, None, &bow), Some(("Bow arrows".into(), Pierce::Pierce)));
+
         // A custom projectile replaces the shot, so its own setting counts.
         let mut custom = SAS2.builtin("player:bolt").unwrap().clone_settings(None);
         file.custom.insert("plain".into(), custom.clone());
@@ -237,8 +253,8 @@ mod tests {
         assert_eq!(pierce_override(&file, Some("plain"), &bow), None);
         assert_eq!(pierce_override(&file, Some("lance"), &electro_bow), Some(("lance".into(), Pierce::Pierce)));
         assert_eq!(
-            pierce_overrides(&file),
-            ["Bow arrows (player, Never pierce)", "Bombs (player, Pierce)", "Arrows (enemy, Pierce)", "lance (custom, Pierce)"]
+            pierce_overrides(&file, str::to_uppercase),
+            ["Bow arrows (player, Never pierce)", "Bombs (player, Pierce)", "Arrows (enemy, Pierce)", "ITEM:ITEM (player, Pierce)", "lance (custom, Pierce)"]
         );
     }
 
