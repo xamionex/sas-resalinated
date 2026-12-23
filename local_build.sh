@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run cargo with the local sas-parser and xnb-rs checkouts instead of the pushed versions.
+# Run cargo with the local sas-parser, sas-ui and xnb-rs checkouts instead of the pushed versions.
 # Usage: ./local_build.sh [cargo arguments]   Without arguments it runs "build --bins".
 # Examples: ./local_build.sh test --lib, ./local_build.sh run --bin sas2-resalinated
 set -euo pipefail
@@ -12,9 +12,13 @@ if [ ! -f "$PARSER/Cargo.toml" ]; then
 fi
 [ $# -gt 0 ] || set -- build --bins
 
-# The xnb crate is used from its checkout too when there is one.
+# The sas-ui and xnb crates are used from their checkouts too when there are any.
+UI="$(cd .. && pwd)/sas-ui"
 XNB="$(cd ../.. && pwd)/xnb-rs"
 PATCHES=(--config "patch.\"https://github.com/xamionex/sas-parser.git\".sas-parser.path=\"$PARSER\"")
+if [ -f "$UI/Cargo.toml" ]; then
+    PATCHES+=(--config "patch.\"https://github.com/xamionex/sas-ui.git\".sas-ui.path=\"$UI\"")
+fi
 if [ -f "$XNB/Cargo.toml" ]; then
     PATCHES+=(--config "patch.\"https://github.com/xamionex/xnb-rs.git\".xnb.path=\"$XNB\"")
 fi
