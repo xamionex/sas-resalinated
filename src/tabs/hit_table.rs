@@ -58,10 +58,10 @@ fn show_row(ui: &mut Ui, id: i32, name: &str, row: &mut HitRow, modified: bool) 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Hit Table");
     ui.label(
-        "Per-trigger hit values from the Desalinated hitstable format. Damage is stored as percent points (100.0 = 100%); stamina -1 disables the stamina cost.",
+        "Per-trigger hit values from the Desalinated hitstable format.\nDamage is stored as percent points (100.0 = 100%); stamina -1 disables the stamina cost.",
     );
     ui.label(
-        "Only rows that differ from vanilla are stored in rules/hitstable.json. Runtime patches consume these rows in SaS1Resalter.",
+        "Only rows that differ from vanilla are stored in rules/hitstable.json.\nRuntime patches consume these rows in SaS1Resalter.",
     );
     ui.separator();
     let mut reset_all = false;

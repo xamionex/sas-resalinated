@@ -1623,7 +1623,7 @@ impl MapTab<'_> {
         // Hints and cursor info.
         let hint = match editor.tool {
             MapTool::Select => {
-                format!("Select: click an object on the selected layer (Ctrl+click any visible layer), click again for the one below, drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms. On the selected seg drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
+                format!("Select: click an object on the selected layer (Ctrl+click any visible layer), click again for the one below, drag to move, right drag rotates (Shift scales), Shift+click places the palette cell, middle drag pans, wheel zooms.\nOn the selected seg drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
             }
             MapTool::Collision | MapTool::Area => {
                 "Paint: left drag paints the brush value, right drag clears to 0, middle drag pans, wheel zooms".to_string()

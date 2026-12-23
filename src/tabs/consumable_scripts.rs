@@ -41,7 +41,7 @@ fn unbind_item(app: &mut ResalinatedApp, item: &str) {
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Consumable Scripts");
     ui.label(
-        "Run a spell script when a consumable takes effect. Items that are eaten, drunk or crushed reach that moment; thrown items and ammunition do not.",
+        "Run a spell script when a consumable takes effect.\nItems that are eaten, drunk or crushed reach that moment; thrown items and ammunition do not.",
     );
     let consumables: Vec<String> = app
         .working_catalog

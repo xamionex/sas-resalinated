@@ -433,7 +433,7 @@ fn show_formulas(app: &mut ResalinatedApp, ui: &mut Ui, needle: &str) {
             .color(if formulas_modified { CHANGED_COLOR } else { ui.visuals().text_color() }),
     );
     ui.label(
-        "Optional legacy formula strings validated with the shared value expression evaluator. Values use sample keywords in the preview.",
+        "Optional legacy formula strings validated with the shared value expression evaluator.\nValues use sample keywords in the preview.",
     );
     let mut shown = 0;
     for (key, sample) in FORMULA_DEFS {
@@ -483,14 +483,14 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Character Sheet");
     if sas2 {
         ui.label(
-            "Player constants with the game's values. Only values that differ are stored in rules/charactersheet.json. Death loss ratios go from 0 (keep everything) to 1.",
+            "Player constants with the game's values.\nOnly values that differ are stored in rules/charactersheet.json.\nDeath loss ratios go from 0 (keep everything) to 1.",
         );
     } else {
         ui.label(
             "Values that differ from vanilla are stored in rules/charactersheet.json.",
         );
         ui.label(
-            "Runtime consumption of these groups is handled by the SaS1Resalter rules patches. Formula strings are validated with the shared value expression evaluator.",
+            "Runtime consumption of these groups is handled by the SaS1Resalter rules patches.\nFormula strings are validated with the shared value expression evaluator.",
         );
     }
     ui.separator();

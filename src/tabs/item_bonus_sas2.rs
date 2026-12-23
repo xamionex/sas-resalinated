@@ -93,7 +93,7 @@ fn show_weapon_stats(ui: &mut Ui, ext: &mut ItemExt, item_type: i32, sub_type: i
     egui::CollapsingHeader::new(title)
         .id_salt("sas2_weapon_stats")
         .show(ui, |ui| {
-            ui.label("Unticked values stay as the game has them. Speed and reach are multipliers, so 1.2 is 20% more. Reach does not change how long the weapon looks.");
+            ui.label("Tick a stat to change it. Stats without a tick keep their normal value.\nSpeed and reach are multiplied: 1 is normal, 1.2 is 20% more and 0.5 is half.\nMore reach only hits further away. The weapon still looks the same size.");
             egui::Grid::new("sas2_weapon_stats_grid").num_columns(2).show(ui, |ui| {
                 for (key, label, default, multiplier) in rows {
                     let mut value = ext.fields.get(key).and_then(|value| value.as_f64());
@@ -150,9 +150,9 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32, sub
         .show(ui, |ui| {
             let timed = item_type == TYPE_CONSUMABLE;
             ui.label(if timed {
-                "Given to whoever uses the item, for the set number of seconds. Using it again restarts the time. Percentages are fractions, so 0.25 is +25%."
+                "Given to whoever uses the item, for the set number of seconds.\nUsing it again restarts the time.\nPercentages are fractions, so 0.25 is +25%."
             } else {
-                "Counts while the item is worn, and for a melee weapon only while it is in hand. Percentages are fractions, so 0.25 is +25%. Event bonuses such as On kill go to whoever wears the item."
+                "Counts while the item is worn, and for a melee weapon only while it is in hand.\nPercentages are fractions, so 0.25 is +25%.\nEvent bonuses such as On kill go to whoever wears the item."
             });
             show_bonus_groups(ui, &mut ext, item, timed);
         });
@@ -174,9 +174,9 @@ pub fn show(ui: &mut Ui, file: &mut ItemExtFile, item: &str, item_type: i32, sub
 
 fn timed_hint(item_type: i32) -> &'static str {
     if item_type == TYPE_CONSUMABLE {
-        "Thrown items only. Fires a custom projectile from the Projectiles tab instead of the game's own."
+        "Thrown items only.\nFires one of your custom projectiles instead of the game's own.\nMake one in the Projectiles tab with Clone."
     } else {
-        "Fires a custom projectile from the Projectiles tab instead of the game's own."
+        "Fires one of your custom projectiles instead of the game's own.\nMake one in the Projectiles tab with Clone."
     }
 }
 

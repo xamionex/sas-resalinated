@@ -45,7 +45,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 fn show_letter_scaling(app: &mut ResalinatedApp, ui: &mut Ui, game: sas_parser::Game) {
     ui.heading("Letter Scaling");
     ui.label(
-        "Thresholds used for the stat scaling letter in item tooltips. A scaling value at or above a threshold shows that letter.",
+        "Thresholds used for the stat scaling letter in item tooltips.\nA scaling value at or above a threshold shows that letter.",
     );
     ui.label(
         "Rows equal to the vanilla threshold are not stored, so an empty rules/letterscaling.json keeps the game's original letters.",
@@ -100,10 +100,10 @@ fn show_letter_scaling(app: &mut ResalinatedApp, ui: &mut Ui, game: sas_parser::
 fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Loot Upgrades");
     ui.label(
-        "Named upgrade groups with an arbitrary number of levels. Leave Items empty to apply a group to every upgradeable item in its material family, or list item names to target only those items.",
+        "Named upgrade groups with an arbitrary number of levels.\nLeave Items empty to apply a group to every upgradeable item in its material family, or list item names to target only those items.",
     );
     ui.label(
-        "Explicit per-item rules in Shop -> All Upgrades take precedence. Groups are saved to rules/lootupgrades.json and applied by SaS1Resalter.",
+        "Explicit per-item rules in Shop -> All Upgrades take precedence.\nGroups are saved to rules/lootupgrades.json and applied by SaS1Resalter.",
     );
     ui.separator();
 
@@ -350,7 +350,7 @@ fn show_loot_upgrades(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
     ui.label(
         egui::RichText::new(
-            "The number of levels sets the item's maximum upgrade rank. The loader also accepts rules/lootupgrades.json groups directly.",
+            "The number of levels sets the item's maximum upgrade rank.\nThe loader also accepts rules/lootupgrades.json groups directly.",
         )
         .small()
         .weak(),

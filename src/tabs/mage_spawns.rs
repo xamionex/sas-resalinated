@@ -19,7 +19,7 @@ const GROUPS: [(i32, &str, &str); 4] = [
     (TYPE_WORLD, "Roaming mages", "Mages that wander an area outside of hunts. Up to 4 are out at once, and the next slot follows when one dies."),
     (TYPE_NAMED_HUNT, "Named hunts", "The first mage is the one to hunt. The others roam the area during the hunt."),
     (TYPE_FATED_HUNT, "Fated hunts", "Repeat hunts that open after the named hunt of the same mage."),
-    (TYPE_BOUNTY_TEMPLATE, "Bounty templates", "Daily bounties pick up to 4 mages of a template and make one of them the target. The game adds that mage's name to the title where it says [n]."),
+    (TYPE_BOUNTY_TEMPLATE, "Bounty templates", "Daily bounties pick up to 4 mages of a template and make one of them the target.\nThe game adds that mage's name to the title where it says [n]."),
 ];
 
 /// Selection key of the gauntlet page, which is not a mission slot list.
@@ -133,8 +133,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
-            ui.label("Choose the mage of every slot. A replacement keeps the path and the progress of the mage it replaces, and unlocks when that mage was hunted.");
-            ui.label("To add your own mage, clone one in the Monsters tab. It then appears in the lists here. In online co-op every player needs the same custom monsters.");
+            ui.label("Choose the mage of every slot.\nA replacement keeps the path and the progress of the mage it replaces, and unlocks when that mage was hunted.");
+            ui.label("To add your own mage, clone one in the Monsters tab.\nIt then appears in the lists here.\nIn online co-op every player needs the same custom monsters.");
             ui.separator();
             show_bulk(app, ui, &missions, &choices);
             ui.separator();
@@ -317,7 +317,7 @@ fn show_gauntlet(file: &mut MageSpawnsFile, ui: &mut Ui, choices: &Choices) {
     if count < GAUNTLET_MIN_MAGES {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            format!("Only {count} of these mages are there without hunts. The game needs {GAUNTLET_MIN_MAGES}, so it uses the vanilla pool until hunts add more."),
+            format!("Only {count} of these mages are there without hunts.\nThe game needs {GAUNTLET_MIN_MAGES}, so it uses the vanilla pool until hunts add more."),
         );
     }
     let gauntlet = &mut file.gauntlet;
@@ -417,7 +417,7 @@ fn show_gauntlet(file: &mut MageSpawnsFile, ui: &mut Ui, choices: &Choices) {
 
 fn show_minions(minions_from: &mut BTreeMap<String, String>, ui: &mut Ui, custom: &[String], choices: &Choices) {
     ui.strong("Minions of custom mages");
-    ui.label("Every minion belongs to one mage, set as Summoner in the Monsters tab. A mage without minions uses those of the mage it replaces or was cloned from, unless you pick another one here.");
+    ui.label("Every minion belongs to one mage, set as Summoner in the Monsters tab.\nA mage without minions uses those of the mage it replaces or was cloned from, unless you pick another one here.");
     let mut names: Vec<String> = custom.to_vec();
     names.extend(minions_from.keys().filter(|name| !custom.contains(name)).cloned());
     if names.is_empty() {

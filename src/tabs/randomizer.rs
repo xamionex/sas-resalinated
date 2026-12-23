@@ -10,7 +10,7 @@ pub fn show(settings: &mut RandomizerSettings, items_only: bool, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.checkbox(&mut settings.items, "Items")
             .on_hover_text(if items_only {
-                "Shuffle the items of chests, sacks and one time drops between all maps. Keys, tomes and traversal tools stay. Everyone online needs the same preset."
+                "Shuffle the items of chests, sacks and one time drops between all maps.\nKeys, tomes and traversal tools stay.\nEveryone online needs the same preset."
             } else {
                 "Shuffle chest, sack and one time enemy drops. Keys, boss drops and story items stay."
             });
@@ -38,6 +38,6 @@ pub fn show(settings: &mut RandomizerSettings, items_only: bool, ui: &mut Ui) {
         }
     });
     if settings.is_enabled() {
-        ui.label("The map is generated on Apply while this preset is enabled. Start a new character after changing these settings.");
+        ui.label("The map is generated on Apply while this preset is enabled.\nStart a new character after changing these settings.");
     }
 }

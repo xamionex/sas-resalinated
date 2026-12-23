@@ -88,13 +88,13 @@ const SLOT_HELP: [&str; 4] = [
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Creed Items");
     ui.label(
-        "Per-creed altar item names. The save format stores four creed unlock rows per creed, so only four consumables are kept.",
+        "Per-creed altar item names.\nThe save format stores four creed unlock rows per creed, so only four consumables are kept.",
     );
     ui.label(
-        "Entries are stored in rules/creeditems.json and applied by SaS1Resalter after Creeds.Init. Empty or vanilla rows use the game defaults.",
+        "Entries are stored in rules/creeditems.json and applied by SaS1Resalter after Creeds.Init.\nEmpty or vanilla rows use the game defaults.",
     );
     ui.label(
-        "Alt monster is the suffix added to a sanctuary NPC's name, so _iron gives smith_iron at a Mountainsmiths sanctuary. The other four are the internal names of consumables, and name/25 means a count of 25.",
+        "Alt monster is the suffix added to a sanctuary NPC's name, so _iron gives smith_iron at a Mountainsmiths sanctuary.\nThe other four are the internal names of consumables, and name/25 means a count of 25.",
     );
     ui.separator();
     if ui.button("Reset all creeds to vanilla").clicked() {

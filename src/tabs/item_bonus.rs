@@ -162,7 +162,7 @@ pub(crate) fn show_variation(
         set(ext, &VARIATION_IDS[2..]) || ui.data(|data| data.get_temp(mode_id)).unwrap_or(true)
     };
     ui.label(egui::RichText::new("Variation").underline())
-        .on_hover_text("Each hit rolls evenly between the two limits. Percentages are fractions, so 0.25 is 25%. Limits from several items add up.");
+        .on_hover_text("Each hit rolls evenly between the two limits.\nPercentages are fractions, so 0.25 is 25%.\nLimits from several items add up.");
     ui.horizontal(|ui| {
         if set(ext, &VARIATION_IDS) {
             ui.colored_label(CHANGED_COLOR, "Damage");
@@ -285,6 +285,9 @@ pub(crate) fn shot_field_with(ui: &mut Ui, current: &str, built_in: &[&str]) -> 
                         name = effect.to_string();
                         changed = true;
                     }
+                }
+                if custom.is_empty() {
+                    ui.weak("To add your own, clone a projectile in the Projectiles tab.");
                 }
             });
     });

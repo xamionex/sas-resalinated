@@ -1768,13 +1768,13 @@ impl ResalinatedApp {
             button(
                 ui,
                 "Template: three class ranks",
-                "Class 4 and 5 nodes become stat nodes that give the same points, and item rank requirements 1 to 5 become 1, 1, 2, 2, 3. Save the preset to keep it. Undo restores the tree only, so reload the preset to restore the items.",
+                "Class 4 and 5 nodes become stat nodes that give the same points, and item rank requirements 1 to 5 become 1, 1, 2, 2, 3.\nSave the preset to keep it.\nUndo restores the tree only, so reload the preset to restore the items.",
                 crate::templates_sas2::three_class_ranks,
             );
             button(
                 ui,
                 "Template: stats only",
-                "Every class node becomes a stat node that gives the same points, and item rank requirements are removed. Existing saves keep their nodes, so back up first. Save the preset to keep it. Undo restores the tree only, so reload the preset to restore the items.",
+                "Every class node becomes a stat node that gives the same points, and item rank requirements are removed.\nExisting saves keep their nodes, so back up first.\nSave the preset to keep it.\nUndo restores the tree only, so reload the preset to restore the items.",
                 crate::templates_sas2::stats_only,
             );
         });
@@ -4576,8 +4576,8 @@ impl eframe::App for ResalinatedApp {
                     ui.separator();
                     if self.config.sas1_show_classic_toggle {
                         let classic = self.sas1.classic;
-                        let enhanced_hint = "Enhanced is the current Salt and Sanctuary mode added in patch 1.0.1.0. It has the rebalanced stats, new items and all later balance updates. Switching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
-                        let classic_hint = "Classic is the legacy pre-patch balance, kept only for old characters. The game still ships Classic data, so it can be edited, but it no longer receives balance updates. Switching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
+                        let enhanced_hint = "Enhanced is the current Salt and Sanctuary mode added in patch 1.0.1.0.\nIt has the rebalanced stats, new items and all later balance updates.\nSwitching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
+                        let classic_hint = "Classic is the legacy pre-patch balance, kept only for old characters.\nThe game still ships Classic data, so it can be edited, but it no longer receives balance updates.\nSwitching asks first, keeps Preset Info and reloads a loaded preset on the new data set; unsaved data edits are discarded.";
                         if ui
                             .selectable_label(!classic, "Enhanced")
                             .on_hover_text(enhanced_hint)

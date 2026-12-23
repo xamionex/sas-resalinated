@@ -371,7 +371,7 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.heading("Character Classes");
             ui.label(
                 egui::RichText::new(
-                    "8 vanilla classes plus custom classes appended after them. Only changed vanilla classes and custom classes are stored in the preset.",
+                    "8 vanilla classes plus custom classes appended after them.\nOnly changed vanilla classes and custom classes are stored in the preset.",
                 )
                 .small()
                 .weak(),
@@ -931,7 +931,7 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.heading("Character Classes (Salt and Sacrifice)");
             ui.label(
                 egui::RichText::new(
-                    "8 vanilla classes plus custom classes appended after them. Only changed vanilla classes and custom classes are stored in the preset.",
+                    "8 vanilla classes plus custom classes appended after them.\nOnly changed vanilla classes and custom classes are stored in the preset.",
                 )
                 .small()
                 .weak(),

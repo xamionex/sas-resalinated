@@ -636,7 +636,7 @@ fn show_all_shops_editor(
         }
         if ui
             .button("Reset in all shops")
-            .on_hover_text("Restore the flag and place of this item in every shop from the game data. Shops that do not sell it in the game lose it.")
+            .on_hover_text("Restore the flag and place of this item in every shop from the game data.\nShops that do not sell it in the game lose it.")
             .clicked()
         {
             actions.push(ShopAction::ResetItemEverywhere { item: name.clone() });

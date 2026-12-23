@@ -28,7 +28,7 @@ impl SkillTreeSas2Editor {
 
     fn show_localization_json(&mut self, ui: &mut Ui) {
         ui.small(
-            "Every node has index, name, titles, descriptions and base_descriptions for all 13 languages. Import matches by unique node name, or by index and name for duplicate names. Empty text vectors keep the existing text.",
+            "Every node has index, name, titles, descriptions and base_descriptions for all 13 languages.\nImport matches by unique node name, or by index and name for duplicate names.\nEmpty text vectors keep the existing text.",
         );
         ui.horizontal_wrapped(|ui| {
             if ui.button("Export current tree").clicked() {

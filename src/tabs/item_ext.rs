@@ -367,7 +367,7 @@ fn show_affix_editor(ui: &mut Ui, ext: &mut ItemExt, category: i32) {
         .default_open(false)
         .show(ui, |ui| {
             ui.label(
-                "Values: lvl, str, end, dex, will, mag, wis, vit, luck, scalem, scalew, hp, xhp, mp, xmp, sp, xsp, wds, fat, cpt, salt, gold, mainrank. The x stands for the maximum.",
+                "Values: lvl, str, end, dex, will, mag, wis, vit, luck, scalem, scalew, hp, xhp, mp, xmp, sp, xsp, wds, fat, cpt, salt, gold, mainrank.\nThe x stands for the maximum.",
             );
             ui.label(
                 "1 while true, else 0: twohanded, fists, nobal, the weapon's element (fire, light, poison, holy, arcane) and its type (dagger, sword, greatsword and so on).",

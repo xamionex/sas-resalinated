@@ -1467,12 +1467,12 @@ fn show_reference_sidebar(ui: &mut Ui, state: &mut SpellEditorState) {
             // Node Editor help stays at the top of the reference list.
             ui.label(RichText::new("Node Editor").strong());
             for tip in [
-                "Drag from an output or input socket to link. Drop on empty canvas to add a linked node. Cancel an add prompt to restore a picked up link.",
+                "Drag from an output or input socket to link.\nDrop on empty canvas to add a linked node.\nCancel an add prompt to restore a picked up link.",
                 "Ctrl + drag: knife tool cuts links crossed by the line. A short Ctrl + click does not cut.",
                 "Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes graph edits. Undo steps are set in Settings -> Configure.",
                 "Shift + right drag between nodes: quick connect.",
                 "Middle mouse: pan. Wheel: zoom. Primary drag on empty canvas: box select.",
-                "Shift + drag selects multiple nodes. Shift+D duplicates. Delete removes selected items or links. Right click a link to delete it. Home frames all.",
+                "Shift + drag selects multiple nodes.\nShift+D duplicates.\nDelete removes selected items or links.\nRight click a link to delete it.\nHome frames all.",
                 "Argument pickers fill known values such as kind and element. Connected inputs are locked until disconnected.",
             ] {
                 ui.add(

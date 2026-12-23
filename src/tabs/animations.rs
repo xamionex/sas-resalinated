@@ -9,7 +9,7 @@ use egui::{Color32, Pos2, Rect, Stroke, Ui};
 use sas_parser::char_def::{Frame, KeyFrame, Part};
 use std::path::Path;
 
-const PART_HINT: &str = "Click selects a part and dragging it does what Drag part says. Drag its edge or corner to resize (Shift keeps proportions, Alt resizes from the center) or just outside a corner to rotate (Shift snaps). Arrows nudge (Shift by 10), Esc cancels a drag, Ctrl+Z undoes.";
+const PART_HINT: &str = "Click selects a part and dragging it does what Drag part says.\nDrag its edge or corner to resize (Shift keeps proportions, Alt resizes from the center) or just outside a corner to rotate (Shift snaps).\nArrows nudge (Shift by 10), Esc cancels a drag, Ctrl+Z undoes.";
 const TAG_SAS2_ANIM_FRAME: &str = "anim_sas2_frame";
 const TAG_SAS1_ANIM_FRAME: &str = "anim_sas1_frame";
 
@@ -716,7 +716,7 @@ fn show_part_picker(app: &mut ResalinatedApp, ctx: &egui::Context) {
                 ui.text_edit_singleline(&mut app.anim_editor.part_picker_search);
             });
             ui.small(
-                "Cells come from this character's texture sheet. Actor frames reference another character def at index 2000 + frame.",
+                "Cells come from this character's texture sheet.\nActor frames reference another character def at index 2000 + frame.",
             );
             if let Some(clicked) = show_sheet_preview(
                 ui,

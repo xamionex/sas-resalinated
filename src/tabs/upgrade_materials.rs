@@ -28,7 +28,7 @@ fn new_group() -> LootUpgradeGroup {
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Upgrade Materials");
     ui.label(
-        "Material and count per upgrade level. A blank material or a count of 0 keeps the game's value. Groups that list an item win over groups with no items, which apply to every weapon, armor and ranged item.",
+        "Material and count per upgrade level.\nA blank material or a count of 0 keeps the game's value.\nGroups that list an item win over groups with no items, which apply to every weapon, armor and ranged item.",
     );
     let (materials, upgradeable) = app
         .working_catalog
@@ -163,7 +163,7 @@ fn show_levels(ui: &mut Ui, group: &mut LootUpgradeGroup, materials: &[String]) 
         let count = group.materials.len();
         if ui
             .add_enabled(count < MAX_LEVELS, egui::Button::new("Add level"))
-            .on_hover_text("Let the items of this group go above +10. A blank level uses the material of +9 to +10. Without the loader the game counts such an item as +10.")
+            .on_hover_text("Let the items of this group go above +10.\nA blank level uses the material of +9 to +10.\nWithout the loader the game counts such an item as +10.")
             .clicked()
         {
             group.materials.push(vanilla_level());

@@ -64,11 +64,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Globals");
     if sas2 {
         ui.label(
-            "Armor defense divisor, enemy stagger and status effect rules. Status values are ratios on the game's numbers, 1.0 is vanilla. Only changed values are stored in rules/globals.json.",
+            "Armor defense divisor, enemy stagger and status effect rules.\nStatus values are ratios on the game's numbers, 1.0 is vanilla.\nOnly changed values are stored in rules/globals.json.",
         );
     } else {
         ui.label(
-            "Global combat, defense, stagger, flask and elemental rules from the Desalinated globals format. Only values that differ from vanilla are stored in rules/globals.json.",
+            "Global combat, defense, stagger, flask and elemental rules from the Desalinated globals format.\nOnly values that differ from vanilla are stored in rules/globals.json.",
         );
         ui.label(
             "Runtime patches consume these group values in SaS1Resalter. Missing values keep the vanilla game behavior.",

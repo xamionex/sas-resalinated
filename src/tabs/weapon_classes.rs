@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     ui.heading("Weapon Classes");
     ui.label(
-        "Stamina cost and poise damage for every weapon of a class. Only values that differ from vanilla are stored in rules/weaponclasses.json.",
+        "Stamina cost and poise damage for every weapon of a class.\nOnly values that differ from vanilla are stored in rules/weaponclasses.json.",
     );
     if ui.button("Reset all weapon classes to vanilla").clicked() {
         app.weapon_classes = Default::default();

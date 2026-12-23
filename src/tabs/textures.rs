@@ -258,7 +258,7 @@ fn show_cell_editor(app: &mut ResalinatedApp, ui: &mut Ui, game_path: &std::path
         }
         if ui
             .button("Open in editor")
-            .on_hover_text("Seed the override PNG from vanilla (if needed) and open it externally; changes auto-reload here. Configure the editor in Settings.")
+            .on_hover_text("Seed the override PNG from vanilla (if needed) and open it externally; changes auto-reload here.\nConfigure the editor in Settings.")
             .clicked()
         {
             let editor = app.config.external_image_editor.clone();
@@ -633,7 +633,7 @@ pub mod sas1 {
                 }
                 if ui
                     .button("Open in editor")
-                    .on_hover_text("Seed the override PNG from vanilla (if needed) and open it externally; changes auto-reload here. Configure the editor in Settings.")
+                    .on_hover_text("Seed the override PNG from vanilla (if needed) and open it externally; changes auto-reload here.\nConfigure the editor in Settings.")
                     .clicked()
                 {
                     match self.open_texture_override_external(&name, external_editor) {

@@ -1617,7 +1617,7 @@ impl SkillTreeSas2Editor {
         }
 
         let mode_hint = if self.image_mode {
-            format!("Backgrounds: click/drag to move, middle drag pan, wheel zoom. On the selected image drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
+            format!("Backgrounds: click/drag to move, middle drag pan, wheel zoom.\nOn the selected image drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
         } else {
             "Nodes: drag to move, Ctrl+click sets parent, Shift+click multi-select, middle drag pan, wheel zoom".to_string()
         };
@@ -1671,7 +1671,7 @@ fn show_max_rank(ui: &mut Ui, ext: &mut SkillTreeExtFile, node: &SkillNode, key:
         let mut set = current.is_some();
         let toggled = ui
             .checkbox(&mut set, "override")
-            .on_hover_text("The game allows 5 ranks. With this set, every rank of a node with a value above 1 adds that value. Without it such a node only counts once.")
+            .on_hover_text("The game allows 5 ranks.\nWith this set, every rank of a node with a value above 1 adds that value.\nWithout it such a node only counts once.")
             .changed();
         let mut rank = current.unwrap_or(5);
         let dragged = set

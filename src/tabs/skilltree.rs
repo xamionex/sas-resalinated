@@ -444,7 +444,7 @@ impl Sas1State {
             } else {
                 "Mode: Nodes"
             };
-            let mode_hint = "Switch between editing nodes and the placed background image layers. Clicking a list entry also switches the mode.";
+            let mode_hint = "Switch between editing nodes and the placed background image layers.\nClicking a list entry also switches the mode.";
             if ui
                 .selectable_label(self.skilltree.image_mode, mode)
                 .on_hover_text(mode_hint)
@@ -509,7 +509,7 @@ impl Sas1State {
             .default_height(460.0)
             .show(ctx, |ui| {
                 ui.small(
-                    "Every node has index, name, titles, descriptions and base_descriptions for all 13 languages. Import matches by unique node name, or by index and name for duplicate names. Empty text vectors keep the existing text.",
+                    "Every node has index, name, titles, descriptions and base_descriptions for all 13 languages.\nImport matches by unique node name, or by index and name for duplicate names.\nEmpty text vectors keep the existing text.",
                 );
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -933,7 +933,7 @@ impl Sas1State {
         let variant = if self.classic { "Classic" } else { "Enhanced" };
         ui.heading(format!("Background images ({})", variant));
         ui.small(
-            "Background layers are saved per mode. Double-click a logosegs cell or use Add image. Images draw under nodes at 35% alpha.",
+            "Background layers are saved per mode.\nDouble-click a logosegs cell or use Add image.\nImages draw under nodes at 35% alpha.",
         );
 
         let images: Vec<(usize, String)> = self
@@ -2178,7 +2178,7 @@ impl Sas1State {
 
         // Canvas overlays.
         let mode_hint = if *image_mode {
-            format!("Backgrounds: click/drag to move, middle drag pan, wheel zoom. On the selected image drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
+            format!("Backgrounds: click/drag to move, middle drag pan, wheel zoom.\nOn the selected image drag just outside a corner to rotate (Shift snaps), {KEYS_HINT}")
         } else {
             "Nodes: drag to move, Ctrl+click sets parent, Shift+click multi-select, middle drag pan, wheel zoom".to_string()
         };
