@@ -827,7 +827,12 @@ Salt and Sacrifice only. Replaces the mages of roaming areas, hunts and bounty t
       "targets": { "0": { "mage": "my_mage", "objective": "My Mage Devoured" } }
     }
   },
-  "minions_from": { "my_mage": "pyromancer" }
+  "minions_from": { "my_mage": "pyromancer" },
+  "gauntlet": {
+    "pool": { "pyromancer": { "mage": "my_mage" }, "cryomancer": { "off": true }, "umbramancer": { "always": true } },
+    "extra": ["my_other_mage"],
+    "tiers": { "5": { "0": "my_mage", "4": "umbramancer" } }
+  }
 }
 ```
 
@@ -840,11 +845,18 @@ the matching target flags on or off. Texts replace every language.
 
 Progress follows the vanilla mage of a slot: a replacement starts roaming, and opens its fated
 hunt, once the mage it replaces was hunted. A mage without minions of its own summons those of
-the mage it replaces, and `minions_from` sets another source. The path of a slot does not change.
+the mage it replaces or of a mage with the same character model, and `minions_from` sets another source. The path of a slot does not change.
 
-Merging replaces whole target entries, while `title` and `description` merge separately. Changes
+`gauntlet` changes the mages of a gauntlet run. `pool` is keyed by the vanilla mage: `mage`
+replaces it, `off` removes it and `always` adds it without its named hunt. `extra` mages are in the
+pool from the start. `tiers` fixes the mages of single rounds, keyed by the start tier (0, 5, 10
+and so on, one less than the game shows) and the round from 0 to 4. The vanilla pool is used when
+fewer than 3 mages are left. The tier of a round cannot change, because the game tracks progress by it.
+
+Merging replaces whole target and pool entries, merges fixed rounds one by one and joins the extra
+mages, while `title` and `description` merge separately. Changes
 load outside missions. Daily bounties that were already rolled keep their mages until the next
-roll. Mages of the arena gauntlet are not covered. In online co-op the host decides which mages
+roll. In online co-op the host decides which mages
 spawn, and custom mages need the same monster catalog for every player.
 
 ## charm_boosts.json and artifact_boosts.json expressions

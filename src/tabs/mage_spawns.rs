@@ -1,7 +1,9 @@
 //! SaS2 Mage Spawns tab backed by rules/magespawns.json.
 
 use crate::app::ResalinatedApp;
-use crate::mage_spawns::{mages, prune};
+use crate::mage_spawns::{
+    GAUNTLET_ALWAYS, GAUNTLET_MAGES, GAUNTLET_MIN_MAGES, GAUNTLET_ROUNDS, gauntlet_start_count, mages, prune,
+};
 use crate::tabs::hazeburnt_spawns::{area_label, display_name};
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
@@ -10,7 +12,7 @@ use sas_parser::missions::{
     FLAG_AMBUSH_RAGE, FLAG_AMBUSH_SUMMON, FLAG_EYE_SEEKER, FLAG_HEART_SEEKER, Mission, MissionTarget,
     TYPE_BOUNTY_TEMPLATE, TYPE_FATED_HUNT, TYPE_NAMED_HUNT, TYPE_WORLD,
 };
-use sas_parser::sidecars::{MageMission, MageSlot};
+use sas_parser::sidecars::{MageGauntlet, MageMission, MageSlot, MageSpawnsFile};
 use std::collections::BTreeMap;
 
 const GROUPS: [(i32, &str, &str); 4] = [
@@ -19,6 +21,12 @@ const GROUPS: [(i32, &str, &str); 4] = [
     (TYPE_FATED_HUNT, "Fated hunts", "Repeat hunts that open after the named hunt of the same mage."),
     (TYPE_BOUNTY_TEMPLATE, "Bounty templates", "Daily bounties pick up to 4 mages of a template and make one of them the target. The game adds that mage's name to the title where it says [n]."),
 ];
+
+/// Selection key of the gauntlet page, which is not a mission slot list.
+const GAUNTLET: &str = "w_arena_gauntlet";
+/// The gauntlet menu offers a run for every fifth tier.
+const GAUNTLET_TIERS: std::ops::Range<i32> = 0..8;
+const TIER_STEP: i32 = 5;
 
 #[derive(Default)]
 pub struct MageSpawnsUi {
@@ -89,7 +97,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         .collect();
     choices.sort_by_key(|(_, label)| label.to_lowercase());
     let choices = Choices(choices);
-    if !missions.iter().any(|mission| mission.name == app.mage_spawns_ui.mission) {
+    let gauntlet_open = app.mage_spawns_ui.mission == GAUNTLET;
+    if !gauntlet_open && !missions.iter().any(|mission| mission.name == app.mage_spawns_ui.mission) {
         app.mage_spawns_ui.mission = missions[0].name.clone();
     }
 
@@ -112,6 +121,13 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .header_response
                     .on_hover_text(hover);
             }
+            let mut text = egui::RichText::new("Gauntlet");
+            if !app.mage_spawns.gauntlet.is_empty() {
+                text = text.color(CHANGED_COLOR);
+            }
+            if ui.selectable_label(gauntlet_open, text).clicked() {
+                app.mage_spawns_ui.mission = GAUNTLET.to_string();
+            }
         });
     });
 
@@ -122,7 +138,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.separator();
             show_bulk(app, ui, &missions, &choices);
             ui.separator();
-            if let Some(mission) = missions.iter().find(|mission| mission.name == app.mage_spawns_ui.mission) {
+            if gauntlet_open {
+                show_gauntlet(&mut app.mage_spawns, ui, &choices);
+            } else if let Some(mission) = missions.iter().find(|mission| mission.name == app.mage_spawns_ui.mission) {
                 show_mission(app, ui, mission, &choices);
             }
             ui.separator();
@@ -148,11 +166,16 @@ fn show_bulk(app: &mut ResalinatedApp, ui: &mut Ui, missions: &[Mission], choice
         ui.label("with");
         choices.combo(ui, "mage_bulk_to", &mut state.bulk_to, "Pick a replacement");
         ui.checkbox(&mut state.bulk_everywhere, "In all missions")
-            .on_hover_text("Off: only the selected mission.\nOn: roaming mages, hunts and bounties of every area.");
+            .on_hover_text("Off: only the selected mission.\nOn: roaming mages, hunts and bounties of every area, and the gauntlet.");
         let ready = !state.bulk_from.is_empty() && !state.bulk_to.is_empty();
         if ui.add_enabled(ready, egui::Button::new("Swap")).clicked() {
             for mission in missions.iter().filter(|m| state.bulk_everywhere || m.name == state.mission) {
                 swap_all(&mut app.mage_spawns.missions, mission, &state.bulk_from, &state.bulk_to);
+            }
+            let in_gauntlet = GAUNTLET_MAGES.contains(&state.bulk_from.as_str());
+            if in_gauntlet && (state.bulk_everywhere || state.mission == GAUNTLET) {
+                let entry = app.mage_spawns.gauntlet.pool.entry(state.bulk_from.clone()).or_default();
+                entry.mage = (state.bulk_from != state.bulk_to).then(|| state.bulk_to.clone());
             }
         }
         if ui.button("Reset everything").on_hover_text("Remove every change made in this tab").clicked() {
@@ -241,10 +264,7 @@ fn show_slot(ui: &mut Ui, mission: &Mission, index: usize, target: &MissionTarge
     ui.horizontal(|ui| {
         let mut mage = slot.mage.clone().unwrap_or_else(|| target.monster.clone());
         ui.add_enabled_ui(spawns, |ui| choices.combo(ui, ("mage_slot", &mission.name, index), &mut mage, ""));
-        if !choices.contains(&mage) {
-            ui.colored_label(ui.visuals().error_fg_color, "missing")
-                .on_hover_text("This monster does not exist or has no Mage flag. The game keeps the vanilla mage.");
-        }
+        show_missing(ui, choices, &mage);
         slot.mage = (mage != target.monster).then_some(mage);
     });
 
@@ -278,9 +298,126 @@ fn show_slot(ui: &mut Ui, mission: &Mission, index: usize, target: &MissionTarge
     ui.end_row();
 }
 
+fn show_missing(ui: &mut Ui, choices: &Choices, mage: &str) {
+    if !choices.contains(mage) {
+        ui.colored_label(ui.visuals().error_fg_color, "missing")
+            .on_hover_text("This monster does not exist or has no Mage flag. The game ignores this change.");
+    }
+}
+
+fn show_gauntlet(file: &mut MageSpawnsFile, ui: &mut Ui, choices: &Choices) {
+    ui.horizontal(|ui| {
+        ui.heading("Gauntlet");
+        if ui.add_enabled(!file.gauntlet.is_empty(), egui::Button::new("Reset gauntlet")).clicked() {
+            file.gauntlet = MageGauntlet::default();
+        }
+    });
+    ui.label("A run has 5 rounds with random mages from the pool. Each round is one tier harder than the last.");
+    let count = gauntlet_start_count(file);
+    if count < GAUNTLET_MIN_MAGES {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("Only {count} of these mages are there without hunts. The game needs {GAUNTLET_MIN_MAGES}, so it uses the vanilla pool until hunts add more."),
+        );
+    }
+    let gauntlet = &mut file.gauntlet;
+
+    egui::CollapsingHeader::new("Fixed rounds").default_open(true).show(ui, |ui| {
+        egui::Grid::new("gauntlet_rounds").striped(true).spacing([10.0, 6.0]).show(ui, |ui| {
+            ui.strong("Start tier");
+            for round in 1..=GAUNTLET_ROUNDS {
+                ui.strong(format!("Round {round}"));
+            }
+            ui.end_row();
+            for tier in GAUNTLET_TIERS.map(|index| index * TIER_STEP) {
+                // The game counts tiers from 1 in its menu.
+                ui.label((tier + 1).to_string());
+                let rounds = gauntlet.tiers.entry(tier).or_default();
+                for round in 0..GAUNTLET_ROUNDS {
+                    let mut mage = rounds.get(&round).cloned().unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        choices.combo(ui, ("gauntlet_round", tier, round), &mut mage, "Random");
+                        if !mage.is_empty() {
+                            show_missing(ui, choices, &mage);
+                            if ui.small_button("x").on_hover_text("Random again").clicked() {
+                                mage.clear();
+                            }
+                        }
+                    });
+                    if mage.is_empty() {
+                        rounds.remove(&round);
+                    } else {
+                        rounds.insert(round, mage);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    });
+
+    egui::CollapsingHeader::new("Extra mages").default_open(true).show(ui, |ui| {
+        ui.label("Added to the pool from the start, without replacing a mage.");
+        let mut removed = None;
+        for (index, name) in gauntlet.extra.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.small_button("x").on_hover_text("Remove").clicked() {
+                    removed = Some(index);
+                }
+                ui.label(choices.label(name));
+                show_missing(ui, choices, name);
+            });
+        }
+        if let Some(index) = removed {
+            gauntlet.extra.remove(index);
+        }
+        let mut added = String::new();
+        choices.combo(ui, "gauntlet_extra", &mut added, "Add a mage");
+        if !added.is_empty() && !gauntlet.extra.contains(&added) {
+            gauntlet.extra.push(added);
+        }
+    });
+
+    egui::CollapsingHeader::new("Pool").default_open(true).show(ui, |ui| {
+        egui::Grid::new("gauntlet_pool").striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
+            for title in ["Vanilla mage", "In pool", "From the start", "Mage", ""] {
+                ui.strong(title);
+            }
+            ui.end_row();
+            for (index, vanilla) in GAUNTLET_MAGES.into_iter().enumerate() {
+                let entry = gauntlet.pool.entry(vanilla.to_string()).or_default();
+                let changed = *entry != Default::default();
+                if changed {
+                    ui.colored_label(CHANGED_COLOR, choices.label(vanilla));
+                } else {
+                    ui.label(choices.label(vanilla));
+                }
+                let mut in_pool = !entry.off;
+                ui.checkbox(&mut in_pool, "");
+                entry.off = !in_pool;
+                if index < GAUNTLET_ALWAYS {
+                    ui.add_enabled(false, egui::Checkbox::without_text(&mut true)).on_disabled_hover_text("The game always adds this mage");
+                } else {
+                    ui.add_enabled(in_pool, egui::Checkbox::without_text(&mut entry.always))
+                        .on_hover_text("Off: joins after the named hunt of the vanilla mage.");
+                }
+                let mut mage = entry.mage.clone().unwrap_or_else(|| vanilla.to_string());
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(in_pool, |ui| choices.combo(ui, ("gauntlet_pool_mage", index), &mut mage, ""));
+                    show_missing(ui, choices, &mage);
+                });
+                entry.mage = (mage != vanilla).then_some(mage);
+                if ui.add_enabled(changed, egui::Button::new("Reset")).clicked() {
+                    *entry = Default::default();
+                }
+                ui.end_row();
+            }
+        });
+    });
+}
+
 fn show_minions(minions_from: &mut BTreeMap<String, String>, ui: &mut Ui, custom: &[String], choices: &Choices) {
     ui.strong("Minions of custom mages");
-    ui.label("Every minion belongs to one mage, set as Summoner in the Monsters tab. A mage without minions uses those of the mage it replaces, unless you pick another one here.");
+    ui.label("Every minion belongs to one mage, set as Summoner in the Monsters tab. A mage without minions uses those of the mage it replaces or was cloned from, unless you pick another one here.");
     let mut names: Vec<String> = custom.to_vec();
     names.extend(minions_from.keys().filter(|name| !custom.contains(name)).cloned());
     if names.is_empty() {

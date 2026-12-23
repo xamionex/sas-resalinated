@@ -273,7 +273,7 @@ deploy as `spell_defs.json` and `spell_scripts.json` in the loader config folder
 
 Salt and Sacrifice only: Talisman Boosts, Artifact Boosts, Weapon Classes, Projectiles,
 Hazeburnt Spawns and Mage Spawns. Mage Spawns picks the mage of every roaming, hunt and bounty
-slot, with its tier, behavior and hunt texts, in `rules/magespawns.json`. Mages cloned in the
+slot, with its tier, behavior and hunt texts, and the pool and rounds of the gauntlet, in `rules/magespawns.json`. Mages cloned in the
 Monsters tab can be used too. Weapon Classes sets stamina cost and poise damage per weapon and ranged
 subtype in `rules/weaponclasses.json`. Talisman and artifact boosts can also take an expression
 of the player's level, stats, current pools, silver and experience instead of a numeric range.

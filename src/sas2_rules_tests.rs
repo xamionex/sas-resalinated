@@ -346,3 +346,20 @@ fn mage_spawns_merge_per_slot_and_remove_stale_file() {
     fixture.app.apply_sas2_rules();
     assert!(!fixture.config_file(MAGE_SPAWNS_FILE).exists());
 }
+
+#[test]
+fn gauntlet_changes_merge_per_mage_and_round() {
+    use crate::mage_spawns::{gauntlet_start_count, merge_mage_spawns};
+    use sas_parser::sidecars::MageSpawnsFile;
+    let parse = |json: &str| serde_json::from_str::<MageSpawnsFile>(json).unwrap();
+    let mut base = parse(r#"{"gauntlet":{"pool":{"pyromancer":{"mage":"a"},"cryomancer":{"off":true}},"extra":["a"],"tiers":{"5":{"0":"a","1":"a"}}}}"#);
+    let overlay = parse(r#"{"gauntlet":{"pool":{"cryomancer":{"mage":"b"}},"extra":["a","b"],"tiers":{"5":{"1":"b"}}}}"#);
+    assert_eq!(gauntlet_start_count(&base), 4);
+    merge_mage_spawns(&mut base, &overlay);
+    let gauntlet = &base.gauntlet;
+    assert_eq!(gauntlet.pool["pyromancer"].mage.as_deref(), Some("a"));
+    assert!(!gauntlet.pool["cryomancer"].off);
+    assert_eq!(gauntlet.extra, ["a", "b"]);
+    assert_eq!((gauntlet.tiers[&5][&0].as_str(), gauntlet.tiers[&5][&1].as_str()), ("a", "b"));
+    assert_eq!(serde_json::from_slice::<MageSpawnsFile>(&serde_json::to_vec(&base).unwrap()).unwrap(), base);
+}

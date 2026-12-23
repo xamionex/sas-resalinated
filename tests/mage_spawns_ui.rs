@@ -93,3 +93,26 @@ fn unknown_mages_are_reported_and_defaults_are_dropped() {
     screen.click(reset, &mut app, &run);
     assert!(app.mage_spawns.missions.is_empty());
 }
+
+#[test]
+fn the_gauntlet_page_stores_only_changes_and_takes_bulk_swaps() {
+    let (mut screen, mut app) = (Screen::new(), app());
+    screen.size = egui::vec2(1900.0, 1400.0);
+    app.vanilla_monster_catalog = Some(catalog(&["pyromancer", "cryomancer"]));
+    app.working_monster_catalog = Some(catalog(&["pyromancer", "cryomancer", "mine"]));
+    screen.settle(&mut app, &run);
+    let page = screen.text("Gauntlet").unwrap();
+    screen.click(page, &mut app, &run);
+    screen.settle(&mut app, &run);
+    assert!(app.mage_spawns.gauntlet.is_empty(), "opening the page stores nothing");
+    pick(&mut screen, &mut app, "Add a mage", "MINE (mine)");
+    assert_eq!(app.mage_spawns.gauntlet.extra, ["mine"]);
+    pick(&mut screen, &mut app, "Pick a replacement", "CRYOMANCER");
+    pick(&mut screen, &mut app, "Pick a mage", "MINE (mine)");
+    let swap = screen.text("Swap").unwrap();
+    screen.click(swap, &mut app, &run);
+    assert!(app.mage_spawns.gauntlet.pool.is_empty(), "a custom mage is not part of the vanilla pool");
+    let reset = screen.text("Reset gauntlet").unwrap();
+    screen.click(reset, &mut app, &run);
+    assert!(app.mage_spawns.gauntlet.is_empty());
+}
