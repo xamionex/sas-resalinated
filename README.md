@@ -362,6 +362,12 @@ For Linux and Windows release zips:
 
     ./build_and_zip.sh
 
+To build against a `sas-parser` checkout next to this repo, before its changes are pushed:
+
+    ./local_build.sh
+
+It passes its arguments to cargo, for example `./local_build.sh test`.
+
 The `Cargo.toml` uses git dependencies on `sas-parser` and `sas-ui` with local `[patch]`
 blocks pointing at `../sas-parser` and `../sas-ui` for development. Comment out the patches
 when building a standalone checkout.
