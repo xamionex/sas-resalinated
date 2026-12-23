@@ -1467,6 +1467,8 @@ enum MonsterFieldPick {
     Item,
     Animation,
     Sound,
+    /// Typed by hand, without a picker.
+    Text,
 }
 
 fn monster_field_changed(def: &MonsterDef, vanilla: Option<&MonsterDef>, id: i32) -> bool {
@@ -1610,6 +1612,7 @@ fn string_field_row(
                     *pick_text = Some((id, crate::app::MonsterTextPickerKind::Sound));
                 }
             }
+            MonsterFieldPick::Text => {}
         }
         if changed
             && let Some(vanilla_value) = vanilla_value
@@ -2048,7 +2051,16 @@ fn show_monsterdef_editor(
                         float_field_row(ui, "Run speed", def, vanilla, 9, drag_speed);
                         float_field_row(ui, "Hover speed", def, vanilla, 42, drag_speed);
                         float_field_row(ui, "Hover acceleration", def, vanilla, 43, drag_speed);
-                        int_field_row(ui, "Summoner", def, vanilla, 44);
+                        string_field_row(
+                            ui,
+                            "Summoner",
+                            def,
+                            vanilla,
+                            44,
+                            MonsterFieldPick::Text,
+                            drop_item_picker_target,
+                            pick_text,
+                        );
                         float_field_row(ui, "Shield time", def, vanilla, 60, drag_speed);
                         float_field_row(ui, "Shield cooldown", def, vanilla, 61, drag_speed);
                         float_field_row(ui, "Riposte distance", def, vanilla, 64, drag_speed);
