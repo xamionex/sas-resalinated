@@ -106,6 +106,9 @@ impl ResalinatedApp {
         }
 
         ui.separator();
+        self.update_setting(ui);
+
+        ui.separator();
         ui.heading("Salt and Sanctuary Mode");
         let mut show_classic = self.config.sas1_show_classic_toggle;
         if ui

@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 mod game_menu;
 mod mod_status;
 mod settings;
+mod updates;
 pub use game_menu::{edition_for, window_title};
 pub use settings::SettingsTab;
 
@@ -230,6 +231,7 @@ pub struct ResalinatedApp {
     pub error_message: Option<String>,
     /// What was installed or updated, shown until dismissed.
     pub mod_notes: Vec<String>,
+    updates: updates::Updates,
     /// Last look at the loader mod of the open game.
     mod_check: Option<(std::time::Instant, crate::mods::ModState)>,
     pub confirm_overwrite_folder: Option<String>,
@@ -477,6 +479,7 @@ impl ResalinatedApp {
             error_message: None,
             mod_notes: Vec::new(),
             mod_check: None,
+            updates: Default::default(),
             confirm_overwrite_folder: None,
             pending_sas1_classic: None,
             pending_preset_tab: None,
@@ -4562,6 +4565,7 @@ impl eframe::App for ResalinatedApp {
         }
 
         self.show_game_dialogs(ui.ctx());
+        self.check_for_updates(ui.ctx());
         let ctx = ui.ctx();
         self.update_runtime(ctx);
         self.update_window_state(ctx);
@@ -4606,6 +4610,7 @@ impl eframe::App for ResalinatedApp {
                     }
                 });
                 ui.menu_button("Game Paths", |ui| self.game_paths_menu(ui));
+                self.update_button(ui);
             });
 
             self.show_settings_window(ui.ctx());

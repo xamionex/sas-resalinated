@@ -19,6 +19,9 @@ The loader mods, SaS1Resalter and SaS2Resalter, are inside the editor.
 5. In Manager, enable the preset and click Apply Now.
 6. Start the game, or return to the main menu if it's already running.
 
+The editor can also check for a newer version and show a button to get it. It asks you first, and then
+makes 1 call to GitHub at every start. To change your answer, use Settings -> Configure -> General.
+
 A newly enabled preset goes to the top of the list. When two presets change the same thing, the
 lower one wins.
 

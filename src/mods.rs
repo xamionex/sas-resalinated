@@ -126,7 +126,7 @@ fn file_version(dll: &[u8]) -> Vec<u32> {
 }
 
 /// The first three numbers of a version, so 0.2.0 and 0.2.0.0 are the same.
-fn numbers(version: &str) -> Vec<u32> {
+pub fn numbers(version: &str) -> Vec<u32> {
     let mut numbers: Vec<u32> = version.split('.').map_while(|part| part.parse().ok()).take(3).collect();
     if !numbers.is_empty() {
         numbers.resize(3, 0);

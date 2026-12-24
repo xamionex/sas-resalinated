@@ -127,9 +127,11 @@ impl ResalinatedApp {
         config.save(self.edition);
         let error = self.error_message.take();
         let import = self.pending_import.take();
+        let updates = std::mem::take(&mut self.updates);
         let edition = edition_for(game);
         *self = Self::with_config(config, edition);
         self.pending_import = import;
+        self.updates = updates;
         if self.error_message.is_none() {
             self.error_message = error;
         }

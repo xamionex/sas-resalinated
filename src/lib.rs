@@ -52,6 +52,7 @@ pub mod templates;
 pub mod templates_sas2;
 pub mod texture_editor;
 pub mod theme;
+mod update;
 pub mod weapon_classes;
 pub mod mage_spawns;
 

@@ -153,6 +153,10 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub startup_game: Option<String>,
 
+    /// Whether to ask GitHub for a newer version at every start. None until the user has answered.
+    #[serde(default)]
+    pub check_updates: Option<bool>,
+
     /// Maximum number of undo steps kept by the script editor.
     #[serde(default = "default_spell_editor_history_limit")]
     pub spell_editor_history_limit: usize,
@@ -198,6 +202,7 @@ impl Default for ResalinatedConfig {
             node_editor_theme: None,
             pick_game_on_startup: false,
             startup_game: None,
+            check_updates: None,
             spell_editor_history_limit: default_spell_editor_history_limit(),
         }
     }
