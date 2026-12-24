@@ -56,7 +56,8 @@ namespace SaS1Resalter
             {
                 return content.Load<Texture2D>(asset);
             }
-            catch (ContentLoadException)
+            // The FNA facade of the MonoGame build has no ContentLoadException. Naming the type here would stop every map sheet from loading there.
+            catch (Exception ex) when (ex.GetType().Name == "ContentLoadException")
             {
                 return LoadAdded(asset);
             }
