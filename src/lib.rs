@@ -27,6 +27,7 @@ pub mod map_editor;
 pub mod map_editor_sas2;
 pub mod map_sprites;
 pub mod map_sprites_store;
+pub mod mods;
 pub mod preset;
 pub mod projectile_icons;
 pub mod projectile_members;
@@ -285,26 +286,14 @@ fn apply_steam_deck_dpi_workaround() {
     }
 }
 
-/// Run a Resalinated edition. The edition decides the default supported game and config folder.
-pub fn run(edition: Edition) -> eframe::Result<()> {
-    start(edition, false)
-}
-
-/// Run without a fixed game: open the installed one, and ask on first open when both are installed.
-pub fn run_any_game() -> eframe::Result<()> {
-    start(Edition::Sas2, true)
-}
-
-fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
+/// Open the remembered or the only installed game, and ask when both are installed and none is remembered.
+pub fn run() -> eframe::Result<()> {
     sas_ui::attach_parent_console();
     sas_ui::install_crash_log(
         log_dir(),
-        format!("{} Resalinated {}", edition.short_label(), env!("CARGO_PKG_VERSION")),
+        format!("Resalinated {}", env!("CARGO_PKG_VERSION")),
     );
 
-    unsafe {
-        std::env::set_var("SAS_EDITION", edition.short_label());
-    }
     apply_steam_deck_dpi_workaround();
 
     let args: Vec<String> = std::env::args().collect();
@@ -315,7 +304,7 @@ fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
             print_help(
                 args.first()
                     .map(String::as_str)
-                    .unwrap_or("sas-resalinated"),
+                    .unwrap_or("resalinated"),
             );
             return Ok(());
         }
@@ -324,7 +313,7 @@ fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
         print_help(
             args.first()
                 .map(String::as_str)
-                .unwrap_or("sas-resalinated"),
+                .unwrap_or("resalinated"),
         );
         return Ok(());
     }
@@ -335,12 +324,11 @@ fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
         sas_parser::set_monster_logging_enabled(false);
     }
 
-    let mut config = ResalinatedConfig::load(edition);
-    let first_open = config.sas1_game_path.is_none() && config.sas2_game_path.is_none();
+    let mut config = ResalinatedConfig::load(Edition::Sas2);
     if steam::games_missing(&config)
         && !steam::fill_missing(&mut config, steam::find_games()).is_empty()
     {
-        config.save(edition);
+        config.save(Edition::Sas2);
     }
     let mut startup_error = None;
     let mut folder_game = None;
@@ -358,10 +346,10 @@ fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
     // A game folder on the command line names the game, so it skips the picker and the remembered game.
     let mut pick_game = config.pick_game_on_startup && folder_game.is_none();
     let remembered = if pick_game { None } else { config.startup_game() };
-    let mut start_edition = folder_game.or(remembered).map(edition_for).unwrap_or(edition);
+    let mut start_edition = folder_game.or(remembered).map(edition_for).unwrap_or(Edition::Sas2);
     let mut ask_first = false;
-    if any_game && !pick_game && folder_game.is_none() && remembered.is_none() {
-        match steam::first_game(&config, first_open) {
+    if !pick_game && folder_game.is_none() && remembered.is_none() {
+        match steam::first_game(&config) {
             steam::FirstGame::Open(found) => start_edition = found,
             steam::FirstGame::Ask => ask_first = true,
         }
@@ -406,16 +394,14 @@ fn start(edition: Edition, any_game: bool) -> eframe::Result<()> {
         }));
     }
 
-    let app_name = match edition {
-        Edition::Sas1 => "SaS1 Resalinated",
-        Edition::Sas2 => "SaS2 Resalinated",
-    };
+    let app_name = "Resalinated";
     let import_path = startup.import;
     let result = eframe::run_native(
         app_name,
         options,
         Box::new(move |_cc| {
             let mut app = ResalinatedApp::with_config(config, start_edition);
+            app.update_old_mods();
             if let Some(error) = startup_error {
                 app.error_message = Some(error);
             }

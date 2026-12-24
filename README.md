@@ -6,24 +6,26 @@ It works like the Minecraft resource packs screen, except you can also edit what
 (here called presets). Your game files are never modified. The editor writes to the loader's
 folder in `BepInEx/config`, and the loader applies the changes when the game runs.
 
-You need BepInEx and the loader for your game: SaS1Resalter for Salt and Sanctuary, SaS2Resalter
-for Salt and Sacrifice.
+You need BepInEx for [Salt and Sanctuary](https://www.nexusmods.com/saltandsanctuary/mods/109) or
+[Salt and Sacrifice](https://www.nexusmods.com/saltandsacrifice/mods/43).
+The loader mods, SaS1Resalter and SaS2Resalter, are inside the editor.
 
 ## Getting started
 
 1. The editor finds your Steam games by itself. If it doesn't, pick the folder in the Game Paths menu.
-2. Change something in any of the tabs.
-3. In Preset Info, name your preset and save it.
-4. In Manager, enable the preset and click Apply Now.
-5. Start the game, or return to the main menu if it's already running.
+2. Press Install mod at the top. When you start a newer editor, it updates the mods in both games by itself.
+3. Change something in any of the tabs.
+4. In Preset Info, name your preset and save it.
+5. In Manager, enable the preset and click Apply Now.
+6. Start the game, or return to the main menu if it's already running.
 
 A newly enabled preset goes to the top of the list. When two presets change the same thing, the
 lower one wins.
 
 Manager can also import preset zips, and Desalinated mods as a folder or zip.
 
-There are two programs, `sas1-resalinated` and `sas2-resalinated`. Both can edit either game, they
-just start on a different one.
+One program edits both games. If you have both, it asks which one to open, and you can switch in the
+Game Paths menu.
 
 ## What you can edit
 
@@ -74,7 +76,6 @@ You can replace a sprite's image, move its pivot, copy it or add your own images
 Changing a sprite of the game changes it everywhere on the map, so make a copy if you only want it in some places.
 "Place on map" picks the sprite in the Map tab.
 Everyone in an online game needs the same preset.
-New sprites in Salt and Sanctuary need SaS1Resalter 1.2.0 or newer, or the game stops at startup.
 
 If a zoomed out map is slow, lower "Max sprites" in Settings -> Configure -> Display.
 
@@ -178,6 +179,20 @@ On Wayland, turn on "Force XWayland on Wayland" in Settings if the window positi
 
 `./local_build.sh` builds with the `sas-parser` folder next to this repo instead of the one on
 GitHub. Arguments go to cargo, for example `./local_build.sh test`.
+
+### Mods
+
+The loaders are in `mods/SaS1Resalter` and `mods/SaS2Resalter`. Code that both use is in `mods/shared`.
+
+1. Put the game and BepInEx dlls in `lib` of the mod.
+2. Write the path of your game folder in `.gamelocation` to copy the mod there after every build.
+   `-p:GamePath=folder` uses another folder.
+3. Run `dotnet build -c Release` in the folder of the mod.
+
+This also copies the mod to `mods/dist`, which the editor has built in, so build the mods before the
+editor and commit that folder. The editor and the mods share the version in `Cargo.toml`.
+
+`mods/run_tests.sh` runs the tests that don't need a game.
 
 ## Credits
 

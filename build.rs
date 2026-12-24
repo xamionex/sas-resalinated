@@ -6,6 +6,6 @@ fn main() {
         res.set("FileDescription", "Salt and Sanctuary Game Editor");
         res.set("CompanyName",     "xamionex");
         res.set("LegalCopyright",  "(c) 2026 xamionex");
-        res.set("OriginalFilename","sas-resalinated.exe");
+        res.set("OriginalFilename","resalinated.exe");
     }
 }

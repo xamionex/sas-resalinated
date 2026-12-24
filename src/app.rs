@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod game_menu;
+mod mod_status;
 mod settings;
 pub use game_menu::{edition_for, window_title};
 pub use settings::SettingsTab;
@@ -227,6 +228,10 @@ pub struct ResalinatedApp {
     pub manager_selected_available: Option<usize>,
     pub manager_selected_enabled: Option<usize>,
     pub error_message: Option<String>,
+    /// What was installed or updated, shown until dismissed.
+    pub mod_notes: Vec<String>,
+    /// Last look at the loader mod of the open game.
+    mod_check: Option<(std::time::Instant, crate::mods::ModState)>,
     pub confirm_overwrite_folder: Option<String>,
     /// Pending Classic/Enhanced switch waiting for confirmation: Some(true) to Classic, Some(false) to Enhanced.
     pub pending_sas1_classic: Option<bool>,
@@ -470,6 +475,8 @@ impl ResalinatedApp {
             manager_selected_available: None,
             manager_selected_enabled: None,
             error_message: None,
+            mod_notes: Vec::new(),
+            mod_check: None,
             confirm_overwrite_folder: None,
             pending_sas1_classic: None,
             pending_preset_tab: None,
@@ -1102,6 +1109,7 @@ impl ResalinatedApp {
         self.config.set_game_path(game, path.clone());
         self.config.save(self.edition);
         self.game_path = Some(path.clone());
+        self.mod_check = None;
 
         self.reset_preset_editor();
         self.load_catalogs(&path);
@@ -4611,6 +4619,7 @@ impl eframe::App for ResalinatedApp {
                     current_game.label(),
                     game_path.display()
                 ));
+                self.show_mod_status(ui, current_game);
             } else {
                 ui.colored_label(
                     egui::Color32::YELLOW,

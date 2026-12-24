@@ -136,18 +136,17 @@ pub fn fill_missing(config: &mut ResalinatedConfig, found: Vec<(Game, PathBuf)>)
     filled
 }
 
-/// What the program that is not tied to one game opens when no game is remembered.
+/// What opens when no game is remembered.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FirstGame {
     Open(Edition),
     Ask,
 }
 
-/// `first_open` means no game folder was stored before detection.
-pub fn first_game(config: &ResalinatedConfig, first_open: bool) -> FirstGame {
+pub fn first_game(config: &ResalinatedConfig) -> FirstGame {
     match (has_game(config, Game::Sas1), has_game(config, Game::Sas2)) {
         (true, false) => FirstGame::Open(Edition::Sas1),
-        (true, true) if first_open => FirstGame::Ask,
+        (true, true) => FirstGame::Ask,
         _ => FirstGame::Open(Edition::Sas2),
     }
 }
@@ -178,7 +177,7 @@ mod tests {
         assert!(find_games_in(&folders).is_empty());
 
         let mut config = ResalinatedConfig::default();
-        assert_eq!(first_game(&config, true), FirstGame::Open(Edition::Sas2));
+        assert_eq!(first_game(&config), FirstGame::Open(Edition::Sas2));
 
         // Sanctuary is in a second library under a renamed folder.
         fs::write(
@@ -198,7 +197,7 @@ mod tests {
         .unwrap();
         assert_eq!(find_games_in(&folders), [(Game::Sas1, sas1.clone())]);
         assert_eq!(fill_missing(&mut config, find_games_in(&folders)), [Game::Sas1]);
-        assert_eq!(first_game(&config, true), FirstGame::Open(Edition::Sas1));
+        assert_eq!(first_game(&config), FirstGame::Open(Edition::Sas1));
         assert!(games_missing(&config));
 
         // An outdated path is replaced and a working one stays.
@@ -210,8 +209,7 @@ mod tests {
         assert_eq!(config.sas1_game_path, Some(own));
         assert_eq!(config.sas2_game_path, Some(sas2));
         assert!(!games_missing(&config));
-        assert_eq!(first_game(&config, true), FirstGame::Ask);
-        assert_eq!(first_game(&config, false), FirstGame::Open(Edition::Sas2));
+        assert_eq!(first_game(&config), FirstGame::Ask);
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -2,7 +2,11 @@
 name = "sas-resalinated"
 version = "2.3.0"
 edition = "2024"
-default-run = "sas-resalinated"
+default-run = "resalinated"
+
+[[bin]]
+name = "resalinated"
+path = "src/main.rs"
 
 [dependencies]
 sas-parser = { git = "https://github.com/xamionex/sas-parser.git" }

@@ -161,15 +161,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             ui.label("Write merged data to the loader config");
                         }
                     });
-                    if app.active_game == Some(sas_parser::Game::Sas1) {
-                        let installed = app.sas1.loader_installed_cached();
-                        if !installed {
-                            ui.colored_label(
-                                egui::Color32::YELLOW,
-                                "SaS1Resalter is not installed in BepInEx/plugins, so the game will not read these overrides.",
-                            );
-                        }
-                    }
 
                     for line in &app.shared_sheets {
                         ui.colored_label(egui::Color32::YELLOW, line);

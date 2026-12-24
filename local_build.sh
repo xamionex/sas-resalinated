@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run cargo with the local sas-parser, sas-ui and xnb-rs checkouts instead of the pushed versions.
 # Usage: ./local_build.sh [cargo arguments]   Without arguments it runs "build --bins".
-# Examples: ./local_build.sh test --lib, ./local_build.sh run --bin sas2-resalinated
+# Examples: ./local_build.sh test --lib, ./local_build.sh run
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

@@ -372,31 +372,9 @@ pub fn loader_root(game_root: &Path) -> PathBuf {
     game_root.join("BepInEx/config/amione.SaS1Resalter")
 }
 
-/// True when the loader plugin is installed in the game's BepInEx plugins folder.
-/// BepInEx scans plugin subfolders, so an install inside e.g. BepInEx/plugins/SaS1Resalter counts.
+/// True when the loader is anywhere in the game's BepInEx plugins folder.
 pub fn loader_installed(game_root: &Path) -> bool {
-    fn contains_loader(dir: &Path) -> bool {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return false;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_dir() && contains_loader(&entry.path()) {
-                return true;
-            } else if file_type.is_file()
-                && entry
-                    .file_name()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case("amione.SaS1Resalter.dll")
-            {
-                return true;
-            }
-        }
-        false
-    }
-    contains_loader(&game_root.join("BepInEx/plugins"))
+    !crate::mods::installed(game_root, sas_parser::Game::Sas1).is_empty()
 }
 pub(crate) fn variant_name(classic: bool) -> &'static str {
     if classic { "classic" } else { "enhanced" }
