@@ -4,3 +4,10 @@ target
 out
 exports
 /target
+/mods/**/bin/
+/mods/**/obj/
+/mods/*/lib/
+/mods/*/.gamelocation
+/mods/*/*.zip
+/mods/SaS1Resalter/SaS1Resalter/
+/mods/SaS2Resalter/SaS2Resalter/

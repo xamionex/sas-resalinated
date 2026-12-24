@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "name": "additive rows in one group sum",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "ADD_STRENGTH", "value": "2" }, { "eid": "ADD_STRENGTH", "value": "3" } ] }
+      ],
+      "expected": { "ADD_STRENGTH": 5.0 }
+    },
+    {
+      "name": "multiplicative group compounds rows",
+      "sources": [
+        { "group": "skill", "rows": [ { "eid": "MULT_ALL_TYPE_ATK", "value": "0.1" }, { "eid": "MULT_ALL_TYPE_ATK", "value": "0.2" } ] }
+      ],
+      "multiplicative": { "skill": true },
+      "expected": { "MULT_ALL_TYPE_ATK": 0.32000000000000006 }
+    },
+    {
+      "name": "additive group then multiplicative group",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "MULT_ALL_TYPE_ATK", "value": "0.1" } ] },
+        { "group": "skill", "rows": [ { "eid": "MULT_ALL_TYPE_ATK", "value": "0.1" } ] }
+      ],
+      "multiplicative": { "skill": true },
+      "expected": { "MULT_ALL_TYPE_ATK": 0.21 }
+    },
+    {
+      "name": "additive groups sum",
+      "sources": [
+        { "group": "char", "rows": [ { "eid": "ADD_MAX_HP", "value": "5" } ] },
+        { "group": "item", "rows": [ { "eid": "ADD_MAX_HP", "value": "7" } ] }
+      ],
+      "multiplicative": { "char": false },
+      "expected": { "ADD_MAX_HP": 12.0 }
+    },
+    {
+      "name": "value expression uses keywords",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "ADD_MAX_HP", "value": "lvl * 2 + str / 2" } ] }
+      ],
+      "context": { "lvl": 10, "str": 8 },
+      "expected": { "ADD_MAX_HP": 24.0 }
+    },
+    {
+      "name": "none and invalid expressions are ignored",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "NONE", "value": "10" }, { "eid": "ADD_MAX_HP", "value": "unknown_keyword + 1" }, { "eid": "ADD_MAX_HP", "value": "4" } ] }
+      ],
+      "expected": { "ADD_MAX_HP": 4.0 }
+    },
+    {
+      "name": "movement and pool stats across groups",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "ADD_MAX_HP", "value": "25" }, { "eid": "MULT_RUNSPEED", "value": "0.05" } ] },
+        { "group": "skill", "rows": [ { "eid": "MULT_RUNSPEED", "value": "0.1" }, { "eid": "ADD_RUNSPEED", "value": "50" } ] }
+      ],
+      "multiplicative": { "skill": true },
+      "expected": { "ADD_MAX_HP": 25.0, "MULT_RUNSPEED": 0.155, "ADD_RUNSPEED": 50.0 }
+    },
+    {
+      "name": "attack damage and crit families",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "MULT_MELEE_ATK_DAM", "value": "0.1" }, { "eid": "MULT_MELEE_ATK_CRIT_CHANCE", "value": "0.15" } ] },
+        { "group": "skill", "rows": [ { "eid": "MULT_ALL_TYPE_ATK", "value": "0.2" }, { "eid": "MULT_MELEE_ATK_CRIT_CHANCE", "value": "0.1" } ] },
+        { "group": "char", "rows": [ { "eid": "MULT_MELEE_ATK_CRIT_DAM", "value": "0.5" } ] }
+      ],
+      "multiplicative": { "skill": true, "char": false },
+      "expected": { "MULT_MELEE_ATK_DAM": 0.1, "MULT_ALL_TYPE_ATK": 0.2, "MULT_MELEE_ATK_CRIT_CHANCE": 0.265, "MULT_MELEE_ATK_CRIT_DAM": 0.5 }
+    },
+    {
+      "name": "on hit triggers use expression keywords",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "ADD_HP_HIT_PERCENT_ATK", "value": "lvl * 0.01" }, { "eid": "ADD_POISON_BUILDUP_HIT", "value": "str >= 20 ? 0.5 : 0.25" } ] }
+      ],
+      "context": { "lvl": 10, "str": 25 },
+      "expected": { "ADD_HP_HIT_PERCENT_ATK": 0.1, "ADD_POISON_BUILDUP_HIT": 0.5 }
+    },
+    {
+      "name": "potion buff values evaluate keywords and stack from item and char",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "POTION_BUFF_HEAL", "value": "xhp * 0.2" }, { "eid": "POTION_ENCHANT_MULT_FIRE", "value": "0.15" } ] },
+        { "group": "char", "rows": [ { "eid": "POTION_BUFF_HEAL", "value": "10" } ] }
+      ],
+      "context": { "xhp": 100 },
+      "expected": { "POTION_BUFF_HEAL": 30.0, "POTION_ENCHANT_MULT_FIRE": 0.15 }
+    },
+    {
+      "name": "cost and charge modifiers stack per group",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "DIM_GLOBAL_STAM_COST", "value": "-0.2" }, { "eid": "MULT_MELEE_STAM_COST", "value": "-0.25" } ] },
+        { "group": "skill", "rows": [ { "eid": "MULT_CHARGEUP_ATK_DAM", "value": "0.5" }, { "eid": "MULT_SPELL_MP_COST", "value": "-0.1" } ] }
+      ],
+      "multiplicative": { "skill": true },
+      "expected": { "DIM_GLOBAL_STAM_COST": -0.2, "MULT_MELEE_STAM_COST": -0.25, "MULT_CHARGEUP_ATK_DAM": 0.5, "MULT_SPELL_MP_COST": -0.1 }
+    },
+    {
+      "name": "drop and resource modifiers combine across groups",
+      "sources": [
+        { "group": "item", "rows": [ { "eid": "MULT_MORE_SALT", "value": "0.1" }, { "eid": "CHANCE_ITEM_DROP", "value": "50" } ] },
+        { "group": "char", "rows": [ { "eid": "MULT_MORE_GOLD", "value": "0.2" }, { "eid": "ADD_MORE_ITEMS", "value": "10" } ] }
+      ],
+      "expected": { "MULT_MORE_SALT": 0.1, "CHANCE_ITEM_DROP": 50.0, "MULT_MORE_GOLD": 0.2, "ADD_MORE_ITEMS": 10.0 }
+    }
+  ]
+}

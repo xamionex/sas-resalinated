@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Resalter" />
+    <Compile Include="Program.cs" />
+    <Compile Include="ProjectileChecks.cs" />
+    <Compile Include="../../shared/MiniJson.cs" Link="MiniJson.cs" />
+    <Compile Include="../../SaS1Resalter/ValueExpr.cs" Link="ValueExpr.cs" />
+    <Compile Include="../../shared/SidecarConfigLoader.cs" Link="SidecarConfigLoader.cs" />
+    <Compile Include="../../SaS1Resalter/RulesLibrary.cs" Link="RulesLibrary.cs" />
+    <Compile Include="../../SaS1Resalter/AffixRules.cs" Link="AffixRules.cs" />
+    <Compile Include="../../SaS1Resalter/AffixFormulas.cs" Link="AffixFormulas.cs" />
+    <Compile Include="../../SaS1Resalter/ProjectileRules.cs" Link="ProjectileRules.cs" />
+  </ItemGroup>
+</Project>

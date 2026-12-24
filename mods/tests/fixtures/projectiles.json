@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "projectiles": {
+    "enemy:bolt": {
+      "side": "enemy",
+      "particle": 117,
+      "pierce": "never"
+    },
+    "player:arrow_flame": {
+      "side": "player",
+      "particle": 11,
+      "flags": 12,
+      "base_gravity": 500.0,
+      "speed": 1.5,
+      "gravity": 100.0,
+      "lifetime": 2.0,
+      "size": 1.5,
+      "damage": 2.0,
+      "element": "lightning",
+      "pierce": "pierce",
+      "pierce_kept": 0.5,
+      "on_hit": [
+        { "type": "area", "radius": 100.0, "damage": 10.0, "element": "fire" },
+        { "type": "sound", "name": "explode" }
+      ],
+      "on_expire": [
+        { "type": "effect", "name": "frost_bolt" },
+        { "type": "heal", "amount": 5.0 }
+      ]
+    }
+  },
+  "custom": {
+    "frost_bolt": {
+      "side": "player",
+      "particle": 117,
+      "base": "player:bolt",
+      "spawn_flags": 10,
+      "base_speed": 1200.0,
+      "layer": "normal",
+      "script_id": "projectile_frost_bolt",
+      "speed": 0.5
+    }
+  }
+}

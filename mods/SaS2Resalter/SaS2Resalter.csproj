@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <Product>SaS2Resalter</Product>
+        <ProductDescription>Loads the presets made in Resalinated into Salt and Sacrifice</ProductDescription>
+    </PropertyGroup>
+    <Import Project="../Resalter.props"/>
+</Project>

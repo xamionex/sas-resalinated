@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net452</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net45" Version="1.0.2" PrivateAssets="all" />
+    <Using Include="Resalter" />
+    <Compile Include="*.cs" />
+    <Reference Include="../../SaS2Resalter/lib/0Harmony.dll" />
+    <Reference Include="../../SaS2Resalter/lib/ProjectMage.exe" />
+    <Reference Include="../../SaS2Resalter/lib/CommonMonoGame.dll" />
+    <Reference Include="../../SaS2Resalter/lib/EditorCommon.dll" />
+    <Reference Include="../../SaS2Resalter/lib/MonoGame.Framework.dll" />
+    <Reference Include="../../SaS2Resalter/bin/Release/net452/amione.SaS2Resalter.dll" />
+    <None Include="../../SaS2Resalter/lib/*.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../SaS2Resalter/lib/ProjectMage.exe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

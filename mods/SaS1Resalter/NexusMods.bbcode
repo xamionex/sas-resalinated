@@ -1,0 +1,31 @@
+[size=4][b]Loader for Salt and Sanctuary catalog, shop and asset overrides written by the Resalinated editor[/b][/size]
+
+[size=4][b]Features[/b][/size]
+[list]
+[*]Reads overrides from BepInEx/config/amione.SaS1Resalter/ and falls back to the original game file when an override is missing.[/*]
+[*]Game files are never replaced.[/*]
+[*]Loot, monster, dialog, texture sheet and character overrides use the same relative paths.[/*]
+[*]Shop stock and store script changes are read from dialog overrides.[/*]
+[*]Map, skill tree and character class overrides. A map override that fails to load falls back to the game map.[/*]
+[*]Spell scripts, custom spell assets and custom textures.[/*]
+[*]Character sheet, globals, hit table, creed item, letter scaling and loot upgrade rules, plus item and skill affixes and action effects.[/*]
+[*]upgrade_rules.txt overrides per-level upgrade materials, counts and salt costs.[/*]
+[*]textures/<name>.png overrides a texture by name.[/*]
+[*]textures/custom_items.png provides icons for custom items as a 32-column atlas of 128 pixel cells.[/*]
+[*]PNG overrides and the custom atlas use a managed decoder with premultiplied alpha, so semi-transparent edges match the vanilla sprite batches.[/*]
+[*]Loot, monster and dialog overrides reload when the game reaches the main menu. A failed parse restores the previous catalog.[/*]
+[*]Upgrade rules reload immediately.[/*]
+[*]Applying overrides while a save is loaded is not supported. Return to the main menu or restart.[/*]
+[/list]
+
+[size=4][b]Installation instructions[/b][/size]
+[b][url=https://www.nexusmods.com/saltandsanctuary/mods/109]Requires Sanctuary BepInEx[/url][/b]
+[b][url=https://www.nexusmods.com/saltandsanctuary/mods/111]Optional: Mod Options[/url][/b]
+After BepInEx is installed, open Resalinated and press Install mod. The loader is inside the editor.
+Apply a preset in Resalinated, then start the game. Overrides are read from BepInEx/config/amione.SaS1Resalter/.
+
+[size=4][b]Credits[/b][/size]
+[list]
+[*][url=https://www.nexusmods.com/saltandsanctuary/mods/9]Salt and Sanctuary: Desalinated[/url] by ZephyrusGreene for the data format, affix and action effect reference, and the recompiled tools that informed this loader.[/*]
+[*]Jamezila (Ska Studios) for sharing the original Skill Tree Editor, Character Animator and Map Editor tools used as reference.[/*]
+[/list]

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Resalter" />
+    <Compile Include="Program.cs" />
+    <Compile Include="../../shared/GraphVm.cs" Link="GraphVm.cs" />
+    <Compile Include="../../shared/ScriptVm.cs" Link="ScriptVm.cs" />
+    <Compile Include="../../shared/MiniJson.cs" Link="MiniJson.cs" />
+  </ItemGroup>
+</Project>
