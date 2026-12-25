@@ -5,6 +5,7 @@
 - Salt and Sacrifice: Item fields are split into Stats, Crafting Loot, Magic and Upgrade
 - Salt and Sacrifice: Fix the Upgrade list of weapons and ranged items. Since 1.2.3 it changed other values like scaling, magic and crafting loot, so check the items you edited there
 - Salt and Sacrifice: Several selected items only share fields when they have the same type. Before, editing them together could break the preset
+- Salt and Sacrifice: Several selected items or monsters can't be renamed together anymore. They all got the same name, and only one of them was left after loading the preset
 
 ## 2.7.0
 - GitHub version: There is a separate version for Nexus Mods now, which never goes online

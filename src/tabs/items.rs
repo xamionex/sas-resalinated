@@ -200,13 +200,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 ui.label(format!("{} items selected", multi.len()));
                 ui.add_space(4.0);
 
-                // Name / Cost / Token cost apply to every selected item.
-                let first_name = app
-                    .working_catalog
-                    .as_ref()
-                    .and_then(|c| c.loot_defs.get(multi[0]))
-                    .map(|d| d.name.clone())
-                    .unwrap_or_default();
+                // Cost / Token cost apply to every selected item. The name does not, because every item needs its own.
                 let first_cost = app
                     .working_catalog
                     .as_ref()
@@ -220,15 +214,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .map(|d| d.token_cost)
                     .unwrap_or(0);
 
-                let mut name = first_name;
                 let mut cost = first_cost;
                 let mut token_cost = first_token;
-                let name_changed = ui
-                    .horizontal(|ui| {
-                        ui.label("Name:");
-                        ui.text_edit_singleline(&mut name).changed()
-                    })
-                    .inner;
                 let cost_changed = ui
                     .horizontal(|ui| {
                         ui.label("Cost:");
@@ -242,25 +229,16 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     })
                     .inner;
 
-                if name_changed || cost_changed || token_changed {
+                if cost_changed || token_changed {
                     if let Some(cat) = app.working_catalog.as_mut() {
                         for &idx in &multi {
                             if let Some(d) = cat.loot_defs.get_mut(idx) {
-                                if name_changed {
-                                    d.name = name.clone();
-                                }
                                 if cost_changed {
                                     d.cost = cost;
                                 }
                                 if token_changed {
                                     d.token_cost = token_cost;
                                 }
-                            }
-                        }
-                        if name_changed {
-                            cat.by_name.clear();
-                            for (i, d) in cat.loot_defs.iter().enumerate() {
-                                cat.by_name.insert(d.name.clone(), i);
                             }
                         }
                     }

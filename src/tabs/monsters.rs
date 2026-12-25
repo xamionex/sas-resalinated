@@ -265,13 +265,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 ui.label(format!("{} monsters selected", multi.len()));
                 ui.add_space(4.0);
 
-                // Name / Cost apply to every selected monster.
-                let first_name = app
-                    .working_monster_catalog
-                    .as_ref()
-                    .and_then(|c| c.monsters.get(multi[0]))
-                    .map(|d| d.name.clone())
-                    .unwrap_or_default();
+                // Cost applies to every selected monster. The name does not, because every monster needs its own.
                 let first_cost = app
                     .working_monster_catalog
                     .as_ref()
@@ -279,14 +273,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .map(|d| d.cost)
                     .unwrap_or(0.0);
 
-                let mut name = first_name;
                 let mut cost = first_cost;
-                let name_changed = ui
-                    .horizontal(|ui| {
-                        ui.label("Name:");
-                        ui.text_edit_singleline(&mut name).changed()
-                    })
-                    .inner;
                 let cost_changed = ui
                     .horizontal(|ui| {
                         ui.label("Cost:");
@@ -294,22 +281,11 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     })
                     .inner;
 
-                if name_changed || cost_changed {
+                if cost_changed {
                     if let Some(cat) = app.working_monster_catalog.as_mut() {
                         for &idx in &multi {
                             if let Some(d) = cat.monsters.get_mut(idx) {
-                                if name_changed {
-                                    d.name = name.clone();
-                                }
-                                if cost_changed {
-                                    d.cost = cost;
-                                }
-                            }
-                        }
-                        if name_changed {
-                            cat.by_name.clear();
-                            for (i, d) in cat.monsters.iter().enumerate() {
-                                cat.by_name.insert(d.name.clone(), i as i32);
+                                d.cost = cost;
                             }
                         }
                     }

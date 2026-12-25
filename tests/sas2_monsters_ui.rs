@@ -109,6 +109,19 @@ fn a_disabled_monster_stays_clickable() {
 }
 
 #[test]
+fn only_a_single_monster_can_be_renamed() {
+    let mut screen = Screen::new();
+    let mut app = app();
+    app.selected_monster_idx = Some(0);
+    screen.settle(&mut app, &run);
+    assert!(screen.text("Name:").is_some());
+    app.selected_monster_idxs = [0, 1].into();
+    screen.settle(&mut app, &run);
+    assert!(screen.text("2 monsters selected").is_some());
+    assert!(screen.text("Name:").is_none(), "two monsters with the same name do not survive loading the preset");
+}
+
+#[test]
 fn dragging_the_hitbox_top_edge_changes_only_the_height() {
     use egui::{CursorIcon, Event, Key, Modifiers, PointerButton, pos2};
     let mut screen = Screen::new();

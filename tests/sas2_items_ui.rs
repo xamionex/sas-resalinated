@@ -276,6 +276,17 @@ fn removing_a_field_keeps_the_dropdown_open() {
 }
 
 #[test]
+fn only_a_single_item_can_be_renamed() {
+    let mut app = app(vec![item("sword", 1), item("axe", 1)]);
+    let mut screen = screen(&mut app);
+    assert!(screen.text("Name:").is_some());
+    app.selected_item_idxs = [0, 1].into();
+    screen.settle(&mut app, &run);
+    assert!(screen.text("2 items selected").is_some());
+    assert!(screen.text("Name:").is_none(), "two items with the same name do not survive loading the preset");
+}
+
+#[test]
 fn selected_items_of_different_types_have_no_shared_fields() {
     let mut app = app(vec![item("armor", 0), item("sword", 1)]);
     app.selected_item_idxs = [0, 1].into();
