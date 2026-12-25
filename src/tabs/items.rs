@@ -285,7 +285,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             .fields
                             .iter()
                             .filter(|f| {
-                                defs.iter().all(|d| d.fields.iter().any(|df| df.id == f.id))
+                                defs.iter().all(|d| {
+                                    d.fields.iter().any(|df| df.id == f.id)
+                                        && field_group(d.type_, f.id) != FieldGroup::Unused
+                                })
                             })
                             .map(|f| {
                                 (
@@ -991,6 +994,9 @@ fn apply_copy_logic(app: &mut ResalinatedApp, idx: usize, src_name: &str) {
 /// The magic slot field ids on weapons (X / Y / B).
 const MAGIC_SLOT_IDS: [i32; 3] = WEAPON_MAGIC_SLOT_IDS;
 
+/// The weapon field that makes its magic need the Dark Glyphs skill instead of Divine Glyphs.
+const DARK_GLYPHS_ID: i32 = 27;
+
 /// One entry of the weapon magic-slot spell picker.
 #[derive(Clone)]
 struct MagicItemChoice {
@@ -1155,19 +1161,82 @@ fn default_slot_override() -> MagicSlotOverrides {
     }
 }
 
-/// 'magic_items': (internal_name, display_title) pairs for all magic-type items in the catalog.
-/// 'copy_candidates': (name, display, type, subtype) for "Copy logic from".
-/// Field ids that belong in the item sidebar's Stats section, by loot type.
-fn sas2_stats_field_ids(type_: i32) -> &'static [i32] {
-    match type_ {
-        0 => &[0, 1, 2, 3, 4, 5, 13],
-        1 => &[0, 1, 8, 9, 10, 11, 22],
-        2 => &[0, 1, 8, 9, 10, 11, 19],
-        _ => &[],
+/// Where the item sidebar shows a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldGroup {
+    Stats,
+    CraftingLoot,
+    Magic,
+    Upgrade,
+    /// Has its own row above Cost.
+    Weight,
+    /// Everything without a dropdown of its own.
+    Fields,
+    /// Not shown, because nothing in the game reads it.
+    Unused,
+}
+
+/// The same id is a different field in every item type.
+/// The unused ones were checked against the code of the game, so a value there does nothing.
+fn field_group(type_: i32, id: i32) -> FieldGroup {
+    use FieldGroup::*;
+    match (type_, id) {
+        // Armor
+        (0, 0..=5 | 13 | 16 | 17) => Stats,
+        (0, 6) => Weight,
+        (0, 7..=12) => CraftingLoot,
+        (0, 15) => Upgrade,
+        (0, 14) => Unused,
+        // Weapon
+        (1, 0 | 1 | 8..=11 | 22 | 23 | 31 | 32) => Stats,
+        (1, 2..=7) => CraftingLoot,
+        (1, 14..=16 | 27) => Magic,
+        (1, 12 | 13) => Upgrade,
+        (1, 17..=21 | 24..=26 | 28..=30 | 33..=35) => Unused,
+        // Ranged
+        (2, 0 | 1 | 8..=11 | 19 | 20) => Stats,
+        (2, 2..=7) => CraftingLoot,
+        (2, 12 | 13) => Upgrade,
+        (2, 14..=18) => Unused,
+        // Consumable
+        (3, 6..=37) => Upgrade,
+        // Charm
+        (6, 0..=5) => CraftingLoot,
+        _ => Fields,
     }
 }
 
-/// One field row for the Stats section: label, value and a reset against vanilla.
+/// Ids of the fields `def` has in `group`, in the order of the game file.
+fn field_ids(def: &LootDef, group: FieldGroup) -> Vec<i32> {
+    def.fields
+        .iter()
+        .map(|field| field.id)
+        .filter(|id| field_group(def.type_, *id) == group)
+        .collect()
+}
+
+/// A dropdown with the fields of one group. An item without such fields does not get one.
+fn show_field_group(
+    ui: &mut Ui,
+    title: &str,
+    group: FieldGroup,
+    def: &mut LootDef,
+    vanilla: Option<&LootDef>,
+    drag_speed: f32,
+) {
+    let ids = field_ids(def, group);
+    if ids.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.collapsing(title, |ui| {
+        for id in ids {
+            sas2_field_row(ui, def, vanilla, id, drag_speed);
+        }
+    });
+}
+
+/// One field row: label, value and a reset against vanilla.
 fn sas2_field_row_labeled(
     ui: &mut Ui,
     def: &mut LootDef,
@@ -1213,7 +1282,7 @@ fn sas2_field_row_labeled(
     });
 }
 
-fn sas2_stat_field_row(
+fn sas2_field_row(
     ui: &mut Ui,
     def: &mut LootDef,
     vanilla: Option<&LootDef>,
@@ -1230,6 +1299,8 @@ fn sas2_stat_field_row(
     );
 }
 
+/// 'magic_items': (internal_name, display_title) pairs for all magic-type items in the catalog.
+/// 'copy_candidates': (name, display, type, subtype) for "Copy logic from".
 fn show_lootdef_editor(
     app: &mut ResalinatedApp,
     ui: &mut Ui,
@@ -1662,28 +1733,33 @@ fn show_lootdef_editor(
 
             ui.separator();
 
-            let stats_ids = sas2_stats_field_ids(def.type_);
-            if !stats_ids.is_empty() {
-                ui.collapsing("Stats", |ui| {
-                    for id in stats_ids {
-                        sas2_stat_field_row(
-                            ui,
-                            def,
-                            vanilla.as_ref(),
-                            *id,
-                            app.config.drag_value_sensitivity,
-                        );
-                    }
-                });
-                ui.separator();
+            // Copy logic (fields + flags) from another item, to give a new item working logic.
+            if ui
+                .button("Copy logic from...")
+                .on_hover_text(
+                    "Replace this item's fields and flags with another item's (its logic)",
+                )
+                .clicked()
+            {
+                app.copy_picker_open = true;
+                app.copy_picker_search.clear();
+                app.copy_picker_focus = true;
             }
 
-            // Numeric / String Fields
-            ui.collapsing(format!("Fields ({})", def.fields.len()), |ui| {
-                // Magic helpers: only meaningful for weapons (type 1) with magic slots.
-                let is_weapon = def.type_ == 1;
-                let has_magic_slots = def.fields.iter().any(|f| MAGIC_SLOT_IDS.contains(&f.id));
-                if is_weapon && has_magic_slots {
+            let drag_speed = app.config.drag_value_sensitivity;
+            show_field_group(ui, "Stats", FieldGroup::Stats, def, vanilla.as_ref(), drag_speed);
+            show_field_group(
+                ui,
+                "Crafting Loot",
+                FieldGroup::CraftingLoot,
+                def,
+                vanilla.as_ref(),
+                drag_speed,
+            );
+
+            if !field_ids(def, FieldGroup::Magic).is_empty() {
+                ui.separator();
+                ui.collapsing("Magic", |ui| {
                     ui.horizontal(|ui| {
                         if ui
                             .button("Default magic")
@@ -1724,243 +1800,191 @@ fn show_lootdef_editor(
                         }
                     });
                     ui.separator();
-                }
+                    sas2_field_row(ui, def, vanilla.as_ref(), DARK_GLYPHS_ID, drag_speed);
 
-                // Copy logic (fields + flags) from another item, to give a new item working logic.
-                if ui
-                    .button("Copy logic from...")
-                    .on_hover_text(
-                        "Replace this item's fields and flags with another item's (its logic)",
-                    )
-                    .clicked()
-                {
-                    app.copy_picker_open = true;
-                    app.copy_picker_search.clear();
-                    app.copy_picker_focus = true;
-                }
+                    let weapon_name = def.name.clone();
+                    for field in def
+                        .fields
+                        .iter_mut()
+                        .filter(|field| MAGIC_SLOT_IDS.contains(&field.id))
+                    {
+                        let field_name = loot_names::get_field_name(def.type_, field.id);
+                        let changed = vanilla
+                            .as_ref()
+                            .and_then(|vdef| vdef.fields.iter().find(|vf| vf.id == field.id))
+                            .map(|vf| values_differ(&field.value, &vf.value))
+                            .unwrap_or(true);
 
-                let mut remove_field: Option<usize> = None;
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        let weapon_name = def.name.clone();
+                        let label = if changed {
+                            egui::RichText::new(format!("{}: ", field_name))
+                                .color(CHANGED_COLOR)
+                        } else {
+                            egui::RichText::new(format!("{}: ", field_name))
+                        };
 
-                        for (field_index, field) in def.fields.iter_mut().enumerate() {
-                            if def.type_ == 0 && field.id == 6 {
-                                continue;
+                        let current = match &field.value {
+                            LootFieldValue::String(s) => s.clone(),
+                            _ => String::new(),
+                        };
+                        let vanilla_val = vanilla
+                            .as_ref()
+                            .and_then(|v| v.fields.iter().find(|vf| vf.id == field.id))
+                            .map(|vf| match &vf.value {
+                                LootFieldValue::String(s) => s.clone(),
+                                _ => String::new(),
+                            });
+
+                        let current_choice = magic_items
+                            .iter()
+                            .find(|choice| choice.name == current);
+                        let current_display = if current.is_empty() {
+                            "- None -".to_string()
+                        } else if let Some(choice) = current_choice {
+                            format!(
+                                "{}{} ({})",
+                                choice.title,
+                                if choice.custom { " [custom]" } else { "" },
+                                current
+                            )
+                        } else {
+                            format!("? {}", current)
+                        };
+
+                        // Button that opens the popup
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            if let Some(choice) = current_choice {
+                                let _ = crate::tabs::icon_picker::icon_for_img(
+                                    ui,
+                                    app.item_atlas.as_ref(),
+                                    Some(&app.image_editor),
+                                    choice.img,
+                                    20.0,
+                                    false,
+                                );
                             }
-                            if sas2_stats_field_ids(def.type_).contains(&field.id) {
-                                continue;
+                            if ui.button(&current_display).clicked() {
+                                app.magic_item_picker_open = true;
+                                app.magic_item_search.clear();
+                                app.magic_item_picker_focus = true;
+                                app.magic_item_picker_target_slot_id = Some(field.id);
                             }
-                            if (def.type_ == 1 || def.type_ == 2)
-                                && (6..=37).contains(&field.id)
+                            if !current.is_empty()
+                                && ui
+                                    .button("Clear")
+                                    .on_hover_text("Remove the spell from this slot")
+                                    .clicked()
                             {
-                                continue;
+                                field.value = LootFieldValue::String(String::new());
                             }
-                            let field_name = loot_names::get_field_name(def.type_, field.id);
-                            let changed = vanilla
-                                .as_ref()
-                                .and_then(|vdef| vdef.fields.iter().find(|vf| vf.id == field.id))
-                                .map(|vf| values_differ(&field.value, &vf.value))
-                                .unwrap_or(true);
-
-                            let label = if changed {
-                                egui::RichText::new(format!("{}: ", field_name))
-                                    .color(CHANGED_COLOR)
-                            } else {
-                                egui::RichText::new(format!("{}: ", field_name))
-                            };
-
-                            // For weapon magic slots, use a popup window
-                            let is_magic_slot = def.type_ == 1
-                                && (field.id == 14 || field.id == 15 || field.id == 16);
-
-                            if is_magic_slot {
-                                let current = match &field.value {
-                                    LootFieldValue::String(s) => s.clone(),
-                                    _ => String::new(),
-                                };
-                                let vanilla_val = vanilla
-                                    .as_ref()
-                                    .and_then(|v| v.fields.iter().find(|vf| vf.id == field.id))
-                                    .map(|vf| match &vf.value {
-                                        LootFieldValue::String(s) => s.clone(),
-                                        _ => String::new(),
-                                    });
-
-                                let current_choice = magic_items
-                                    .iter()
-                                    .find(|choice| choice.name == current);
-                                let current_display = if current.is_empty() {
-                                    "- None -".to_string()
-                                } else if let Some(choice) = current_choice {
-                                    format!(
-                                        "{}{} ({})",
-                                        choice.title,
-                                        if choice.custom { " [custom]" } else { "" },
-                                        current
-                                    )
-                                } else {
-                                    format!("? {}", current)
-                                };
-
-                                // Button that opens the popup
-                                ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    if let Some(choice) = current_choice {
-                                        let _ = crate::tabs::icon_picker::icon_for_img(
-                                            ui,
-                                            app.item_atlas.as_ref(),
-                                            Some(&app.image_editor),
-                                            choice.img,
-                                            20.0,
-                                            false,
-                                        );
-                                    }
-                                    if ui.button(&current_display).clicked() {
-                                        app.magic_item_picker_open = true;
-                                        app.magic_item_search.clear();
-                                        app.magic_item_picker_focus = true;
-                                        app.magic_item_picker_target_slot_id = Some(field.id);
-                                    }
-                                    if !current.is_empty()
-                                        && ui
-                                            .button("Clear")
-                                            .on_hover_text("Remove the spell from this slot")
-                                            .clicked()
-                                    {
-                                        field.value = LootFieldValue::String(String::new());
-                                    }
-                                    if let Some(van) = &vanilla_val {
-                                        if van != &current && ui.button("Reset").clicked() {
-                                            field.value = LootFieldValue::String(van.clone());
-                                        }
-                                    }
-                                });
-
-                                // Magic damage/cost/cooldown overrides.
-                                let slot_id = field.id;
-                                let mut slot_override = app
-                                    .magic_slot_overrides
-                                    .get(&weapon_name)
-                                    .and_then(|m| m.get(&slot_id))
-                                    .cloned()
-                                    .unwrap_or_else(default_slot_override);
-
-                                let dmg_label = match slot_id {
-                                    14 => "Magic [X] Damage Multiplier:",
-                                    15 => "Magic [Y] Damage Multiplier:",
-                                    16 => "Magic [B] Damage Multiplier:",
-                                    _ => "Magic Damage Multiplier:",
-                                };
-
-                                let changed = slot_override.damage.abs() > 0.001;
-                                let label_rich = if changed {
-                                    egui::RichText::new(dmg_label).color(CHANGED_COLOR)
-                                } else {
-                                    egui::RichText::new(dmg_label)
-                                };
-
-                                ui.horizontal(|ui| {
-                                    ui.label(label_rich);
-                                    ui.add(
-                                        egui::DragValue::new(&mut slot_override.damage)
-                                            .speed(app.config.drag_value_sensitivity),
-                                    );
-                                    if changed && ui.button("Reset").clicked() {
-                                        slot_override.damage = 0.0;
-                                    }
-                                });
-
-                                // Cost (MP/Rage) and cooldown multipliers for the same slot.
-                                let slot_letter = match slot_id {
-                                    14 => "X",
-                                    15 => "Y",
-                                    16 => "B",
-                                    _ => "?",
-                                };
-                                magic_mul_row(
-                                    ui,
-                                    &format!("Magic [{}] Cost Multiplier:", slot_letter),
-                                    &mut slot_override.cost,
-                                    app.config.drag_value_sensitivity,
-                                );
-                                magic_mul_row(
-                                    ui,
-                                    &format!("Magic [{}] Cooldown Multiplier:", slot_letter),
-                                    &mut slot_override.cooldown,
-                                    app.config.drag_value_sensitivity,
-                                );
-
-                                // Write back only if non-default; otherwise remove any stale entry for this slot (and drop the whole weapon entry if it becomes empty).
-                                let is_default = slot_override.damage.abs() <= 0.0001
-                                    && (slot_override.cost - 1.0).abs() <= 0.0001
-                                    && (slot_override.cooldown - 1.0).abs() <= 0.0001;
-                                if is_default {
-                                    if let Some(map) =
-                                        app.magic_slot_overrides.get_mut(&weapon_name)
-                                    {
-                                        map.remove(&slot_id);
-                                        if map.is_empty() {
-                                            app.magic_slot_overrides.remove(&weapon_name);
-                                        }
-                                    }
-                                } else {
-                                    app.magic_slot_overrides
-                                        .entry(weapon_name.clone())
-                                        .or_default()
-                                        .insert(slot_id, slot_override);
+                            if let Some(van) = &vanilla_val {
+                                if van != &current && ui.button("Reset").clicked() {
+                                    field.value = LootFieldValue::String(van.clone());
                                 }
-                            } else {
-                                ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    match &mut field.value {
-                                        LootFieldValue::Float(v) => {
-                                            ui.add(
-                                                egui::DragValue::new(v)
-                                                    .speed(app.config.drag_value_sensitivity),
-                                            );
-                                        }
-                                        LootFieldValue::Int(v) => {
-                                            ui.add(egui::DragValue::new(v));
-                                        }
-                                        LootFieldValue::Bool(v) => {
-                                            ui.checkbox(v, "");
-                                        }
-                                        LootFieldValue::String(v) => {
-                                            ui.text_edit_singleline(v);
-                                        }
-                                    }
-                                    // Reset to vanilla
-                                    if let Some(vanilla_def) = &vanilla {
-                                        if let Some(vf) =
-                                            vanilla_def.fields.iter().find(|vf| vf.id == field.id)
-                                        {
-                                            if values_differ(&field.value, &vf.value)
-                                                && ui.button("Reset").clicked()
-                                            {
-                                                field.value = vf.value.clone();
-                                            }
-                                        }
-                                    }
-                                    if ui
-                                        .small_button("x")
-                                        .on_hover_text("Remove this field")
-                                        .clicked()
-                                    {
-                                        remove_field = Some(field_index);
-                                    }
-                                });
                             }
+                        });
+
+                        // Magic damage/cost/cooldown overrides.
+                        let slot_id = field.id;
+                        let mut slot_override = app
+                            .magic_slot_overrides
+                            .get(&weapon_name)
+                            .and_then(|m| m.get(&slot_id))
+                            .cloned()
+                            .unwrap_or_else(default_slot_override);
+
+                        let dmg_label = match slot_id {
+                            14 => "Magic [X] Damage Multiplier:",
+                            15 => "Magic [Y] Damage Multiplier:",
+                            16 => "Magic [B] Damage Multiplier:",
+                            _ => "Magic Damage Multiplier:",
+                        };
+
+                        let changed = slot_override.damage.abs() > 0.001;
+                        let label_rich = if changed {
+                            egui::RichText::new(dmg_label).color(CHANGED_COLOR)
+                        } else {
+                            egui::RichText::new(dmg_label)
+                        };
+
+                        ui.horizontal(|ui| {
+                            ui.label(label_rich);
+                            ui.add(
+                                egui::DragValue::new(&mut slot_override.damage)
+                                    .speed(app.config.drag_value_sensitivity),
+                            );
+                            if changed && ui.button("Reset").clicked() {
+                                slot_override.damage = 0.0;
+                            }
+                        });
+
+                        // Cost (MP/Rage) and cooldown multipliers for the same slot.
+                        let slot_letter = match slot_id {
+                            14 => "X",
+                            15 => "Y",
+                            16 => "B",
+                            _ => "?",
+                        };
+                        magic_mul_row(
+                            ui,
+                            &format!("Magic [{}] Cost Multiplier:", slot_letter),
+                            &mut slot_override.cost,
+                            app.config.drag_value_sensitivity,
+                        );
+                        magic_mul_row(
+                            ui,
+                            &format!("Magic [{}] Cooldown Multiplier:", slot_letter),
+                            &mut slot_override.cooldown,
+                            app.config.drag_value_sensitivity,
+                        );
+
+                        // Write back only if non-default; otherwise remove any stale entry for this slot (and drop the whole weapon entry if it becomes empty).
+                        let is_default = slot_override.damage.abs() <= 0.0001
+                            && (slot_override.cost - 1.0).abs() <= 0.0001
+                            && (slot_override.cooldown - 1.0).abs() <= 0.0001;
+                        if is_default {
+                            if let Some(map) =
+                                app.magic_slot_overrides.get_mut(&weapon_name)
+                            {
+                                map.remove(&slot_id);
+                                if map.is_empty() {
+                                    app.magic_slot_overrides.remove(&weapon_name);
+                                }
+                            }
+                        } else {
+                            app.magic_slot_overrides
+                                .entry(weapon_name.clone())
+                                .or_default()
+                                .insert(slot_id, slot_override);
+                        }
+                    }
+                });
+            }
+
+            let other_ids = field_ids(def, FieldGroup::Fields);
+            if !other_ids.is_empty() {
+                ui.separator();
+                egui::CollapsingHeader::new(format!("Fields ({})", other_ids.len()))
+                    .id_salt("item_fields")
+                    .show(ui, |ui| {
+                        let mut removed = None;
+                        for id in other_ids {
+                            ui.horizontal(|ui| {
+                                sas2_field_row(ui, def, vanilla.as_ref(), id, drag_speed);
+                                if ui
+                                    .small_button("x")
+                                    .on_hover_text("Remove this field")
+                                    .clicked()
+                                {
+                                    removed = Some(id);
+                                }
+                            });
+                        }
+                        if let Some(id) = removed {
+                            def.fields.retain(|field| field.id != id);
                         }
                     });
-
-                if let Some(i) = remove_field {
-                    if i < def.fields.len() {
-                        def.fields.remove(i);
-                    }
-                }
-            });
+            }
 
             ui.separator();
 
@@ -2067,50 +2091,35 @@ fn show_lootdef_editor(
                 }
             });
 
-            if def.type_ == 1 || def.type_ == 2 {
+            // Only consumables keep the materials of every level on the item itself.
+            if def.type_ == 3 && !field_ids(def, FieldGroup::Upgrade).is_empty() {
                 ui.separator();
                 ui.collapsing("Upgrade", |ui| {
+                    let labels = ["Material A", "Count A", "Material B", "Count B"];
                     for level in 0..8 {
-                        let material_a = 6 + level * 4;
-                        let material_b = 8 + level * 4;
-                        let count_a = 7 + level * 4;
-                        let count_b = 9 + level * 4;
                         ui.label(format!("Upgrade {level}"));
-                        sas2_field_row_labeled(
-                            ui,
-                            def,
-                            vanilla.as_ref(),
-                            material_a,
-                            "Material A",
-                            app.config.drag_value_sensitivity,
-                        );
-                        sas2_field_row_labeled(
-                            ui,
-                            def,
-                            vanilla.as_ref(),
-                            count_a,
-                            "Count A",
-                            app.config.drag_value_sensitivity,
-                        );
-                        sas2_field_row_labeled(
-                            ui,
-                            def,
-                            vanilla.as_ref(),
-                            material_b,
-                            "Material B",
-                            app.config.drag_value_sensitivity,
-                        );
-                        sas2_field_row_labeled(
-                            ui,
-                            def,
-                            vanilla.as_ref(),
-                            count_b,
-                            "Count B",
-                            app.config.drag_value_sensitivity,
-                        );
+                        for (id, label) in (6 + level * 4..).zip(labels) {
+                            sas2_field_row_labeled(
+                                ui,
+                                def,
+                                vanilla.as_ref(),
+                                id,
+                                label,
+                                drag_speed,
+                            );
+                        }
                         ui.separator();
                     }
                 });
+            } else {
+                show_field_group(
+                    ui,
+                    "Upgrade",
+                    FieldGroup::Upgrade,
+                    def,
+                    vanilla.as_ref(),
+                    drag_speed,
+                );
             }
 
             if def.name != selected_name {
@@ -4172,6 +4181,131 @@ pub mod sas1 {
                 _ => "",
             },
             _ => "",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Names of the fields of one group, by id.
+    fn names(type_: i32, group: FieldGroup) -> Vec<&'static str> {
+        (0..64)
+            .filter(|id| field_group(type_, *id) == group)
+            .map(|id| loot_names::get_field_name(type_, id))
+            .collect()
+    }
+
+    #[test]
+    fn fields_are_in_the_dropdown_their_name_belongs_to() {
+        use FieldGroup::*;
+        let crafting = [
+            "Crafting Loot 1",
+            "- Loot 1 Count",
+            "Crafting Loot 2",
+            "- Loot 2 Count",
+            "Crafting Loot 3",
+            "- Loot 3 Count",
+        ];
+        for type_ in [0, 1, 2, 6] {
+            assert_eq!(names(type_, CraftingLoot), crafting, "type {type_}");
+        }
+        assert_eq!(
+            names(0, Stats),
+            [
+                "Phys Def",
+                "Fire Def",
+                "Cold Def",
+                "Poison Def",
+                "Light Def",
+                "Dark Def",
+                "Poise",
+                "Class Level",
+                "Heavy",
+            ]
+        );
+        assert_eq!(
+            names(1, Stats),
+            [
+                "Phys Atk",
+                "Elem Percent",
+                "Str Scale",
+                "Dex Scale",
+                "Arcana Scale",
+                "Luck Scale",
+                "Conv Scale",
+                "Class Level",
+                "BlockDam(50-100)",
+                "BlockStm(0-50)",
+            ]
+        );
+        assert_eq!(
+            names(2, Stats),
+            [
+                "Phys Atk",
+                "Elem Percent",
+                "Str Scale",
+                "Dex Scale",
+                "Arcana Scale",
+                "Luck Scale",
+                "Conv Scale",
+                "Class Level",
+            ]
+        );
+        assert_eq!(names(0, Weight), ["Weight"]);
+        assert_eq!(names(0, Upgrade), ["Base Upgrade"]);
+        assert_eq!(names(1, Upgrade), ["Upgrade Scale", "Base Upgrade"]);
+        assert_eq!(names(2, Upgrade), ["Upgrade Scale", "Base Upgrade"]);
+        assert_eq!(
+            names(1, Magic),
+            ["Magic [X]", "Magic [Y]", "Magic [B]", "Dark Glyphs"]
+        );
+    }
+
+    #[test]
+    fn only_fields_the_game_never_reads_are_hidden() {
+        use FieldGroup::Unused;
+        assert_eq!(names(0, Unused), ["Upgrade Scale"]);
+        assert_eq!(
+            names(1, Unused),
+            [
+                "Req Str",
+                "Req Dex",
+                "Req Arcana",
+                "Req Luck",
+                "Req Conv",
+                "Magic 1 Class",
+                "Magic 2 Class",
+                "Magic 3 Class",
+                "Magic 1 Cost",
+                "Magic 2 Cost",
+                "Magic 3 Cost",
+                "Magic 1 Cooldown",
+                "Magic 2 Cooldown",
+                "Magic 3 Cooldown",
+            ]
+        );
+        assert_eq!(
+            names(2, Unused),
+            ["Req Str", "Req Dex", "Req Arcana", "Req Luck", "Req Conv"]
+        );
+        for type_ in 3..=8 {
+            assert!(names(type_, Unused).is_empty(), "type {type_}");
+        }
+    }
+
+    #[test]
+    fn a_field_without_a_dropdown_is_still_listed() {
+        for type_ in 0..=8 {
+            assert_eq!(field_group(type_, 63), FieldGroup::Fields, "type {type_}");
+        }
+        for type_ in [0, 1, 2, 6] {
+            let listed = names(type_, FieldGroup::Fields);
+            assert!(
+                listed.iter().all(|name| *name == "Unknown Field"),
+                "type {type_}: {listed:?}"
+            );
         }
     }
 }

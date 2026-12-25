@@ -52,6 +52,11 @@ impl Screen {
         output.textures_delta.clear();
     }
 
+    /// Every text drawn by the last frame with its center.
+    pub fn texts(&self) -> &[(String, Pos2)] {
+        &self.texts
+    }
+
     /// Center of the last drawn text that reads exactly `label`.
     pub fn text(&self, label: &str) -> Option<Pos2> {
         self.texts.iter().rev().find(|(text, _)| text == label).map(|(_, pos)| *pos)

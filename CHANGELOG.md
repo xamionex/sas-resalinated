@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.1
+- Salt and Sacrifice: Weapons show their magic in the Items tab again
+- Salt and Sacrifice: Item fields are split into Stats, Crafting Loot, Magic and Upgrade
+- Salt and Sacrifice: Fix the Upgrade list of weapons and ranged items. Since 1.2.3 it changed other values like scaling, magic and crafting loot, so check the items you edited there
+
 ## 2.7.0
 - GitHub version: There is a separate version for Nexus Mods now, which never goes online
 - GitHub version: Install updates automatically, if you allow it
