@@ -1,5 +1,5 @@
 internal static class PluginInfo {
 public const string PluginGuid = "amione.SaS2Resalter";
 public const string PluginName = "SaS2Resalter";
-public const string PluginVersion = "2.6.0";
+public const string PluginVersion = "2.7.0";
 }
