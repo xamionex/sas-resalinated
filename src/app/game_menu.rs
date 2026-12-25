@@ -127,11 +127,11 @@ impl ResalinatedApp {
         config.save(self.edition);
         let error = self.error_message.take();
         let import = self.pending_import.take();
-        let updates = std::mem::take(&mut self.updates);
         let edition = edition_for(game);
-        *self = Self::with_config(config, edition);
+        // GitHub is only asked once per start, so the answer is kept.
+        let old = std::mem::replace(self, Self::with_config(config, edition));
+        self.updates = old.updates;
         self.pending_import = import;
-        self.updates = updates;
         if self.error_message.is_none() {
             self.error_message = error;
         }

@@ -21,6 +21,7 @@ The loader mods, SaS1Resalter and SaS2Resalter, are inside the editor.
 
 The editor can also check for a newer version and show a button to get it. It asks you first, and then
 makes 1 call to GitHub at every start. To change your answer, use Settings -> Configure -> General.
+After an update it shows what changed, and the Changelog button at the top shows it again.
 
 A newly enabled preset goes to the top of the list. When two presets change the same thing, the
 lower one wins.
@@ -182,6 +183,8 @@ On Wayland, turn on "Force XWayland on Wayland" in Settings if the window positi
 
 `./local_build.sh` builds with the `sas-parser` folder next to this repo instead of the one on
 GitHub. Arguments go to cargo, for example `./local_build.sh test`.
+
+Add the changes of a new version to the top of `CHANGELOG.md`. The popup, the GitHub release and the Nexus changelog all use it, and the build fails without an entry.
 
 ### Mods
 

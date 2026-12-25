@@ -157,6 +157,10 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub check_updates: Option<bool>,
 
+    /// The version whose changelog the user has seen. "0" for users who come from a version without a changelog.
+    #[serde(default)]
+    pub last_version: Option<String>,
+
     /// Maximum number of undo steps kept by the script editor.
     #[serde(default = "default_spell_editor_history_limit")]
     pub spell_editor_history_limit: usize,
@@ -203,6 +207,7 @@ impl Default for ResalinatedConfig {
             pick_game_on_startup: false,
             startup_game: None,
             check_updates: None,
+            last_version: None,
             spell_editor_history_limit: default_spell_editor_history_limit(),
         }
     }
@@ -278,7 +283,14 @@ impl ResalinatedConfig {
 
     pub fn load(edition: Edition) -> Self {
         let root = Self::root_dir();
-        let cfg = Self::load_from_root(&root);
+        let config_root = root.parent().unwrap_or_else(|| Path::new("."));
+        let used_before = Self::config_path().is_file()
+            || legacy_config_sources(config_root).iter().any(|(path, _)| path.is_file());
+        let mut cfg = Self::load_from_root(&root);
+        if cfg.last_version.is_none() {
+            let version = if used_before { "0" } else { env!("CARGO_PKG_VERSION") };
+            cfg.last_version = Some(version.to_string());
+        }
         cfg.save(edition);
         Self::cleanup_legacy_configs(&root);
         cfg

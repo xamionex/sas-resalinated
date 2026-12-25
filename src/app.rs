@@ -27,7 +27,6 @@ use std::path::{Path, PathBuf};
 mod game_menu;
 mod mod_status;
 mod settings;
-mod updates;
 pub use game_menu::{edition_for, window_title};
 pub use settings::SettingsTab;
 
@@ -231,7 +230,7 @@ pub struct ResalinatedApp {
     pub error_message: Option<String>,
     /// What was installed or updated, shown until dismissed.
     pub mod_notes: Vec<String>,
-    updates: updates::Updates,
+    updates: sas_ui::Updates,
     /// Last look at the loader mod of the open game.
     mod_check: Option<(std::time::Instant, crate::mods::ModState)>,
     pub confirm_overwrite_folder: Option<String>,
@@ -418,6 +417,7 @@ impl ResalinatedApp {
         // preset saved from the Preset Info tab can never land in the other game's store.
         let mut preset_manager = PresetManager::new();
         preset_manager.set_game_paths(default_game);
+        let updates = sas_ui::Updates::new(crate::update::APP, config.last_version.as_deref());
         let mut app = Self {
             edition,
             active_game: Some(default_game),
@@ -479,7 +479,7 @@ impl ResalinatedApp {
             error_message: None,
             mod_notes: Vec::new(),
             mod_check: None,
-            updates: Default::default(),
+            updates,
             confirm_overwrite_folder: None,
             pending_sas1_classic: None,
             pending_preset_tab: None,
@@ -4565,7 +4565,15 @@ impl eframe::App for ResalinatedApp {
         }
 
         self.show_game_dialogs(ui.ctx());
-        self.check_for_updates(ui.ctx());
+        let busy = self.startup_picker.is_some() || self.pending_game_switch.is_some();
+        if self.updates.show(
+            ui.ctx(),
+            &mut self.config.check_updates,
+            &mut self.config.last_version,
+            busy,
+        ) {
+            self.config.save(self.edition);
+        }
         let ctx = ui.ctx();
         self.update_runtime(ctx);
         self.update_window_state(ctx);
@@ -4610,7 +4618,7 @@ impl eframe::App for ResalinatedApp {
                     }
                 });
                 ui.menu_button("Game Paths", |ui| self.game_paths_menu(ui));
-                self.update_button(ui);
+                self.updates.buttons(ui);
             });
 
             self.show_settings_window(ui.ctx());

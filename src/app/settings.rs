@@ -106,7 +106,9 @@ impl ResalinatedApp {
         }
 
         ui.separator();
-        self.update_setting(ui);
+        ui.heading("Updates");
+        let changed = sas_ui::Updates::checkbox(ui, &mut self.config.check_updates);
+        self.save_settings_if(changed);
 
         ui.separator();
         ui.heading("Salt and Sanctuary Mode");
