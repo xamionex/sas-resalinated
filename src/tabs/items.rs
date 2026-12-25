@@ -267,7 +267,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
 
                 // Mass-edit fields shared by all selected items.
-                // Only field ids present in every selected item are shown, so nothing misleading appears.
                 let shared_fields: Vec<(i32, String)> = {
                     let defs: Vec<&LootDef> = multi
                         .iter()
@@ -277,27 +276,15 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                                 .and_then(|c| c.loot_defs.get(idx))
                         })
                         .collect();
-                    if defs.is_empty() {
-                        Vec::new()
-                    } else {
-                        let first = &defs[0];
-                        first
-                            .fields
-                            .iter()
-                            .filter(|f| {
-                                defs.iter().all(|d| {
-                                    d.fields.iter().any(|df| df.id == f.id)
-                                        && field_group(d.type_, f.id) != FieldGroup::Unused
-                                })
-                            })
-                            .map(|f| {
-                                (
-                                    f.id,
-                                    loot_names::get_field_name(first.type_, f.id).to_string(),
-                                )
-                            })
-                            .collect()
-                    }
+                    shared_field_ids(&defs)
+                        .into_iter()
+                        .map(|id| {
+                            (
+                                id,
+                                loot_names::get_field_name(defs[0].type_, id).to_string(),
+                            )
+                        })
+                        .collect()
                 };
                 if !shared_fields.is_empty() {
                     ui.separator();
@@ -1212,6 +1199,34 @@ fn field_ids(def: &LootDef, group: FieldGroup) -> Vec<i32> {
         .iter()
         .map(|field| field.id)
         .filter(|id| field_group(def.type_, *id) == group)
+        .collect()
+}
+
+/// Ids of the fields that can be edited for all of `defs` at once.
+/// Only items of one type share fields, because the same id is something else in another type.
+/// The kind of value has to match too. An item can keep the fields of its old type, and a wrong kind of value makes the saved file unreadable.
+fn shared_field_ids(defs: &[&LootDef]) -> Vec<i32> {
+    let Some((first, others)) = defs.split_first() else {
+        return Vec::new();
+    };
+    if others.iter().any(|def| def.type_ != first.type_) {
+        return Vec::new();
+    }
+    first
+        .fields
+        .iter()
+        .filter(|field| field_group(first.type_, field.id) != FieldGroup::Unused)
+        .filter(|field| {
+            others.iter().all(|def| {
+                def.fields
+                    .iter()
+                    .find(|other| other.id == field.id)
+                    .is_some_and(|other| {
+                        std::mem::discriminant(&other.value) == std::mem::discriminant(&field.value)
+                    })
+            })
+        })
+        .map(|field| field.id)
         .collect()
 }
 
@@ -4293,6 +4308,53 @@ mod tests {
         for type_ in 3..=8 {
             assert!(names(type_, Unused).is_empty(), "type {type_}");
         }
+    }
+
+    /// An item with only these fields.
+    fn item(type_: i32, fields: Vec<(i32, LootFieldValue)>) -> LootDef {
+        LootDef {
+            id: 0,
+            name: String::new(),
+            title: Vec::new(),
+            description: Vec::new(),
+            type_,
+            sub_type: 0,
+            cost: 0.0,
+            img: 0,
+            alt_img: 0,
+            texture: String::new(),
+            fields: fields
+                .into_iter()
+                .map(|(id, value)| LootField {
+                    id,
+                    data_type: 0,
+                    value,
+                })
+                .collect(),
+            flags: Vec::new(),
+            token_loot: String::new(),
+            token_cost: 0,
+        }
+    }
+
+    #[test]
+    fn items_share_fields_of_the_same_type_and_kind_of_value() {
+        let number = || LootFieldValue::Float(1.0);
+        let text = || LootFieldValue::String("iron".into());
+        let armor = item(0, vec![(0, number()), (2, number())]);
+        let weapon = item(1, vec![(0, number()), (2, text()), (17, number())]);
+        assert_eq!(shared_field_ids(&[&weapon, &weapon]), [0, 2]);
+        assert!(shared_field_ids(&[&armor, &weapon]).is_empty());
+        assert!(shared_field_ids(&[&weapon, &weapon, &armor]).is_empty());
+        assert!(shared_field_ids(&[]).is_empty());
+
+        // This armor became a weapon, but kept its fields because auto-fill is off.
+        let converted = LootDef { type_: 1, ..armor };
+        assert_eq!(shared_field_ids(&[&converted, &weapon]), [0]);
+        assert_eq!(shared_field_ids(&[&weapon, &converted]), [0]);
+        // A field that one of them does not have is not shared either.
+        let empty = item(1, Vec::new());
+        assert!(shared_field_ids(&[&weapon, &empty]).is_empty());
     }
 
     #[test]

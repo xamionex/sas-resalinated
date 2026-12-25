@@ -276,6 +276,34 @@ fn removing_a_field_keeps_the_dropdown_open() {
 }
 
 #[test]
+fn selected_items_of_different_types_have_no_shared_fields() {
+    let mut app = app(vec![item("armor", 0), item("sword", 1)]);
+    app.selected_item_idxs = [0, 1].into();
+    let screen = screen(&mut app);
+    assert!(screen.text("2 items selected").is_some());
+    assert!(screen.text("Cost:").is_some(), "what every item has can still be edited");
+    assert!(screen.text("Shared Fields").is_none());
+}
+
+#[test]
+fn a_shared_field_changes_every_selected_item_and_can_be_saved() {
+    let mut app = app(vec![item("sword", 1), item("axe", 1), item("spear", 1)]);
+    app.selected_item_idxs = [0, 1].into();
+    let mut screen = screen(&mut app);
+    let row = screen.text("loot_2").expect("Crafting Loot 1");
+    screen.click(row, &mut app, &run);
+    screen.frame(vec![egui::Event::Text("x".into())], &mut app, &run);
+
+    let bytes = app.working_catalog.as_ref().unwrap().to_bytes().unwrap();
+    let saved = LootCatalog::load_from_bytes(&bytes).unwrap();
+    let vanilla = app.vanilla_catalog.as_ref().unwrap();
+    let edits = |index: usize| changed(&saved.loot_defs[index].fields, &vanilla.loot_defs[index].fields);
+    assert_eq!([edits(0), edits(1), edits(2)], [vec![2], vec![2], vec![]], "only the selected items change");
+    let differences = changed(&saved.loot_defs[0].fields, &saved.loot_defs[1].fields);
+    assert!(differences.is_empty(), "both have the same new value");
+}
+
+#[test]
 fn several_selected_weapons_share_only_fields_that_do_something() {
     let mut app = app(vec![item("sword", 1), item("axe", 1)]);
     app.selected_item_idxs = [0, 1].into();
