@@ -157,6 +157,10 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub check_updates: Option<bool>,
 
+    /// Whether to install a newer version without asking again. None until the user has answered.
+    #[serde(default)]
+    pub install_updates: Option<bool>,
+
     /// The version whose changelog the user has seen. "0" for users who come from a version without a changelog.
     #[serde(default)]
     pub last_version: Option<String>,
@@ -207,6 +211,7 @@ impl Default for ResalinatedConfig {
             pick_game_on_startup: false,
             startup_game: None,
             check_updates: None,
+            install_updates: None,
             last_version: None,
             spell_editor_history_limit: default_spell_editor_history_limit(),
         }

@@ -1,14 +1,18 @@
 # Changelog
 
+## 2.7.0
+- GitHub version: There is a separate version for Nexus Mods now, which never goes online
+- GitHub version: Install updates automatically, if you allow it
+
 ## 2.6.0
 - Show what changed after an update, and add a Changelog button at the top
-- Show what a new version changes when you hover its button
+- GitHub version: Show what a new version changes when you hover its button
 
 ## 2.5.1
 - Fix maps not loading on the latest Windows version of Salt and Sanctuary
 
 ## 2.5.0
-- Check for a newer version on start, if you allow it
+- GitHub version: Check for a newer version on start, if you allow it
 
 ## 2.4.0
 - One program for both games, you can switch in the Game Paths menu

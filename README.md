@@ -19,8 +19,9 @@ The loader mods, SaS1Resalter and SaS2Resalter, are inside the editor.
 5. In Manager, enable the preset and click Apply Now.
 6. Start the game, or return to the main menu if it's already running.
 
-The editor can also check for a newer version and show a button to get it. It asks you first, and then
-makes 1 call to GitHub at every start. To change your answer, use Settings -> Configure -> General.
+The version from GitHub can also check for a newer version, which makes 1 call to GitHub at every start,
+and install it by itself. It asks you first. To change your answers, use Settings -> Configure -> General.
+The version on Nexus Mods never goes online.
 After an update it shows what changed, and the Changelog button at the top shows it again.
 
 A newly enabled preset goes to the top of the list. When two presets change the same thing, the
@@ -179,12 +180,14 @@ On Wayland, turn on "Force XWayland on Wayland" in Settings if the window positi
 
     cargo build --release
 
-`./build_and_zip.sh` makes the Linux and Windows release zips in `out/`.
+`./build_and_zip.sh` makes the Linux and Windows release zips in `out/`, and `./build_and_zip.sh nexus` the ones for
+Nexus Mods. Those are built with `--no-default-features`, which leaves out everything about updates.
 
 `./local_build.sh` builds with the `sas-parser` folder next to this repo instead of the one on
 GitHub. Arguments go to cargo, for example `./local_build.sh test`.
 
 Add the changes of a new version to the top of `CHANGELOG.md`. The popup, the GitHub release and the Nexus changelog all use it, and the build fails without an entry.
+Start a line with `GitHub version: ` to leave it out of the Nexus version and the Nexus changelog.
 
 ### Mods
 

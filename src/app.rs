@@ -4568,8 +4568,11 @@ impl eframe::App for ResalinatedApp {
         let busy = self.startup_picker.is_some() || self.pending_game_switch.is_some();
         if self.updates.show(
             ui.ctx(),
-            &mut self.config.check_updates,
-            &mut self.config.last_version,
+            sas_ui::UpdateSettings {
+                check: &mut self.config.check_updates,
+                install: &mut self.config.install_updates,
+                last_version: &mut self.config.last_version,
+            },
             busy,
         ) {
             self.config.save(self.edition);

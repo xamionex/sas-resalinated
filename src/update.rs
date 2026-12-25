@@ -5,6 +5,7 @@ use sas_ui::AppInfo;
 pub const APP: AppInfo = AppInfo {
     name: "Resalinated",
     repo: "xamionex/sas-resalinated",
+    binary: "resalinated",
     version: env!("CARGO_PKG_VERSION"),
     changelog: include_str!("../CHANGELOG.md"),
     setting_hint: Some("You can change this in Settings -> Configure."),
