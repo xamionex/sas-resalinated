@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0
+- Add Style to the Settings menu, which changes how items and monsters look. Pick from five types: Classic, Cards, Icons, Slots and List
+- Styles can be changed further with your own rows, names, frames and sizes, and monsters can have a style of their own
+- The sizes for icons and names are in the Style window now. Yours are kept
+- Salt and Sacrifice: The Pierce tab counts the last clicked entry only once
+
 ## 2.7.1
 - Salt and Sacrifice: Weapons show their magic in the Items tab again
 - Salt and Sacrifice: Item fields are split into Stats, Crafting Loot, Magic and Upgrade
