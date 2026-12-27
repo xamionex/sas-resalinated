@@ -279,7 +279,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let player_selected: Vec<String> = app
         .projectile_selected_multi
         .iter()
-        .chain(app.projectile_selected_single.iter())
+        // The last clicked entry is usually in both.
+        .chain(app.projectile_selected_single.iter().filter(|i| !app.projectile_selected_multi.contains(i)))
         .filter(|i| **i < player_keys.len())
         .filter_map(|i| player_keys.get(*i).cloned())
         .collect();
@@ -321,7 +322,8 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let monster_selected: Vec<String> = app
         .projectile_selected_multi
         .iter()
-        .chain(app.projectile_selected_single.iter())
+        // The last clicked entry is usually in both.
+        .chain(app.projectile_selected_single.iter().filter(|i| !app.projectile_selected_multi.contains(i)))
         .filter(|i| **i >= player_count)
         .filter_map(|i| monster_keys.get(*i - player_count).cloned())
         .collect();
