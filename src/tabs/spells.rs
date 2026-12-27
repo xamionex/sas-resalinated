@@ -332,7 +332,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                             editor,
                             row.img,
                             20.0,
-                            false,
                         );
                         if ui.selectable_label(selected, label).clicked() {
                             app.spells_ui.selected = Some(row.name.clone());
@@ -877,7 +876,7 @@ fn show_spell_icon_section(
                 ),
                 _ => (app.item_atlas.as_ref(), Some(&app.image_editor)),
             };
-            crate::tabs::icon_picker::icon_for_img(ui, atlas, editor, img, 64.0, false)
+            crate::tabs::icon_picker::icon_for_img(ui, atlas, editor, img, 64.0)
         };
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1010,6 +1009,7 @@ fn show_spell_icon_picker(app: &mut ResalinatedApp, ctx: &egui::Context, game: G
                 Some(&app.sas1.image_editor),
                 &game_groups,
                 current_img,
+                &app.config.style.items,
             )
         }
         _ => {
@@ -1033,6 +1033,7 @@ fn show_spell_icon_picker(app: &mut ResalinatedApp, ctx: &egui::Context, game: G
                 Some(&app.image_editor),
                 &game_groups,
                 current_img,
+                &app.config.style.items,
             )
         }
     };
@@ -1141,7 +1142,6 @@ fn show_weapon_slots_section(app: &mut ResalinatedApp, ui: &mut Ui, spell_name: 
                             Some(&app.image_editor),
                             row.img,
                             24.0,
-                            false,
                         );
                         ui.vertical(|ui| {
                             ui.label(&row.title);

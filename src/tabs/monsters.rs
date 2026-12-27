@@ -2,12 +2,14 @@ use crate::app::ResalinatedApp;
 use crate::atlas::HitboxPreview;
 use crate::tabs::hitbox::{Hitbox, HitboxEditor};
 use crate::tabs::icon_picker;
+use crate::tabs::items::DISABLED_NOTE;
 use crate::tabs::picker::ChoiceEntry;
 use crate::tabs::utils::{CHANGED_COLOR, field_row};
 use eframe::egui;
 use egui::Ui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef, MonsterFieldValue};
 use sas_parser::monster_names;
+use sas_ui::tiles::{Tile, TileEntry, TileGrid, TileGroup, TileSelection};
 use std::collections::{BTreeMap, HashMap};
 
 const TAG_SAS1_MONSTER_TYPE: &str = "monster_sas1_type";
@@ -462,6 +464,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 Some(&app.image_editor),
                 &game_groups,
                 current_img,
+                &app.config.style.items,
             ) {
                 if let Some(def) = app
                     .working_monster_catalog
@@ -687,105 +690,33 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 ui.separator();
 
                 let needle = app.drop_item_picker_search.to_lowercase();
-                let loot = app.working_catalog.as_ref();
-                let mut grouped: std::collections::BTreeMap<
-                    String,
-                    Vec<&sas_parser::loot_catalog::LootDef>,
-                > = std::collections::BTreeMap::new();
-                if let Some(cat) = loot {
-                    for d in &cat.loot_defs {
-                        if app.drop_item_picker_materials_only && d.type_ != 4 {
-                            continue;
-                        }
-                        let display = d
-                            .title
-                            .first()
-                            .filter(|t| !t.is_empty())
-                            .cloned()
-                            .unwrap_or_else(|| d.name.clone());
-                        if !needle.is_empty()
-                            && !d.name.to_lowercase().contains(&needle)
-                            && !display.to_lowercase().contains(&needle)
-                        {
-                            continue;
-                        }
-                        let cat_name = format!(
-                            "{} - {}",
-                            sas_parser::loot_names::get_type_name(d.type_),
-                            sas_parser::loot_names::get_subtype_name(d.type_, d.sub_type)
-                        );
-                        grouped.entry(cat_name).or_default().push(d);
+                let loot_defs = app.working_catalog.as_ref().map(|catalog| catalog.loot_defs.as_slice()).unwrap_or_default();
+                let mut grouped: std::collections::BTreeMap<String, Vec<TileEntry>> = std::collections::BTreeMap::new();
+                for (index, d) in loot_defs.iter().enumerate() {
+                    if app.drop_item_picker_materials_only && d.type_ != 4 {
+                        continue;
                     }
+                    let display = d.title.first().filter(|t| !t.is_empty()).unwrap_or(&d.name);
+                    if !needle.is_empty()
+                        && !d.name.to_lowercase().contains(&needle)
+                        && !display.to_lowercase().contains(&needle)
+                    {
+                        continue;
+                    }
+                    let cat_name = format!(
+                        "{} - {}",
+                        sas_parser::loot_names::get_type_name(d.type_),
+                        sas_parser::loot_names::get_subtype_name(d.type_, d.sub_type)
+                    );
+                    grouped.entry(cat_name).or_default().push(TileEntry::new(index, display));
                 }
-
-                egui::ScrollArea::both()
-                    .auto_shrink([false; 2])
-                    .show_viewport(ui, |ui, viewport| {
-                        // Only items whose x-range intersects the visible viewport are laid out each frame.
-                        // Culled items still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                        let icon_size = app.config.item_icon_size;
-                        let font_size = app.config.grid_font_size;
-                        let label_h =
-                            ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(font_size)));
-                        let spacing_y = ui.spacing().item_spacing.y;
-                        let pad_x = 2.0 * ui.spacing().button_padding.x;
-                        let pad_y = 2.0 * ui.spacing().button_padding.y;
-                        let overscan = 3.0 * (icon_size + pad_x);
-                        let vp_min = viewport.min.x - overscan;
-                        let vp_max = viewport.max.x + overscan;
-
-                        for (cat_name, entries) in grouped {
-                            ui.style_mut().interaction.selectable_labels = false;
-                            ui.label(
-                                egui::RichText::new(&cat_name)
-                                    .strong()
-                                    .size(app.config.category_font_size),
-                            );
-                            egui::Grid::new(("drop_pick_grid", cat_name))
-                                .spacing([8.0, 8.0])
-                                .show(ui, |ui| {
-                                    let mut x = 0.0f32;
-                                    for d in entries {
-                                        let display = d
-                                            .title
-                                            .first()
-                                            .filter(|t| !t.is_empty())
-                                            .cloned()
-                                            .unwrap_or_else(|| d.name.clone());
-                                        let word_count = display.split_whitespace().count();
-                                        // Every tile draws a button-sized frame, including the no-icon placeholder.
-                                        let item_w = icon_size + pad_x;
-                                        let item_h = icon_size
-                                            + pad_y
-                                            + word_count as f32 * (label_h + spacing_y);
-                                        let start = x;
-                                        let end = x + item_w;
-                                        x = end + 8.0;
-                                        if end < vp_min || start > vp_max {
-                                            ui.allocate_space(egui::vec2(item_w, item_h));
-                                            continue;
-                                        }
-
-                                        ui.vertical(|ui| {
-                                            let response = crate::tabs::items::draw_image_button(
-                                                ui,
-                                                app.item_atlas.as_ref(),
-                                                Some(d),
-                                                icon_size,
-                                                &app.image_editor,
-                                            );
-                                            if response.clicked() {
-                                                chosen = Some(d.name.clone());
-                                            }
-                                            crate::tabs::items::add_item_label(
-                                                ui, &display, font_size, false,
-                                            );
-                                        });
-                                    }
-                                });
-                            ui.add_space(8.0);
-                        }
-                    });
+                let groups: Vec<TileGroup> =
+                    grouped.into_iter().map(|(title, entries)| TileGroup::new(title, entries)).collect();
+                let picked = TileGrid::new(&app.config.style.items).pick(ui, &groups, None, |entry| {
+                    let def = &loot_defs[entry.id];
+                    Tile::new(crate::tabs::items::item_picture(app.item_atlas.as_ref(), def, &app.image_editor))
+                });
+                chosen = picked.map(|index| loot_defs[index].name.clone());
             });
 
         if let Some(name) = chosen {
@@ -1023,24 +954,20 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         let mut categories: Vec<_> = grouped.keys().cloned().collect();
         categories.sort();
 
-        let groups: Vec<crate::tabs::monster_grid::TileGroup> = categories
+        let groups: Vec<TileGroup> = categories
             .into_iter()
             .map(|title| {
-                let entries = grouped[&title]
-                    .iter()
-                    .map(|(idx, def)| crate::tabs::monster_grid::TileEntry {
-                        id: *idx,
-                        display_name: def
-                            .titles
-                            .get(app.monster_language)
-                            .filter(|t| !t.is_empty())
-                            .or_else(|| def.titles.first().filter(|t| !t.is_empty()))
-                            .cloned()
-                            .unwrap_or_else(|| def.name.clone()),
-                        extra_lines: if app.monster_disabled.contains(&def.name) { 1 } else { 0 },
-                    })
-                    .collect();
-                crate::tabs::monster_grid::TileGroup { title, entries, ..Default::default() }
+                let entries = grouped[&title].iter().map(|(idx, def)| {
+                    let name = def
+                        .titles
+                        .get(app.monster_language)
+                        .filter(|t| !t.is_empty())
+                        .or_else(|| def.titles.first().filter(|t| !t.is_empty()))
+                        .unwrap_or(&def.name);
+                    let note = app.monster_disabled.contains(&def.name).then_some(DISABLED_NOTE);
+                    TileEntry::new(*idx, name).note(note)
+                });
+                TileGroup::new(title.as_str(), entries.collect())
             })
             .collect();
         // Look up what each tile draws by monster index.
@@ -1051,45 +978,19 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             .collect();
 
         let mut gsel = std::mem::take(&mut app.monsters_grid_sel);
-        let (icon_size, font_size, category_font_size) = (
-            app.config.item_icon_size,
-            app.config.grid_font_size,
-            app.config.category_font_size,
-        );
-        crate::tabs::monster_grid::tile_grid(
-            ui,
-            icon_size,
-            font_size,
-            category_font_size,
-            &groups,
-            true,
-            crate::tabs::monster_grid::TileSelection {
-                gsel: &mut gsel,
-                selected: &mut app.selected_monster_idx,
-                selected_many: &mut app.selected_monster_idxs,
-            },
-            &mut |ui, entry, metrics, is_sel| {
-                let def = defs[&entry.id];
-                let tex = if def.texture.is_empty() {
-                    None
-                } else {
-                    app.monster_texture_cache
-                        .get_or_assemble(ui.ctx(), &def.def, &def.texture)
-                };
-                let note = (entry.extra_lines > 0)
-                    .then(|| ("(disabled)", egui::Color32::from_rgb(220, 120, 120)));
-                let modified = sas2_monster_modified(app.vanilla_monster_catalog.as_ref(), def);
-                crate::tabs::monster_grid::monster_tile_styled(
-                    ui,
-                    tex.as_ref(),
-                    &entry.display_name,
-                    metrics,
-                    is_sel,
-                    note,
-                    modified,
-                )
-            },
-        );
+        let selection = TileSelection {
+            gsel: &mut gsel,
+            selected: &mut app.selected_monster_idx,
+            selected_many: &mut app.selected_monster_idxs,
+        };
+        let ctx = ui.ctx().clone();
+        TileGrid::new(app.config.style.monsters()).show(ui, &groups, selection, |entry| {
+            let def = defs[&entry.id];
+            Tile {
+                modified: sas2_monster_modified(app.vanilla_monster_catalog.as_ref(), def),
+                ..app.monster_texture_cache.tile(&ctx, &def.def, &def.texture)
+            }
+        });
         app.monsters_grid_sel = gsel;
     });
 
@@ -2731,43 +2632,13 @@ fn set_hitbox(def: &mut MonsterDef, hitbox: Hitbox) {
 pub mod sas1 {
     use crate::config::ResalinatedConfig;
     use crate::sas1_resalinated::Sas1State;
-    use crate::tabs::monster_grid::{
-        TileEntry, TileGroup, TileSelection, monster_tile_styled, tile_grid,
-    };
     use super::{TAG_SAS1_MONSTER_TYPE, sas1_monster_type_entries};
     use crate::tabs::hitbox::Hitbox;
     use eframe::egui;
     use egui::{Ui, vec2};
     use sas_parser::sas1::catalog::MonsterDef;
+    use sas_ui::tiles::{Picture, Tile, TileEntry, TileGrid, TileGroup, TileSelection, picture_button};
     use std::collections::HashMap;
-
-    fn monster_item_icon(
-        ui: &mut Ui,
-        def: &sas_parser::sas1::catalog::LootDef,
-        atlas: Option<&crate::atlas::ItemAtlas>,
-        editor: &crate::image_editor::ImageEditor,
-        size: f32,
-    ) -> egui::Response {
-        let capacity = editor.capacity as i32;
-        if capacity > 0 && def.img >= capacity {
-            let local = def.img - capacity;
-            if let Some((_, handle)) = editor.icons.iter().find(|(index, _)| *index == local) {
-                return ui.add(egui::Button::image(
-                    egui::Image::from_texture(handle).fit_to_exact_size(egui::vec2(size, size)),
-                ));
-            }
-        }
-        if let Some(atlas) = atlas
-            && let Some(uv) = atlas.icon_uv_for_img(def.img)
-        {
-            return ui.add(egui::Button::image(
-                egui::Image::from_texture(&atlas.texture)
-                    .fit_to_exact_size(egui::vec2(size, size))
-                    .uv(uv),
-            ));
-        }
-        crate::tabs::monster_grid::placeholder_tile(ui, size)
-    }
 
     const HAIR_NAMES: [&str; 25] = [
         "Bald",
@@ -3182,25 +3053,14 @@ pub mod sas1 {
                         .or_else(|| monster.title.first().filter(|title| !title.is_empty()))
                         .cloned()
                         .unwrap_or_else(|| monster.name.clone());
-                    grouped
-                        .entry(monster.type_name())
-                        .or_default()
-                        .push(TileEntry {
-                            id: index,
-                            display_name: title,
-                            extra_lines: 0,
-                        });
+                    grouped.entry(monster.type_name()).or_default().push(TileEntry::new(index, title));
                 }
             }
             let mut titles: Vec<&'static str> = grouped.keys().copied().collect();
             titles.sort();
             let groups: Vec<TileGroup> = titles
                 .into_iter()
-                .map(|title| TileGroup {
-                    title: title.to_string(),
-                    entries: grouped.remove(title).unwrap_or_default(),
-                    ..Default::default()
-                })
+                .map(|title| TileGroup::new(title, grouped.remove(title).unwrap_or_default()))
                 .collect();
 
             let ctx = ui.ctx().clone();
@@ -3211,37 +3071,15 @@ pub mod sas1 {
                     let mut gsel = std::mem::take(&mut self.monster_grid_sel);
                     let mut selected = self.monster_selected;
                     let mut many = std::mem::take(&mut self.monster_selected_many);
-                    tile_grid(
-                        ui,
-                        config.item_icon_size,
-                        config.grid_font_size,
-                        config.category_font_size,
-                        &groups,
-                        true,
-                        TileSelection {
-                            gsel: &mut gsel,
-                            selected: &mut selected,
-                            selected_many: &mut many,
-                        },
-                        &mut |ui, entry, metrics, is_sel| {
-                            let modified = self
-                                .monsters
-                                .as_ref()
-                                .and_then(|catalog| catalog.monsters.get(entry.id))
-                                .is_some_and(|def| self.monster_is_modified(def));
-                            let texture =
-                                self.monster_tile_texture(&ctx, entry.id, &mut sprites_left);
-                            monster_tile_styled(
-                                ui,
-                                texture.as_ref(),
-                                &entry.display_name,
-                                metrics,
-                                is_sel,
-                                None,
-                                modified,
-                            )
-                        },
-                    );
+                    let selection = TileSelection {
+                        gsel: &mut gsel,
+                        selected: &mut selected,
+                        selected_many: &mut many,
+                    };
+                    TileGrid::new(config.style.monsters()).show(ui, &groups, selection, |entry| Tile {
+                        modified: self.monster_at(entry.id).is_some_and(|def| self.monster_is_modified(def)),
+                        ..self.monster_tile(&ctx, entry.id, &mut sprites_left)
+                    });
                     self.monster_grid_sel = gsel;
                     self.monster_selected = selected;
                     self.monster_selected_many = many;
@@ -3318,14 +3156,11 @@ pub mod sas1 {
             }
         }
 
-        /// The sprite of one catalog monster, built a few per frame. Failures are remembered.
-        fn monster_tile_texture(
-            &mut self,
-            ctx: &egui::Context,
-            index: usize,
-            sprites_left: &mut usize,
-        ) -> Option<egui::TextureHandle> {
-            let monster = self.monsters.as_ref()?.monsters.get(index)?;
+        /// One catalog monster in the grid. Its sprite is built a few per frame. Failures are remembered.
+        fn monster_tile(&mut self, ctx: &egui::Context, index: usize, sprites_left: &mut usize) -> Tile {
+            let Some(monster) = self.monsters.as_ref().and_then(|catalog| catalog.monsters.get(index)) else {
+                return Tile::default();
+            };
             let (def, texture) = (monster.def.clone(), monster.texture.clone());
             let key = if def.is_empty() {
                 texture.clone()
@@ -3333,22 +3168,22 @@ pub mod sas1 {
                 def.clone()
             };
             if let Some(handle) = self.monster_textures.get(&key) {
-                return Some(handle.clone());
+                return Tile::new(Some(Picture::whole(handle)));
             }
             if self.monster_texture_failed.contains(&key) {
-                return None;
+                return Tile::default();
             }
             if *sprites_left == 0 {
                 // Come back next frame for the rest.
                 ctx.request_repaint();
-                return None;
+                return Tile { loading: true, ..Default::default() };
             }
             *sprites_left -= 1;
             let handle = self.monster_texture(ctx, &def, &texture);
             if handle.is_none() {
                 self.monster_texture_failed.insert(key);
             }
-            handle
+            Tile::new(handle.as_ref().map(Picture::whole))
         }
 
         fn monster_at(&self, index: usize) -> Option<&MonsterDef> {
@@ -3546,7 +3381,8 @@ pub mod sas1 {
                                         continue;
                                     }
                                     ui.horizontal(|ui| {
-                                        monster_item_icon(ui, def, atlas, editor, 24.0);
+                                        let icon = crate::tabs::icon_picker::picture_for_img(atlas, Some(editor), def.img);
+                                        picture_button(ui, icon, 24.0);
                                         if ui
                                             .selectable_label(
                                                 false,

@@ -5,9 +5,11 @@ use crate::projectile_members::{Members, item_members, monster_members};
 use crate::projectile_rules::{
     self as data, Builtin, Catalog, Effect, Field, Icon, Pierce, ProjectilesFile, Settings,
 };
-use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, placeholder_tile, tile_grid};
+use crate::tabs::icon_picker::picture_for_img;
+use crate::tabs::monster_grid::MODIFIED_COLOR;
 use eframe::egui;
 use egui::Ui;
+use sas_ui::tiles::{self, Picture, TileEntry, TileGrid, TileGroup, TileSelection, picture_button};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
@@ -115,55 +117,19 @@ pub fn source_title(app: &ResalinatedApp, source: &str) -> String {
     title.unwrap_or_else(|| name.to_string())
 }
 
-fn draw_loot_icon(app: &ResalinatedApp, ui: &mut Ui, img: i32, size: f32) -> egui::Response {
-    if let Some(atlas) = app.item_atlas.as_ref()
-        && let Some(uv) = atlas.icon_uv_for_img(img)
-    {
-        return ui.add(egui::Button::image(
-            egui::Image::from_texture(&atlas.texture)
-                .fit_to_exact_size(egui::vec2(size, size))
-                .uv(uv),
-        ));
-    }
-    placeholder_tile(ui, size)
-}
-
-/// The icon of a tile. Members use the picture of their item or monster.
-fn draw_tile_icon(app: &mut ResalinatedApp, ui: &mut Ui, tile: &Tile, size: f32) -> egui::Response {
+/// What the grid shows for a tile. Members use the picture of their item or monster.
+fn tile_picture(app: &mut ResalinatedApp, ctx: &egui::Context, tile: &Tile) -> tiles::Tile {
     let Some(member) = &tile.member else {
-        return draw_icon(app, ui, tile.builtin.map(|b| b.icon), size);
+        return tiles::Tile::new(tile.builtin.and_then(|builtin| icon_picture(app, builtin.icon)));
     };
     if member.source.starts_with("monster:") {
-        let monster = app
-            .working_monster_catalog
-            .as_ref()
-            .and_then(|catalog| catalog.monsters.get(member.index))
-            .map(|m| (m.def.clone(), m.texture.clone()));
-        if let Some((def, texture)) = monster
-            && !texture.is_empty()
-            && let Some(handle) = app.monster_texture_cache.get_or_assemble(ui.ctx(), &def, &texture)
-        {
-            let pad = 2.0 * ui.spacing().button_padding;
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size) + pad, egui::Sense::click());
-            let fill = ui.style().interact(&response).weak_bg_fill;
-            ui.painter().rect_filled(rect, 2.0, fill);
-            let full = handle.size_vec2();
-            let fitted = full * (size / full.x.max(full.y).max(1.0));
-            egui::Image::from_texture(&handle)
-                .paint_at(ui, egui::Rect::from_center_size(rect.center(), fitted));
-            return response;
-        }
-        return placeholder_tile(ui, size);
+        let monster = app.working_monster_catalog.as_ref().and_then(|catalog| catalog.monsters.get(member.index));
+        return monster.map_or_else(tiles::Tile::default, |monster| {
+            app.monster_texture_cache.tile(ctx, &monster.def, &monster.texture)
+        });
     }
-    let img = app
-        .working_catalog
-        .as_ref()
-        .and_then(|catalog| catalog.loot_defs.get(member.index))
-        .map(|def| def.img);
-    match img {
-        Some(img) => draw_loot_icon(app, ui, img, size),
-        None => placeholder_tile(ui, size),
-    }
+    let item = app.working_catalog.as_ref().and_then(|catalog| catalog.loot_defs.get(member.index));
+    tiles::Tile::new(item.and_then(|item| picture_for_img(app.item_atlas.as_ref(), Some(&app.image_editor), item.img)))
 }
 
 /// Frame color of an expanded projectile. Neighbors in the list get clearly different hues.
@@ -172,67 +138,29 @@ fn frame_color(builtin: &Builtin, catalog: &Catalog) -> egui::Color32 {
     egui::ecolor::Hsva::new((0.55 + index as f32 * 0.618) % 1.0, 0.7, 0.95, 1.0).into()
 }
 
-fn draw_icon(app: &ResalinatedApp, ui: &mut Ui, icon: Option<Icon>, size: f32) -> egui::Response {
-    let size_vec = egui::vec2(size, size);
-    let sas2 = app.active_game == Some(sas_parser::Game::Sas2);
+fn icon_picture(app: &ResalinatedApp, icon: Icon) -> Option<Picture> {
     match icon {
-        Some(Icon::Item(name)) if sas2 => {
-            if let Some(catalog) = app.working_catalog.as_ref()
-                && let Some(def) = catalog.loot_defs.iter().find(|def| def.name == name)
-            {
-                return draw_loot_icon(app, ui, def.img, size);
-            }
+        Icon::Item(name) if app.active_game == Some(sas_parser::Game::Sas2) => {
+            let item = app.working_catalog.as_ref()?.loot_defs.iter().find(|def| def.name == name)?;
+            picture_for_img(app.item_atlas.as_ref(), Some(&app.image_editor), item.img)
         }
-        Some(Icon::Item(name)) => {
-            if let Some((_, img)) = item_info(app, name)
-                && let Some(atlas) = app.sas1.item_atlas.as_ref()
-                && let Some(uv) = atlas.icon_uv_for_img(img)
-            {
-                return ui.add(egui::Button::image(
-                    egui::Image::from_texture(&atlas.texture)
-                        .fit_to_exact_size(size_vec)
-                        .uv(uv),
-                ));
-            }
+        Icon::Item(name) => {
+            let (_, img) = item_info(app, name)?;
+            picture_for_img(app.sas1.item_atlas.as_ref(), Some(&app.sas1.image_editor), img)
         }
-        Some(Icon::Sprite(cell, tint)) => {
-            if let Some(texture) = app.sas1.sheet_textures.get("sprites")
-                && let Some(sheets) = app.sas1.sheets.as_ref()
-                && let Some(sheet) = sheets
-                    .by_name
-                    .get("sprites")
-                    .and_then(|i| sheets.sheets.get(*i))
-                && let Some(Some(cell)) = sheet.cells.get(cell)
-                && cell.width > 0
-                && cell.height > 0
-            {
-                let full = texture.size_vec2();
-                let min = egui::pos2(cell.x as f32 / full.x, cell.y as f32 / full.y);
-                let max = egui::pos2(
-                    (cell.x + cell.width) as f32 / full.x,
-                    (cell.y + cell.height) as f32 / full.y,
-                );
-                let scale = size / cell.width.max(cell.height) as f32;
-                let fitted = egui::vec2(cell.width as f32 * scale, cell.height as f32 * scale);
-                let pad = (size_vec - fitted) / 2.0 + ui.spacing().button_padding;
-                let response =
-                    ui.allocate_response(size_vec + 2.0 * ui.spacing().button_padding, egui::Sense::click());
-                let visuals = ui.style().interact(&response);
-                ui.painter()
-                    .rect_filled(response.rect, 2.0, visuals.weak_bg_fill);
-                egui::Image::from_texture(texture)
-                    .uv(egui::Rect::from_min_max(min, max))
-                    .tint(egui::Color32::from_rgb(tint[0], tint[1], tint[2]))
-                    .paint_at(
-                        ui,
-                        egui::Rect::from_min_size(response.rect.min + pad, fitted),
-                    );
-                return response;
-            }
+        Icon::Sprite(cell, tint) => {
+            let texture = app.sas1.sheet_textures.get("sprites")?;
+            let sheets = app.sas1.sheets.as_ref()?;
+            let sheet = sheets.sheets.get(*sheets.by_name.get("sprites")?)?;
+            let cell = sheet.cells.get(cell)?.as_ref().filter(|cell| cell.width > 0 && cell.height > 0)?;
+            let size = egui::vec2(cell.width as f32, cell.height as f32);
+            let full = texture.size_vec2();
+            let min = egui::pos2(cell.x as f32 / full.x, cell.y as f32 / full.y);
+            let uv = egui::Rect::from_min_size(min, size / full);
+            let picture = Picture::part(texture.id(), uv, size, f32::INFINITY);
+            Some(picture.tinted(egui::Color32::from_rgb(tint[0], tint[1], tint[2])))
         }
-        None => {}
     }
-    placeholder_tile(ui, size)
 }
 
 /// Items and monsters of every projectile. Only Salt and Sacrifice groups several under one.
@@ -777,8 +705,8 @@ fn show_panel(app: &mut ResalinatedApp, ui: &mut Ui, selected: &[Tile]) {
         }
         [tile] => {
             ui.horizontal(|ui| {
-                let size = app.config.item_icon_size;
-                draw_tile_icon(app, ui, tile, size);
+                let picture = tile_picture(app, ui.ctx(), tile).picture;
+                picture_button(ui, picture, app.config.style.items.single_picture_size());
                 ui.vertical(|ui| {
                     ui.heading(&tile.title);
                     let side = if tile.custom {
@@ -978,96 +906,53 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let mut next = 0;
     let tile_groups: Vec<TileGroup> = groups
         .iter()
-        .map(|(title, list)| TileGroup {
-            title: format!("{title} ({})", list.iter().filter(|tile| tile.member.is_none()).count()),
-            entries: list
-                .iter()
-                .map(|tile| {
-                    let entry = TileEntry {
-                        id: next,
-                        display_name: tile.title.clone(),
-                        extra_lines: usize::from(tile.changed || tile.changed_inside > 0),
-                    };
-                    next += 1;
-                    entry
-                })
-                .collect(),
-            ..Default::default()
+        .map(|(title, list)| {
+            let entries = list.iter().map(|tile| {
+                let note = match tile.changed_inside {
+                    _ if tile.changed => Some("changed".to_string()),
+                    0 => None,
+                    count => Some(format!("{count} inside")),
+                };
+                next += 1;
+                TileEntry::new(next - 1, &tile.title).note(note.map(|note| (note, MODIFIED_COLOR)))
+            });
+            let entries = entries.collect();
+            let count = list.iter().filter(|tile| tile.member.is_none()).count();
+            TileGroup::new(format!("{title} ({count})"), entries)
         })
         .collect();
 
     let mut gsel = std::mem::take(&mut app.projectile_rules.grid_sel);
     let mut single = app.projectile_rules.selected;
     let mut multi = std::mem::take(&mut app.projectile_rules.selected_many);
-    let mut toggled = None;
-    let mut frames: BTreeMap<&str, (egui::Color32, egui::Rect)> = BTreeMap::new();
-    let mut clip = egui::Rect::NOTHING;
-    egui::CentralPanel::default().show(ui, |ui| {
-        tile_grid(
-            ui,
-            app.config.item_icon_size,
-            app.config.grid_font_size,
-            app.config.category_font_size,
-            &tile_groups,
-            true,
-            TileSelection {
-                gsel: &mut gsel,
-                selected: &mut single,
-                selected_many: &mut multi,
-            },
-            &mut |ui, entry, metrics, is_sel| {
-                let Some(tile) = flat.get(entry.id) else {
-                    return placeholder_tile(ui, metrics.icon_size);
-                };
-                let response = draw_tile_icon(app, ui, tile, metrics.icon_size);
-                if response.secondary_clicked() && (tile.inside > 0 || tile.member.is_some()) {
-                    toggled = tile.builtin.map(|b| b.id);
-                }
-                ui.set_max_width(response.rect.width());
-                crate::tabs::monster_grid::wrapped_label(
-                    ui,
-                    &entry.display_name,
-                    metrics.font_size,
-                    is_sel,
-                );
-                if tile.changed {
-                    ui.colored_label(crate::tabs::monster_grid::MODIFIED_COLOR, "changed");
-                } else if tile.changed_inside > 0 {
-                    ui.colored_label(
-                        crate::tabs::monster_grid::MODIFIED_COLOR,
-                        format!("{} inside", tile.changed_inside),
-                    );
-                }
-                if let (Some(color), Some(builtin)) = (tile.frame, tile.builtin) {
-                    // Tiles scrolled far out of view are not drawn, which puts that edge out of view too.
-                    let (_, rect) = frames.entry(builtin.id).or_insert((color, egui::Rect::NOTHING));
-                    *rect = rect.union(ui.min_rect());
-                    // The first tile touches the edge of the scroll area, so leave room for the line beside it.
-                    clip = ui.clip_rect();
-                    clip.min.x -= 6.0;
-                }
-                if tile.inside == 0 {
-                    return response.on_hover_text(&tile.key);
-                }
-                let what = match tile.builtin {
-                    Some(b) if !b.player => "monsters",
-                    Some(b) if b.group == "Spells" => "spells",
-                    _ => "items",
-                };
-                response.on_hover_text(format!(
-                    "{}\nRight-click to show or hide its {} {what}\n{} changed",
-                    tile.key, tile.inside, tile.changed_inside
-                ))
-            },
-        );
-        for (color, rect) in frames.values() {
-            ui.painter().with_clip_rect(clip).rect_stroke(
-                rect.expand2(egui::vec2(4.0, 3.0)),
-                3.0,
-                egui::Stroke::new(2.0, *color),
-                egui::StrokeKind::Middle,
-            );
-        }
+    let grid = TileGrid::new(&app.config.style.items);
+    let ctx = ui.ctx().clone();
+    let shown = egui::CentralPanel::default().show(ui, |ui| {
+        let selection = TileSelection {
+            gsel: &mut gsel,
+            selected: &mut single,
+            selected_many: &mut multi,
+        };
+        grid.show(ui, &tile_groups, selection, |entry| {
+            let tile = &flat[entry.id];
+            let what = match tile.builtin {
+                Some(b) if !b.player => "monsters",
+                Some(b) if b.group == "Spells" => "spells",
+                _ => "items",
+            };
+            let hover = match tile.inside {
+                0 => tile.key.clone(),
+                inside => format!(
+                    "{}\nRight-click to show or hide its {inside} {what}\n{} changed",
+                    tile.key, tile.changed_inside
+                ),
+            };
+            tiles::Tile { frame: tile.frame, hover, ..tile_picture(app, &ctx, tile) }
+        })
+    });
+    let toggled = shown.inner.iter().filter(|shown| shown.response.secondary_clicked()).find_map(|shown| {
+        let tile = &flat[shown.id];
+        (tile.inside > 0 || tile.member.is_some()).then_some(tile.builtin?.id)
     });
     app.projectile_rules.grid_sel = gsel;
     app.projectile_rules.selected = single;

@@ -419,7 +419,7 @@ fn show_picker(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.ctx(),
         app.sas1.item_atlas.as_ref(),
         Some(&app.sas1.image_editor),
-        app.config.item_icon_size,
+        &app.config.style.items,
     );
     let Some(ItemPick::Name(name)) = picked else {
         return;

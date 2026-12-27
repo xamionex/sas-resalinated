@@ -8,17 +8,15 @@ use crate::map_sprites::{
 use crate::map_sprites_store::Sas2Sprites;
 use crate::atlas::MonsterTextureCache;
 use crate::tabs::Tab;
-use crate::tabs::monster_grid::{
-    GridMetrics, TileEntry, TileGroup, TileSelection, monster_tile_styled, placeholder_tile, tile_grid,
-    wrapped_label_styled,
-};
 use crate::tabs::multisel::GridSel;
 use eframe::egui;
-use egui::{Color32, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use sas_parser::Game;
 use sas_parser::monster_catalog::MonsterDef;
 use sas_parser::sas1::map::ENTITY_LAYER;
 use sas_parser::sas1::texture_sheet::SpriteCell;
+use sas_ui::TileStyle;
+use sas_ui::tiles::{Picture, Tile, TileEntry, TileGrid, TileGroup, TileSelection};
 use std::collections::{HashMap, HashSet};
 
 /// Sheet images loaded per frame, so scrolling does not stall the UI.
@@ -107,9 +105,7 @@ pub fn poll(app: &mut ResalinatedApp) {
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     let mut state = std::mem::take(&mut app.map_sprites);
     let options = Options {
-        icon_size: app.config.item_icon_size,
-        font_size: app.config.grid_font_size,
-        category_font_size: app.config.category_font_size,
+        style: app.config.style.items.clone(),
         external_editor: app.config.external_image_editor.clone(),
         language: app.monster_language,
     };
@@ -190,9 +186,7 @@ fn pick_in_palette(editor: &mut MapEditor, (sheet, index): SpriteKey) {
 }
 
 struct Options {
-    icon_size: f32,
-    font_size: f32,
-    category_font_size: f32,
+    style: TileStyle,
     external_editor: String,
     language: usize,
 }
@@ -349,7 +343,8 @@ fn show_grid(
                 continue;
             }
             let key = (name.clone(), index);
-            let used = state.count(&key) > 0;
+            let count = state.count(&key);
+            let used = count > 0;
             let is_changed = !game || edited.contains(&index);
             if (only_used && !used) || (state.only_changed && !is_changed) {
                 continue;
@@ -357,19 +352,13 @@ fn show_grid(
             if is_changed && game {
                 changed.insert(tiles.len());
             }
-            entries.push(TileEntry {
-                id: tiles.len(),
-                display_name: if cell.name.is_empty() { index.to_string() } else { cell.name.clone() },
-                extra_lines: usize::from(used),
-            });
+            let title = if cell.name.is_empty() { index.to_string() } else { cell.name.clone() };
+            let note = used.then(|| (format!("{count}x"), Color32::GRAY));
+            entries.push(TileEntry::new(tiles.len(), title).note(note));
             tiles.push(Selected::Sprite(key));
         }
         if !entries.is_empty() {
-            groups.push(TileGroup {
-                title: sheet_label(store, &name),
-                entries,
-                ..Default::default()
-            });
+            groups.push(TileGroup::new(sheet_label(store, &name), entries));
         }
     }
     if let Some(objects) = &objects
@@ -385,20 +374,11 @@ fn show_grid(
                 if !matches.iter().any(|text| text.to_lowercase().contains(&needle)) {
                     continue;
                 }
-                entries.push(TileEntry {
-                    id: tiles.len(),
-                    display_name: name.to_string(),
-                    extra_lines: 0,
-                });
+                entries.push(TileEntry::new(tiles.len(), name));
                 tiles.push(Selected::Object(index));
             }
             if !entries.is_empty() {
-                groups.push(TileGroup {
-                    title: title.to_string(),
-                    title_suffix: OBJECT_NOTE.to_string(),
-                    entries,
-                    ..Default::default()
-                });
+                groups.push(TileGroup { suffix: OBJECT_NOTE.to_string(), ..TileGroup::new(title, entries) });
             }
         }
     }
@@ -412,72 +392,41 @@ fn show_grid(
     let mut many: HashSet<usize> = selected.into_iter().collect();
     let mut loads = 0;
     let mut grid = std::mem::take(&mut state.grid);
-    tile_grid(
-        ui,
-        options.icon_size,
-        options.font_size,
-        options.category_font_size,
-        &groups,
-        true,
-        TileSelection {
-            gsel: &mut grid,
-            selected: &mut selected,
-            selected_many: &mut many,
-        },
-        &mut |ui, entry, metrics, is_selected| match &tiles[entry.id] {
-            Selected::Sprite(key) => {
-                let texture = visible_texture(store, &key.0, &mut loads, metrics, ui);
-                let cell = sprites::cell(store.sheets(), key).cloned().unwrap_or_default();
-                let response = match &texture {
-                    Some(texture) => sprite_tile(ui, texture, &cell, metrics),
-                    None => placeholder_tile(ui, metrics.icon_size),
-                };
-                wrapped_label_styled(
-                    ui,
-                    &entry.display_name,
-                    metrics.font_size,
-                    is_selected,
-                    changed.contains(&entry.id),
-                );
-                if entry.extra_lines > 0 {
-                    let count = format!("{}x", state.count(key));
-                    ui.vertical_centered(|ui| ui.colored_label(Color32::GRAY, count));
-                }
-                response.on_hover_text(format!("{} {}, {}x{}", key.0, key.1, cell.width, cell.height))
+    let selection = TileSelection {
+        gsel: &mut grid,
+        selected: &mut selected,
+        selected_many: &mut many,
+    };
+    let ctx = ui.ctx().clone();
+    TileGrid::new(&options.style).show(ui, &groups, selection, |entry| match &tiles[entry.id] {
+        Selected::Sprite(key) => {
+            let texture = sheet_texture(store, &key.0, &mut loads, &ctx);
+            let cell = sprites::cell(store.sheets(), key).cloned().unwrap_or_default();
+            Tile {
+                loading: texture.is_none() && !store.map_editor().missing_textures.contains(&key.0),
+                modified: changed.contains(&entry.id),
+                hover: format!("{} {}, {}x{}", key.0, key.1, cell.width, cell.height),
+                ..Tile::new(texture.map(|texture| sprite_picture(&texture, &cell)))
             }
-            Selected::Object(index) => {
-                let texture = objects.as_mut().and_then(|objects| {
-                    let def = &objects.monsters[*index];
-                    if def.texture.is_empty() || !tile_visible(ui, metrics) {
-                        return None;
-                    }
-                    objects.textures.get_or_assemble(ui.ctx(), &def.def, &def.texture)
-                });
-                monster_tile_styled(ui, texture.as_ref(), &entry.display_name, metrics, is_selected, None, false)
-            }
-        },
-    );
+        }
+        Selected::Object(index) => objects.as_mut().map_or_else(Tile::default, |objects| {
+            let def = &objects.monsters[*index];
+            objects.textures.tile(&ctx, &def.def, &def.texture)
+        }),
+    });
     state.grid = grid;
     if selected != before {
         state.selected = selected.map(|id| tiles[id].clone());
     }
 }
 
-fn tile_visible(ui: &Ui, metrics: &GridMetrics) -> bool {
-    ui.is_rect_visible(Rect::from_min_size(ui.next_widget_position(), Vec2::splat(metrics.icon_size)))
-}
-
-/// The sheet's texture if the next tile is on screen. Missing ones load a few per frame.
-fn visible_texture(
+/// The sheet's texture. Missing ones load a few per frame.
+fn sheet_texture(
     store: &mut dyn SpriteStore,
     sheet: &str,
     loads: &mut usize,
-    metrics: &GridMetrics,
-    ui: &Ui,
+    ctx: &egui::Context,
 ) -> Option<TextureHandle> {
-    if !tile_visible(ui, metrics) {
-        return None;
-    }
     if let Some(texture) = store.texture(sheet) {
         return Some(texture);
     }
@@ -485,20 +434,18 @@ fn visible_texture(
         return None;
     }
     if *loads >= TEXTURE_LOADS_PER_FRAME {
-        ui.ctx().request_repaint();
+        ctx.request_repaint();
         return None;
     }
     *loads += 1;
-    store.load_texture(ui.ctx(), sheet)
+    store.load_texture(ctx, sheet)
 }
 
-/// A tile framed like [`placeholder_tile`], with the sprite in it.
-fn sprite_tile(ui: &mut Ui, texture: &TextureHandle, cell: &SpriteCell, metrics: &GridMetrics) -> egui::Response {
-    let size = vec2(metrics.icon_size + metrics.pad_x, metrics.icon_size + metrics.pad_y);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    ui.painter().rect_filled(rect, 2.0, ui.style().interact(&response).weak_bg_fill);
-    paint_sprite(ui, texture, cell, Rect::from_center_size(rect.center(), Vec2::splat(metrics.icon_size)));
-    response
+fn sprite_picture(texture: &TextureHandle, cell: &SpriteCell) -> Picture {
+    let size = vec2(cell.width.max(1) as f32, cell.height.max(1) as f32);
+    let sheet = texture.size_vec2();
+    let uv = Rect::from_min_size(pos2(cell.x as f32 / sheet.x, cell.y as f32 / sheet.y), size / sheet);
+    Picture::part(texture.id(), uv, size, 4.0)
 }
 
 /// Draw a sprite as large as fits in `area`. Returns the rectangle it covers.

@@ -300,7 +300,7 @@ fn show_pickers(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.ctx(),
         app.sas1.item_atlas.as_ref(),
         Some(&app.sas1.image_editor),
-        app.config.item_icon_size,
+        &app.config.style.items,
     );
     if let Some(pick) = item_pick
         && let Some((id, slot)) = app.creed_ui.item_target.take()

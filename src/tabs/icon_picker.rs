@@ -1,8 +1,9 @@
 use crate::atlas::ItemAtlas;
 use crate::image_editor::ImageEditor;
-use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, monster_label, tile_grid};
-use crate::tabs::multisel::GridSel;
+use crate::tabs::picker::icon_style;
 use eframe::egui;
+use sas_ui::TileStyle;
+use sas_ui::tiles::{Picture, Tile, TileEntry, TileGrid, TileGroup};
 use std::collections::{BTreeMap, HashSet};
 
 /// Which icon set the shared picker is showing.
@@ -38,6 +39,19 @@ impl IconPickerState {
     }
 }
 
+/// The item icon for a raw `img` index. An index past the vanilla capacity is a custom icon.
+pub fn picture_for_img(atlas: Option<&ItemAtlas>, editor: Option<&ImageEditor>, img: i32) -> Option<Picture> {
+    let custom = editor.filter(|editor| editor.capacity > 0 && img >= editor.capacity as i32).and_then(|editor| {
+        let local = img - editor.capacity as i32;
+        editor.icons.iter().find(|(index, _)| *index == local)
+    });
+    if let Some((_, handle)) = custom {
+        return Some(Picture::whole(handle).enlarged());
+    }
+    let atlas = atlas?;
+    Some(Picture::cell(atlas.texture.id(), atlas.icon_uv_for_img(img)?))
+}
+
 /// Draw an item icon for a raw `img` index, using the custom atlas when the index is past
 /// vanilla capacity and the vanilla items atlas otherwise. A missing icon falls back to the
 /// shared placeholder tile.
@@ -47,34 +61,11 @@ pub fn icon_for_img(
     editor: Option<&ImageEditor>,
     img: i32,
     size: f32,
-    clickable: bool,
 ) -> egui::Response {
-    if let Some(editor) = editor {
-        let cap = editor.capacity as i32;
-        if cap > 0 && img >= cap {
-            let local = img - cap;
-            if let Some((_, handle)) = editor.icons.iter().find(|(index, _)| *index == local) {
-                let image = egui::Image::from_texture(handle)
-                    .fit_to_exact_size(egui::vec2(size, size));
-                return if clickable {
-                    ui.add(egui::Button::image(image))
-                } else {
-                    ui.add(image)
-                };
-            }
-        }
+    match picture_for_img(atlas, editor, img) {
+        Some(picture) => ui.add(picture.image(size)),
+        None => crate::tabs::monster_grid::placeholder_tile(ui, size),
     }
-    if let (Some(atlas), Some(uv)) = (atlas, atlas.and_then(|atlas| atlas.icon_uv_for_img(img))) {
-        let image = egui::Image::from_texture(&atlas.texture)
-            .fit_to_exact_size(egui::vec2(size, size))
-            .uv(uv);
-        return if clickable {
-            ui.add(egui::Button::image(image))
-        } else {
-            ui.add(image)
-        };
-    }
-    crate::tabs::monster_grid::placeholder_tile(ui, size)
 }
 
 /// Build game-icon groups from catalog items, grouped by their item type or loot category.
@@ -82,7 +73,7 @@ pub fn icon_for_img(
 pub fn game_icon_groups(
     atlas: &ItemAtlas,
     icons: impl Iterator<Item = (i32, String, String)>,
-) -> Vec<TileGroup> {
+) -> Vec<TileGroup<i32>> {
     let mut seen: HashSet<i32> = HashSet::new();
     let mut grouped: BTreeMap<String, Vec<(i32, String)>> = BTreeMap::new();
     for (img, label, group) in icons {
@@ -95,18 +86,8 @@ pub fn game_icon_groups(
         .into_iter()
         .map(|(title, mut entries)| {
             entries.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-            TileGroup {
-                title: format!("{} ({})", title, entries.len()),
-                entries: entries
-                    .into_iter()
-                    .map(|(img, label)| TileEntry {
-                        id: img.max(0) as usize,
-                        display_name: label,
-                        extra_lines: 0,
-                    })
-                    .collect(),
-                ..Default::default()
-            }
+            let title = format!("{} ({})", title, entries.len());
+            TileGroup::new(title, entries.into_iter().map(|(img, label)| TileEntry::new(img, label)).collect())
         })
         .collect()
 }
@@ -117,8 +98,9 @@ pub fn show(
     state: &mut IconPickerState,
     atlas: Option<&ItemAtlas>,
     editor: Option<&ImageEditor>,
-    game_groups: &[TileGroup],
+    game_groups: &[TileGroup<i32>],
     current: i32,
+    style: &TileStyle,
 ) -> Option<i32> {
     if !state.open {
         return None;
@@ -168,37 +150,28 @@ pub fn show(
             ui.separator();
 
             let needle = state.search.trim().to_lowercase();
-            let icon_size = 64.0;
             let capacity = editor.map(|editor| editor.capacity as i32).unwrap_or(0);
 
-            let mut groups: Vec<TileGroup> = Vec::new();
+            let mut groups: Vec<TileGroup<i32>> = Vec::new();
             match state.mode {
                 IconPickerMode::Game => {
                     let mut used: HashSet<i32> = HashSet::new();
                     for group in game_groups {
-                        let mut entries: Vec<TileEntry> = Vec::new();
+                        let mut entries: Vec<TileEntry<i32>> = Vec::new();
                         for entry in &group.entries {
-                            let img = entry.id as i32;
+                            let img = entry.id;
                             used.insert(img);
                             if !needle.is_empty()
                                 && !img.to_string().contains(&needle)
-                                && !entry.display_name.to_lowercase().contains(&needle)
+                                && !entry.name.to_lowercase().contains(&needle)
                                 && !group.title.to_lowercase().contains(&needle)
                             {
                                 continue;
                             }
-                            entries.push(TileEntry {
-                                id: entry.id,
-                                display_name: entry.display_name.clone(),
-                                extra_lines: 0,
-                            });
+                            entries.push(entry.clone());
                         }
                         if !entries.is_empty() {
-                            groups.push(TileGroup {
-                                title: group.title.clone(),
-                                entries,
-                                ..Default::default()
-                            });
+                            groups.push(TileGroup::new(&group.title, entries));
                         }
                     }
 
@@ -207,46 +180,29 @@ pub fn show(
                         && atlas.is_some_and(|atlas| atlas.has_icon(current))
                         && !used.contains(&current)
                     {
-                        groups.push(TileGroup {
-                            title: "Current icon".to_string(),
-                            entries: vec![TileEntry {
-                                id: current as usize,
-                                display_name: "Current icon".to_string(),
-                                extra_lines: 0,
-                            }],
-                            ..Default::default()
-                        });
+                        groups.push(TileGroup::new("Current icon", vec![TileEntry::new(current, "Current icon")]));
                         used.insert(current);
                     }
 
                     // Visible atlas cells that no item uses yet. Keep them available so an item
                     // can still be pointed at any real icon in the sheet.
                     if let Some(atlas) = atlas {
-                        let unused: Vec<TileEntry> = (0..atlas.capacity() as i32)
+                        let unused: Vec<TileEntry<i32>> = (0..atlas.capacity() as i32)
                             .filter(|img| atlas.has_icon(*img) && !used.contains(img))
                             .filter(|img| {
                                 needle.is_empty() || img.to_string().contains(&needle)
                             })
-                            .map(|img| TileEntry {
-                                id: img as usize,
-                                display_name: format!("Icon {}", img),
-                                extra_lines: 0,
-                            })
+                            .map(|img| TileEntry::new(img, format!("Icon {}", img)))
                             .collect();
                         if !unused.is_empty() {
-                            groups.push(TileGroup {
-                                title: format!("Unused icons ({})", unused.len()),
-                                entries: unused,
-                                ..Default::default()
-                            });
+                            groups.push(TileGroup::new(format!("Unused icons ({})", unused.len()), unused));
                         }
                     }
                 }
                 IconPickerMode::Custom => {
                     if let Some(editor) = editor {
-                        let mut rows: BTreeMap<i32, Vec<(i32, String, egui::TextureHandle)>> =
-                            BTreeMap::new();
-                        for (local, handle) in &editor.icons {
+                        let mut rows: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+                        for (local, _) in &editor.icons {
                             let global = capacity + *local;
                             if !needle.is_empty()
                                 && !global.to_string().contains(&needle)
@@ -254,28 +210,14 @@ pub fn show(
                             {
                                 continue;
                             }
-                            rows.entry(local / 32).or_default().push((
-                                *local,
-                                format!("Custom {}", local),
-                                handle.clone(),
-                            ));
+                            rows.entry(local / 32).or_default().push(*local);
                         }
-                        for (row, mut entries) in rows {
-                            entries.sort_by_key(|(local, _, _)| *local);
+                        for (row, mut icons) in rows {
+                            icons.sort_unstable();
                             let start = row * 32;
                             let end = start + 31;
-                            groups.push(TileGroup {
-                                title: format!("Custom icons {}-{}", start, end),
-                                entries: entries
-                                    .into_iter()
-                                    .map(|(local, label, _)| TileEntry {
-                                        id: (capacity + local).max(0) as usize,
-                                        display_name: label,
-                                        extra_lines: 0,
-                                    })
-                                    .collect(),
-                                ..Default::default()
-                            });
+                            let entries = icons.into_iter().map(|local| TileEntry::new(capacity + local, format!("Custom {}", local)));
+                            groups.push(TileGroup::new(format!("Custom icons {}-{}", start, end), entries.collect()));
                         }
                     }
                 }
@@ -295,69 +237,10 @@ pub fn show(
                 return;
             }
 
-            let mut gsel = GridSel::default();
-            let mut selected = (current >= 0).then_some(current as usize);
-            let mut many = HashSet::new();
-            let editor_ref = editor;
-            let atlas_ref = atlas;
-            let mode = state.mode;
-            tile_grid(
-                ui,
-                icon_size,
-                ui.style()
-                    .text_styles
-                    .get(&egui::TextStyle::Body)
-                    .map(|font| font.size)
-                    .unwrap_or(12.0),
-                ui.style()
-                    .text_styles
-                    .get(&egui::TextStyle::Body)
-                    .map(|font| font.size)
-                    .unwrap_or(13.0),
-                &groups,
-                false,
-                TileSelection {
-                    gsel: &mut gsel,
-                    selected: &mut selected,
-                    selected_many: &mut many,
-                },
-                &mut |ui, entry, metrics, is_sel| {
-                    let global = entry.id as i32;
-                    let handle = if mode == IconPickerMode::Custom {
-                        editor_ref.and_then(|editor| {
-                            editor
-                                .icons
-                                .iter()
-                                .find(|(local, _)| capacity + *local == global)
-                                .map(|(_, handle)| handle.clone())
-                        })
-                    } else {
-                        None
-                    };
-                    let response = if let Some(handle) = handle {
-                        ui.add(egui::Button::image(
-                            egui::Image::from_texture(&handle)
-                                .fit_to_exact_size(egui::vec2(icon_size, icon_size)),
-                        ))
-                    } else if let Some(atlas) = atlas_ref
-                        && let Some(uv) = atlas.icon_uv_for_img(global)
-                    {
-                        ui.add(egui::Button::image(
-                            egui::Image::from_texture(&atlas.texture)
-                                .fit_to_exact_size(egui::vec2(icon_size, icon_size))
-                                .uv(uv),
-                        ))
-                    } else {
-                        crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
-                    };
-                    ui.set_max_width(response.rect.width());
-                    monster_label(ui, &entry.display_name, metrics.font_size, is_sel);
-                    if response.clicked() {
-                        chosen = Some(global);
-                    }
-                    response
-                },
-            );
+            let picked = TileGrid::new(&icon_style(style)).pick(ui, &groups, Some(&current), |entry| {
+                Tile::new(picture_for_img(atlas, editor, entry.id))
+            });
+            chosen = picked.or(chosen);
         });
     if close || chosen.is_some() {
         state.open = false;

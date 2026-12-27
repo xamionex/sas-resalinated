@@ -5,10 +5,12 @@ use sas_parser::loot_catalog::LootDef;
 use sas_parser::subflags::SubFlagDefCatalog;
 use sas_parser::xnb_loader::load_texture_from_path;
 use sas_parser::xtexture::XTextureMeta;
-use std::collections::HashMap;
+use sas_ui::tiles::{Picture, Tile};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// How icons are laid out inside items.xnb. Both games use 128x128 tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +173,8 @@ fn scan_cells(pixels: &[u8], width: u32, height: u32, layout: AtlasLayout) -> Ve
 }
 
 const MAX_UPLOADS_PER_FRAME: usize = 4;
+/// Once a frame spent this long on sprites for a grid, the rest waits for the next one.
+const ASSEMBLE_TIME_PER_FRAME: Duration = Duration::from_millis(12);
 
 /// An assembled idle sprite plus the in-image location of the character origin, used to draw the
 /// hitbox overlay to scale around the rendered body.
@@ -189,6 +193,10 @@ pub struct MonsterTextureCache {
     total_textures: usize,
     loaded_textures: usize,
     assembled_cache: HashMap<(String, String), TextureHandle>,
+    /// Monsters without a sprite, so a grid does not try them again in every frame.
+    failed: HashSet<(String, String)>,
+    /// The last frame in which a grid needed new sprites and the time spent on them.
+    assembling: (u64, Duration),
     hitbox_cache: HashMap<(String, String), HitboxPreview>,
     game_path: Option<PathBuf>,
     xtexture_meta: Option<HashMap<String, XTextureMeta>>,
@@ -203,6 +211,8 @@ impl MonsterTextureCache {
             total_textures: 0,
             loaded_textures: 0,
             assembled_cache: HashMap::new(),
+            failed: HashSet::new(),
+            assembling: (0, Duration::ZERO),
             hitbox_cache: HashMap::new(),
             game_path: None,
             xtexture_meta: None,
@@ -213,6 +223,7 @@ impl MonsterTextureCache {
         self.game_path = Some(game_path.to_path_buf());
         // Drop caches tied to the previous game path.
         self.assembled_cache.clear();
+        self.failed.clear();
         self.hitbox_cache.clear();
 
         // Load sprite-cell metadata so assemble_monster_sprite can use the real
@@ -312,6 +323,33 @@ impl MonsterTextureCache {
         } else {
             None
         }
+    }
+
+    /// What a grid shows for a monster. Only a few sprites are made per frame, so opening a grid with many monsters
+    /// does not stall the UI. The others stay empty until it is their turn.
+    pub fn tile(&mut self, ctx: &egui::Context, def_name: &str, texture_name: &str) -> Tile {
+        let key = (def_name.to_string(), texture_name.to_string());
+        if let Some(texture) = self.assembled_cache.get(&key) {
+            return Tile::new(Some(Picture::whole(texture)));
+        }
+        if texture_name.is_empty() || self.failed.contains(&key) {
+            return Tile::new(self.textures.get(texture_name).map(Picture::whole));
+        }
+        let frame = ctx.cumulative_frame_nr();
+        if self.assembling.0 != frame {
+            self.assembling = (frame, Duration::ZERO);
+        }
+        if self.assembling.1 > ASSEMBLE_TIME_PER_FRAME {
+            ctx.request_repaint();
+            return Tile { loading: true, ..Default::default() };
+        }
+        let start = Instant::now();
+        let texture = self.get_or_assemble(ctx, def_name, texture_name);
+        self.assembling.1 += start.elapsed();
+        if !self.assembled_cache.contains_key(&key) {
+            self.failed.insert(key);
+        }
+        Tile::new(texture.as_ref().map(Picture::whole))
     }
 
     pub fn get_or_assemble(

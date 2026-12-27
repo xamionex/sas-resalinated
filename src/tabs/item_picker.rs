@@ -3,11 +3,11 @@
 use crate::atlas::ItemAtlas;
 use crate::image_editor::ImageEditor;
 use crate::tabs::icon_picker;
-use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, monster_label, tile_grid};
-use crate::tabs::multisel::GridSel;
 use eframe::egui;
 use egui::Color32;
-use std::collections::{BTreeMap, HashSet};
+use sas_ui::TileStyle;
+use sas_ui::tiles::{Tile, TileEntry, TileGrid, TileGroup};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemPickerEntry {
@@ -104,7 +104,7 @@ impl ItemPickerState {
         ctx: &egui::Context,
         atlas: Option<&ItemAtlas>,
         editor: Option<&ImageEditor>,
-        icon_size: f32,
+        style: &TileStyle,
     ) -> Option<ItemPick> {
         if !self.open {
             return None;
@@ -174,61 +174,24 @@ impl ItemPickerState {
                     return;
                 }
 
-                let mut grouped: BTreeMap<String, Vec<TileEntry>> = BTreeMap::new();
+                let mut grouped: BTreeMap<&str, Vec<TileEntry>> = BTreeMap::new();
                 for &index in &visible {
                     let entry = &entries[index];
-                    grouped
-                        .entry(entry.category.clone())
-                        .or_default()
-                        .push(TileEntry {
-                            id: index,
-                            display_name: entry.title.clone(),
-                            extra_lines: 0,
-                        });
+                    grouped.entry(&entry.category).or_default().push(TileEntry::new(index, &entry.title));
                 }
                 let groups: Vec<TileGroup> = grouped
                     .into_iter()
-                    .map(|(title, entries)| TileGroup {
-                        title: format!("{} ({})", title, entries.len()),
-                        entries,
-                        ..Default::default()
-                    })
+                    .map(|(title, entries)| TileGroup::new(format!("{} ({})", title, entries.len()), entries))
                     .collect();
-                let mut gsel = GridSel::default();
-                let mut selected = visible.iter().copied().find(|index| {
-                    current.as_deref() == Some(entries[*index].name.as_str())
+                let current = current.as_deref();
+                let selected = visible.iter().copied().find(|index| current == Some(entries[*index].name.as_str()));
+                chosen = TileGrid::new(style).pick(ui, &groups, selected.as_ref(), |entry| {
+                    let item = &entries[entry.id];
+                    Tile {
+                        hover: item.name.clone(),
+                        ..Tile::new(icon_picker::picture_for_img(atlas, editor, item.img))
+                    }
                 });
-                let mut many = HashSet::new();
-                let font_size = ui
-                    .style()
-                    .text_styles
-                    .get(&egui::TextStyle::Body)
-                    .map(|font| font.size)
-                    .unwrap_or(13.0);
-                tile_grid(
-                    ui,
-                    icon_size,
-                    font_size,
-                    font_size,
-                    &groups,
-                    true,
-                    TileSelection {
-                        gsel: &mut gsel,
-                        selected: &mut selected,
-                        selected_many: &mut many,
-                    },
-                    &mut |ui, entry, metrics, is_sel| {
-                        let item = &entries[entry.id];
-                        let response =
-                            icon_picker::icon_for_img(ui, atlas, editor, item.img, icon_size, true);
-                        ui.set_max_width(response.rect.width());
-                        monster_label(ui, &entry.display_name, metrics.font_size, is_sel);
-                        if response.clicked() {
-                            chosen = Some(entry.id);
-                        }
-                        response.on_hover_text(format!("{} ({})", item.title, item.name))
-                    },
-                );
             });
 
         self.search = search;

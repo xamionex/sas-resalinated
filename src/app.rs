@@ -290,6 +290,9 @@ pub struct ResalinatedApp {
     pub theme_customized: bool,
     pub theme_window_open: bool,
     pub theme_editor: crate::theme::ThemeEditorState,
+
+    /// How tiles look (Settings -> Style).
+    style_window: sas_ui::StyleWindow,
     pub catalog_error: Option<String>,
     pub monster_catalog_error: Option<String>,
     pub config_save_timer: f32,
@@ -516,6 +519,7 @@ impl ResalinatedApp {
             theme_customized,
             theme_window_open: false,
             theme_editor: Default::default(),
+            style_window: Default::default(),
 
             catalog_error: None,
             monster_catalog_error: None,
@@ -4619,6 +4623,10 @@ impl eframe::App for ResalinatedApp {
                         self.theme_window_open = true;
                         ui.close();
                     }
+                    if ui.button("Style").clicked() {
+                        self.style_window.open = true;
+                        ui.close();
+                    }
                 });
                 ui.menu_button("Game Paths", |ui| self.game_paths_menu(ui));
                 self.updates.buttons(ui);
@@ -4626,6 +4634,9 @@ impl eframe::App for ResalinatedApp {
 
             self.show_settings_window(ui.ctx());
             self.show_theme_window(ui.ctx());
+            if self.style_window.show(ui.ctx(), &mut self.config.style) {
+                self.config_save_timer = 0.1;
+            }
 
             // Game folder status line for the game that is currently open.
             let current_game = self.active_game.unwrap_or(self.edition.default_game());
@@ -4738,7 +4749,7 @@ impl eframe::App for ResalinatedApp {
                     Tab::Animations => self.sas1.show_animations(ui, &sas1_ctx),
                     Tab::Spells => crate::tabs::spells::show(self, ui),
                     Tab::CharClasses => crate::tabs::charclasses::show(self, ui),
-                    Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx),
+                    Tab::SkillTree => self.sas1.show_skilltree(ui, &sas1_ctx, &self.config),
                     Tab::Map => self.sas1.show_map(ui, &sas1_ctx, self.config.map_max_sprites),
                     Tab::MapSprites => crate::tabs::map_sprites::show(self, ui),
                     Tab::CreedItems => creed_items::show(self, ui),

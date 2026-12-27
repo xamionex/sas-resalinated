@@ -1,8 +1,8 @@
 use eframe::egui;
-use egui::{Rect, Ui};
+use egui::Ui;
 use std::collections::HashSet;
 
-pub use sas_ui::grid::{CLICK_DIST, GridSel, MIN_BOX_SIZE, grid_scroll_source, paint_sel_outline};
+pub use sas_ui::grid::{CLICK_DIST, GridSel, MIN_BOX_SIZE, grid_scroll_source};
 
 /// How item upgrade levels are shown on grid icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -31,112 +31,6 @@ pub fn upgrade_label(style: UpgradeStyle, level: i32) -> String {
                 .unwrap_or("")
                 .to_string()
         }
-    }
-}
-
-/// Paint a small badge with `text` in a corner of `rect`.
-/// `corner`: 0 = bottom-right, 1 = bottom-left, 2 = top-right, 3 = top-left.
-/// `icon` draws an atlas cell (texture id and uv rect) at the left of the text.
-pub fn paint_badge(
-    ui: &egui::Ui,
-    rect: Rect,
-    text: &str,
-    corner: u8,
-    text_color: egui::Color32,
-    icon: Option<(egui::TextureId, Rect)>,
-) -> Rect {
-    if text.is_empty() && icon.is_none() {
-        return rect;
-    }
-    let font_size = ui
-        .style()
-        .text_styles
-        .get(&egui::TextStyle::Body)
-        .map(|f| f.size)
-        .unwrap_or(13.0)
-        * 0.8;
-    let font = egui::FontId::proportional(font_size);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font, text_color);
-    let pad = 2.0;
-    let icon_h = galley.size().y.max(8.0);
-    let icon_w = if icon.is_some() { icon_h + 2.0 } else { 0.0 };
-    let badge_size = galley.size() + egui::vec2(pad * 2.0 + icon_w, pad);
-    let badge_rect = match corner {
-        0 => Rect::from_min_max(
-            egui::pos2(rect.max.x - badge_size.x, rect.max.y - badge_size.y),
-            rect.max,
-        ),
-        1 => Rect::from_min_max(
-            egui::pos2(rect.min.x, rect.max.y - badge_size.y),
-            egui::pos2(rect.min.x + badge_size.x, rect.max.y),
-        ),
-        2 => Rect::from_min_max(
-            egui::pos2(rect.max.x - badge_size.x, rect.min.y),
-            egui::pos2(rect.max.x, rect.min.y + badge_size.y),
-        ),
-        _ => Rect::from_min_size(rect.min, badge_size),
-    };
-    let painter = ui.painter();
-    painter.rect_filled(badge_rect, 3.0, egui::Color32::from_black_alpha(180));
-    painter.rect_stroke(
-        badge_rect,
-        3.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::from_gray(120)),
-        egui::StrokeKind::Inside,
-    );
-    if let Some((texture_id, uv)) = icon {
-        let icon_rect = Rect::from_min_size(
-            egui::pos2(badge_rect.min.x + pad, badge_rect.center().y - icon_h * 0.5),
-            egui::vec2(icon_h, icon_h),
-        );
-        painter.image(texture_id, icon_rect, uv, egui::Color32::WHITE);
-    }
-    painter.galley(
-        egui::pos2(
-            badge_rect.min.x + pad + icon_w,
-            badge_rect.min.y + pad * 0.5,
-        ),
-        galley,
-        text_color,
-    );
-    badge_rect
-}
-
-/// Paint the upgrade level badge in the bottom-right corner of the icon rect.
-pub fn paint_upgrade_badge(ui: &egui::Ui, rect: Rect, style: UpgradeStyle, level: i32) {
-    if style == UpgradeStyle::Off || level <= 0 {
-        return;
-    }
-    paint_badge(
-        ui,
-        rect,
-        &upgrade_label(style, level),
-        0,
-        egui::Color32::WHITE,
-        None,
-    );
-}
-
-/// Paint the artifact seed badge in the bottom-left corner of the icon rect.
-pub fn paint_seed_badge(ui: &egui::Ui, rect: Rect, style: UpgradeStyle, seed: i32) {
-    if style == UpgradeStyle::Off {
-        return;
-    }
-    paint_badge(ui, rect, &seed.to_string(), 1, egui::Color32::WHITE, None);
-}
-
-/// Same as `paint_sel_outline` with an explicit color, so a tile can show two states at once
-/// (e.g. enabled in the game plus selected in the UI).
-pub fn paint_outline_colored(ui: &egui::Ui, rect: Rect, color: Option<egui::Color32>) {
-    if let Some(color) = color {
-        ui.painter().rect_stroke(
-            rect,
-            2.0,
-            egui::Stroke::new(2.0_f32, color),
-            egui::StrokeKind::Inside,
-        );
     }
 }
 

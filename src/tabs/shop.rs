@@ -1,9 +1,14 @@
 use crate::app::ResalinatedApp;
+use crate::tabs::items::item_picture;
 use crate::tabs::utils::CHANGED_COLOR;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::dialog::DialogNode;
+use sas_ui::tiles::{Badge, Corner, Tile, TileEntry, TileGrid, TileGroup, TileSelection};
 use std::collections::HashMap;
+
+/// Icon of the silver that most items cost.
+const SILVER_ICON: i32 = 233;
 
 /// A store script entry: "item" or "flag:item".
 fn parse_entry(entry: &str) -> (String, String) {
@@ -326,62 +331,26 @@ fn apply_actions(app: &mut ResalinatedApp, mut actions: Vec<ShopAction>) {
     }
 }
 
-/// Draw one item in a grid cell: icon button + name + optional price line.
-/// Returns the button response (clicked state is read by the caller).
-fn draw_item_cell(
-    ui: &mut Ui,
-    app: &ResalinatedApp,
-    name: &str,
-    display: &str,
-    cost: f32,
-    token_cost: i32,
-    icon_size: f32,
-    selected: bool,
-) -> egui::Response {
-    let def = app
-        .working_catalog
-        .as_ref()
-        .and_then(|c| c.by_name.get(name).map(|&i| &c.loot_defs[i]));
-    let response = crate::tabs::items::draw_image_button(
-        ui,
-        app.item_atlas.as_ref(),
-        def,
-        icon_size,
-        &app.image_editor,
-    );
-    ui.set_max_width(response.rect.width());
-    crate::tabs::monster_grid::wrapped_label(ui, display, app.config.grid_font_size, selected);
-    let cost_text = if token_cost > 0 {
-        format!("{token_cost}")
-    } else {
-        format!("{cost:.0}")
+/// An item in a shop grid: its icon with the price.
+fn item_tile(app: &ResalinatedApp, name: &str) -> Tile {
+    let find = |name: &str| {
+        let catalog = app.working_catalog.as_ref()?;
+        catalog.loot_defs.get(*catalog.by_name.get(name)?)
     };
-    let token_img = if token_cost > 0 {
-        def.and_then(|def| {
-            app.working_catalog.as_ref().and_then(|catalog| {
-                catalog
-                    .by_name
-                    .get(&def.token_loot)
-                    .map(|&index| catalog.loot_defs[index].img)
-            })
-        })
-    } else {
-        Some(233)
+    let Some(def) = find(name) else {
+        return Tile::default();
     };
-    let icon = app.item_atlas.as_ref().and_then(|atlas| {
-        token_img
-            .and_then(|img| atlas.icon_uv_for_img(img))
-            .map(|uv| (atlas.texture.id(), uv))
-    });
-    crate::tabs::multisel::paint_badge(
-        ui,
-        response.rect,
-        &cost_text,
-        0,
-        egui::Color32::WHITE,
-        icon,
-    );
-    response
+    let atlas = app.item_atlas.as_ref();
+    let (price, currency) = if def.token_cost > 0 {
+        (def.token_cost.to_string(), find(&def.token_loot).map(|token| token.img))
+    } else {
+        (format!("{:.0}", def.cost), Some(SILVER_ICON))
+    };
+    let currency = atlas.zip(currency).and_then(|(atlas, img)| Some((atlas.texture.id(), atlas.icon_uv_for_img(img)?)));
+    Tile {
+        badges: vec![Badge::new(Corner::BottomRight, price).icon(currency)],
+        ..Tile::new(item_picture(atlas, def, &app.image_editor))
+    }
 }
 
 fn token_names(item_info: &HashMap<String, (String, f32, i32, i32, i32)>) -> Vec<String> {
@@ -653,11 +622,9 @@ fn item_grid_selectable(
     app: &mut ResalinatedApp,
     search: &mut String,
     items: &[(String, String, f32, i32, i32, i32)],
-    icon_size: f32,
-    selected: &Option<String>,
     show_only_modified: bool,
     is_modified: impl Fn(&ResalinatedApp, &str) -> bool,
-    counts: Option<&HashMap<String, usize>>,
+    counts: &HashMap<String, usize>,
 ) {
     ui.horizontal(|ui| {
         ui.label("Search:");
@@ -679,126 +646,37 @@ fn item_grid_selectable(
         .collect();
 
     // Group by type-subtype category, like the Items tab.
-    let mut grouped: std::collections::BTreeMap<
-        String,
-        Vec<&(String, String, f32, i32, i32, i32)>,
-    > = std::collections::BTreeMap::new();
-    for item in filtered {
-        let cat = format!(
-            "{} - {}",
-            sas_parser::loot_names::get_type_name(item.4),
-            sas_parser::loot_names::get_subtype_name(item.4, item.5)
-        );
-        grouped.entry(cat).or_default().push(item);
+    let mut grouped: std::collections::BTreeMap<String, Vec<TileEntry<String>>> = std::collections::BTreeMap::new();
+    for (name, display, _, _, type_, sub_type) in filtered {
+        grouped.entry(category_of(*type_, *sub_type)).or_default().push(TileEntry::new(name.clone(), display));
     }
+    let groups: Vec<TileGroup<String>> =
+        grouped.into_iter().map(|(title, entries)| TileGroup::new(title, entries)).collect();
 
-    // Selection gesture state (click / ctrl+click / shift+click / shift+drag box).
     let mut gsel = std::mem::take(&mut app.shop_all_grid_sel);
-    gsel.begin(ui);
+    let mut selected = app.shop_all_selected.take();
+    let mut many = std::mem::take(&mut app.shop_all_selected_multi);
+    let selection = TileSelection {
+        gsel: &mut gsel,
+        selected: &mut selected,
+        selected_many: &mut many,
+    };
+    TileGrid::new(&app.config.style.items).show(ui, &groups, selection, |entry| {
+        let mut tile = item_tile(app, &entry.id);
+        tile.badges.extend(counts.get(&entry.id).map(|count| Badge::new(Corner::TopLeft, count.to_string())));
+        tile
+    });
+    app.shop_all_grid_sel = gsel;
+    app.shop_all_selected = selected;
+    app.shop_all_selected_multi = many;
+}
 
-    // Full display order (all filtered items, not just visible ones) so shift+click ranges work across scrolled-out items.
-    gsel.display_order.clear();
-    for (_, entries) in &grouped {
-        for (name, _, _, _, _, _) in entries {
-            gsel.display_order.push(name.clone());
-        }
-    }
-
-    egui::ScrollArea::both()
-        .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-        .auto_shrink([false; 2])
-        .show_viewport(ui, |ui, viewport| {
-            // Only items whose x-range intersects the visible viewport are laid out each frame.
-            // Culled items still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-            let label_h = ui.fonts_mut(|f| {
-                f.row_height(&egui::FontId::proportional(app.config.grid_font_size))
-            });
-            let spacing_y = ui.spacing().item_spacing.y;
-            let pad_x = 2.0 * ui.spacing().button_padding.x;
-            let pad_y = 2.0 * ui.spacing().button_padding.y;
-            let overscan = 3.0 * (icon_size + pad_x);
-            let vp_min = viewport.min.x - overscan;
-            let vp_max = viewport.max.x + overscan;
-
-            for (cat, entries) in grouped {
-                ui.style_mut().interaction.selectable_labels = false;
-                ui.label(
-                    egui::RichText::new(&cat)
-                        .strong()
-                        .size(app.config.category_font_size),
-                );
-                egui::Grid::new(("shop_item_grid", cat))
-                    .spacing([8.0, 8.0])
-                    .show(ui, |ui| {
-                        let mut x = 0.0f32;
-                        for (name, display, cost, token_cost, _, _) in entries {
-                            let font = egui::FontId::proportional(app.config.grid_font_size);
-                            let word_count = ui
-                                .fonts_mut(|fonts| {
-                                    fonts
-                                        .layout(
-                                            display.clone(),
-                                            font,
-                                            egui::Color32::WHITE,
-                                            icon_size + pad_x,
-                                        )
-                                        .rows
-                                        .len()
-                                })
-                                .max(1);
-                            // Every tile draws a button-sized frame, including the no-icon placeholder.
-                            let item_w = icon_size + pad_x;
-                            let item_h =
-                                icon_size + pad_y + word_count as f32 * (label_h + spacing_y);
-                            let start = x;
-                            let end = x + item_w;
-                            x = end + 8.0;
-                            if end < vp_min || start > vp_max {
-                                ui.allocate_space(egui::vec2(item_w, item_h));
-                                continue;
-                            }
-
-                            ui.vertical(|ui| {
-                                let is_sel = selected.as_deref() == Some(name.as_str())
-                                    || app.shop_all_selected_multi.contains(name.as_str())
-                                    || gsel.is_box_hit(name);
-                                let response = draw_item_cell(
-                                    ui,
-                                    app,
-                                    name,
-                                    display,
-                                    *cost,
-                                    *token_cost,
-                                    icon_size,
-                                    is_sel,
-                                );
-                                if let Some(count) = counts.and_then(|counts| counts.get(name)) {
-                                    crate::tabs::multisel::paint_badge(
-                                        ui,
-                                        response.rect,
-                                        &format!("{count}"),
-                                        3,
-                                        egui::Color32::WHITE,
-                                        None,
-                                    );
-                                }
-                                crate::tabs::multisel::paint_sel_outline(ui, response.rect, is_sel);
-                                gsel.cell(response.rect, name.clone());
-                            });
-                        }
-                    });
-                ui.add_space(8.0);
-            }
-
-            gsel.update_target();
-            gsel.paint(ui);
-            gsel.end(
-                ui,
-                &mut app.shop_all_selected_multi,
-                &mut app.shop_all_selected,
-            );
-            app.shop_all_grid_sel = gsel;
-        });
+fn category_of(type_: i32, sub_type: i32) -> String {
+    format!(
+        "{} - {}",
+        sas_parser::loot_names::get_type_name(type_),
+        sas_parser::loot_names::get_subtype_name(type_, sub_type)
+    )
 }
 
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
@@ -1018,7 +896,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             egui::CentralPanel::default()
                 .frame(egui::Frame::central_panel(&ui.style()).inner_margin(2.0))
                 .show(ui, |ui| {
-                    let selected = app.shop_all_selected.clone();
                     let show_only = app.shop_show_only_modified;
                     let mut search = app.shop_all_search.clone();
                     let mut counts: HashMap<String, usize> = HashMap::new();
@@ -1045,11 +922,9 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                         app,
                         &mut search,
                         &shop_items,
-                        app.config.item_icon_size,
-                        &selected,
                         show_only,
                         |app, name| app.shop_additions.contains_key(name),
-                        Some(&counts),
+                        &counts,
                     );
                     app.shop_all_search = search;
                 });
@@ -1523,185 +1398,33 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 }
                 false
             };
-            // Shelf: grid of item cells, like the in-game shop window.
-            // Columns are pinned to the image button's real width (icon + button padding), so the wrap count matches the grid's per-cell advance and a column can never spill under the edit sidebar, even while dragging it.
+            // Shelf: rows of items that fill the window, like the in-game shop.
             ui.style_mut().interaction.selectable_labels = false;
-            // Selection gesture state (click / ctrl+click / shift+click / shift+drag box).
-            let mut gsel = std::mem::take(&mut app.shop_shelf_grid_sel);
-            gsel.begin(ui);
-            // Full display order (respecting the show-only filter) so shift+click ranges work across scrolled-out entries.
             let show_only = app.shop_show_only_modified;
-            gsel.display_order.clear();
-            for (node_idx, e_idx, flag, item) in &flat {
-                if show_only && !is_modified(app, *node_idx, *e_idx, flag, item) {
-                    continue;
-                }
-                gsel.display_order.push((*node_idx, *e_idx));
-            }
-            egui::ScrollArea::vertical()
-                .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-                .auto_shrink([false; 2])
-                .show_viewport(ui, |ui, viewport| {
-                    let icon = app.config.item_icon_size;
-                    let btn_w = icon + 2.0 * ui.spacing().button_padding.x;
-                    let cell_w = btn_w + 8.0;
-                    let cols = ((ui.available_width() / cell_w).floor() as usize).max(1);
-                    let show_only = app.shop_show_only_modified;
-                    // Only rows whose y-range intersects the visible viewport are laid out each frame.
-                    // Culled cells still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                    let label_h = ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(app.config.grid_font_size)));
-                    let spacing_y = ui.spacing().item_spacing.y;
-                    let pad_y = 2.0 * ui.spacing().button_padding.y;
-                    let overscan = 3.0 * (icon + 2.0 * ui.spacing().button_padding.x);
-                    let vp_min = viewport.min.y - overscan;
-                    let vp_max = viewport.max.y + overscan;
-                    egui::Grid::new(("shop_shelf", npc_idx))
-                        .spacing([8.0, 8.0])
-                        .min_col_width(btn_w)
-                        .max_col_width(btn_w)
-                        .show(ui, |ui| {
-                            let mut vis = 0usize;
-                            let mut row_y = 0.0f32;
-                            let mut row_h = 0.0f32;
-                            for (node_idx, e_idx, flag, item) in &flat {
-                                if show_only && !is_modified(app, *node_idx, *e_idx, flag, item) {
-                                    continue;
-                                }
-                                let def = app
-                                    .working_catalog
-                                    .as_ref()
-                                    .and_then(|c| c.by_name.get(item).map(|&i| &c.loot_defs[i]));
-                                let display = item_info
-                                    .get(item)
-                                    .map(|(d, _, _, _, _)| d.as_str())
-                                    .unwrap_or("?");
-                                let font = egui::FontId::proportional(app.config.grid_font_size);
-                                let name_lines = ui
-                                    .fonts_mut(|fonts| {
-                                        fonts
-                                            .layout(
-                                                display.to_string(),
-                                                font,
-                                                egui::Color32::WHITE,
-                                                btn_w,
-                                            )
-                                            .rows
-                                            .len()
-                                    })
-                                    .max(1);
-                                // Every tile draws a button-sized frame, including the no-icon placeholder.
-                                let cell_h = icon
-                                    + pad_y
-                                    + name_lines as f32 * (label_h + spacing_y)
-                                    + label_h;
-                                row_h = row_h.max(cell_h);
-                                let row_visible = row_y + row_h >= vp_min && row_y <= vp_max;
-                                if !row_visible {
-                                    ui.allocate_space(egui::vec2(btn_w, cell_h));
-                                } else {
-                                    ui.vertical(|ui| {
-                                        let selected =
-                                            app.shop_selected_entry == Some((*node_idx, *e_idx))
-                                            || app
-                                                .shop_selected_entries_multi
-                                                .get(&npc_idx)
-                                                .is_some_and(|s| {
-                                                    s.contains(&(*node_idx, *e_idx))
-                                                })
-                                            || gsel.is_box_hit(&(*node_idx, *e_idx));
-                                        let response = crate::tabs::items::draw_image_button(
-                                            ui,
-                                            app.item_atlas.as_ref(),
-                                            def,
-                                            icon,
-                                            &app.image_editor,
-                                        );
-                                        gsel.cell(response.rect, (*node_idx, *e_idx));
-                                        crate::tabs::multisel::paint_sel_outline(
-                                            ui,
-                                            response.rect,
-                                            selected,
-                                        );
-                                        // Clamp the labels to the button width so long
-                                        // names never widen the cell.
-                                        ui.set_max_width(response.rect.width());
-                                        let display = item_info
-                                            .get(item)
-                                            .map(|(d, _, _, _, _)| d.as_str())
-                                            .unwrap_or("?");
-                                        crate::tabs::monster_grid::wrapped_label(
-                                            ui,
-                                            display,
-                                            app.config.grid_font_size,
-                                            selected,
-                                        );
-                                        if let Some((_, cost, token_cost, _, _)) =
-                                            item_info.get(item)
-                                        {
-                                            let rect = response.rect;
-                                            let cost_text = if *token_cost > 0 {
-                                                format!("{token_cost}")
-                                            } else {
-                                                format!("{cost:.0}")
-                                            };
-                                            let token_img = if *token_cost > 0 {
-                                                def.and_then(|def| {
-                                                    app.working_catalog.as_ref().and_then(
-                                                        |catalog| {
-                                                            catalog
-                                                                .by_name
-                                                                .get(&def.token_loot)
-                                                                .map(|&index| {
-                                                                    catalog.loot_defs[index]
-                                                                        .img
-                                                                })
-                                                        },
-                                                    )
-                                                })
-                                            } else {
-                                                Some(233)
-                                            };
-                                            let icon = app
-                                                .item_atlas
-                                                .as_ref()
-                                                .and_then(|atlas| {
-                                                    token_img
-                                                        .and_then(|img| {
-                                                            atlas.icon_uv_for_img(img)
-                                                        })
-                                                        .map(|uv| {
-                                                            (atlas.texture.id(), uv)
-                                                        })
-                                                });
-                                            crate::tabs::multisel::paint_badge(
-                                                ui,
-                                                rect,
-                                                &cost_text,
-                                                0,
-                                                egui::Color32::WHITE,
-                                                icon,
-                                            );
-                                        }
-                                    });
-                                }
-                                vis += 1;
-                                if vis % cols == 0 {
-                                    ui.end_row();
-                                    row_y += row_h + spacing_y;
-                                    row_h = 0.0;
-                                }
-                            }
-                        });
+            let entries = flat.iter().filter(|(node, entry, flag, item)| !show_only || is_modified(app, *node, *entry, flag, item));
+            let entries = entries.map(|(node, entry, _, item)| {
+                let display = item_info.get(item).map_or("?", |(display, ..)| display.as_str());
+                TileEntry::new((*node, *entry), display)
+            });
+            let group = TileGroup::new("", entries.collect());
+            let items: HashMap<(usize, usize), &str> =
+                flat.iter().map(|(node, entry, _, item)| ((*node, *entry), item.as_str())).collect();
 
-                    gsel.update_target();
-                    gsel.paint(ui);
-                    // The shelf keeps one multi-set per merchant, so apply the gesture into the per-npc set.
-                    let mut single = app.shop_selected_entry;
-                    let multi = app.shop_selected_entries_multi.entry(npc_idx).or_default();
-                    gsel.end(ui, multi, &mut single);
-                    app.shop_selected_entry = single;
-                    app.shop_shelf_grid_sel = gsel;
-                });
+            // Every merchant has an own set of selected entries.
+            let mut gsel = std::mem::take(&mut app.shop_shelf_grid_sel);
+            let mut single = app.shop_selected_entry;
+            let mut many = app.shop_selected_entries_multi.remove(&npc_idx).unwrap_or_default();
+            let selection = TileSelection {
+                gsel: &mut gsel,
+                selected: &mut single,
+                selected_many: &mut many,
+            };
+            TileGrid::new(&app.config.style.items)
+                .fill_window()
+                .show(ui, &[group], selection, |entry| item_tile(app, items[&entry.id]));
+            app.shop_shelf_grid_sel = gsel;
+            app.shop_selected_entry = single;
+            app.shop_selected_entries_multi.insert(npc_idx, many);
             let _ = flat;
             ui.add_space(8.0);
 
@@ -1779,88 +1502,16 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                     .collect();
 
                 // Group by type-subtype category, exactly like the Items tab.
-                let mut grouped: std::collections::BTreeMap<
-                    String,
-                    Vec<&(String, String, f32, i32, i32, i32)>,
-                > = std::collections::BTreeMap::new();
-                for item in filtered {
-                    let cat = format!(
-                        "{} - {}",
-                        sas_parser::loot_names::get_type_name(item.4),
-                        sas_parser::loot_names::get_subtype_name(item.4, item.5)
-                    );
-                    grouped.entry(cat).or_default().push(item);
+                let mut grouped: std::collections::BTreeMap<String, Vec<TileEntry<String>>> =
+                    std::collections::BTreeMap::new();
+                for (name, display, _, _, type_, sub_type) in filtered {
+                    let note = existing.contains(name).then_some(("in shop", egui::Color32::LIGHT_GREEN));
+                    let entry = TileEntry::new(name.clone(), display).note(note);
+                    grouped.entry(category_of(*type_, *sub_type)).or_default().push(entry);
                 }
-
-                egui::ScrollArea::both()
-                    .auto_shrink([false; 2])
-                    .show_viewport(ui, |ui, viewport| {
-                        // Only items whose x-range intersects the visible viewport are laid out each frame.
-                        // Culled items still advance the grid cursor via allocate_space with the exact cell size, so positions, row heights and the scrollbar stay exact while the widget count stays proportional to the viewport.
-                        let icon_size = app.config.item_icon_size;
-                        let label_h = ui.fonts_mut(|f| {
-                            f.row_height(&egui::FontId::proportional(app.config.grid_font_size))
-                        });
-                        let spacing_y = ui.spacing().item_spacing.y;
-                        let pad_x = 2.0 * ui.spacing().button_padding.x;
-                        let pad_y = 2.0 * ui.spacing().button_padding.y;
-                        let overscan = 3.0 * (icon_size + pad_x);
-                        let vp_min = viewport.min.x - overscan;
-                        let vp_max = viewport.max.x + overscan;
-
-                        for (cat, entries) in grouped {
-                            ui.style_mut().interaction.selectable_labels = false;
-                            ui.label(
-                                egui::RichText::new(&cat)
-                                    .strong()
-                                    .size(app.config.category_font_size),
-                            );
-                            egui::Grid::new(("shop_pick_grid", cat))
-                                .spacing([8.0, 8.0])
-                                .show(ui, |ui| {
-                                    let mut x = 0.0f32;
-                                    for (name, display, cost, token_cost, _, _) in entries {
-                                        let word_count = display.split_whitespace().count();
-                                        // Every tile draws a button-sized frame, including the no-icon placeholder.
-                                        let item_w = icon_size + pad_x;
-                                        let item_h = icon_size
-                                            + pad_y
-                                            + word_count as f32 * (label_h + spacing_y);
-                                        let start = x;
-                                        let end = x + item_w;
-                                        x = end + 8.0;
-                                        if end < vp_min || start > vp_max {
-                                            ui.allocate_space(egui::vec2(item_w, item_h));
-                                            continue;
-                                        }
-
-                                        ui.vertical(|ui| {
-                                            let already = existing.contains(name);
-                                            let response = draw_item_cell(
-                                                ui,
-                                                app,
-                                                name,
-                                                display,
-                                                *cost,
-                                                *token_cost,
-                                                icon_size,
-                                                false,
-                                            );
-                                            if already {
-                                                ui.label(
-                                                    egui::RichText::new("in shop")
-                                                        .color(egui::Color32::LIGHT_GREEN),
-                                                );
-                                            }
-                                            if response.clicked() {
-                                                chosen = Some(name.clone());
-                                            }
-                                        });
-                                    }
-                                });
-                            ui.add_space(8.0);
-                        }
-                    });
+                let groups: Vec<TileGroup<String>> =
+                    grouped.into_iter().map(|(title, entries)| TileGroup::new(title, entries)).collect();
+                chosen = TileGrid::new(&app.config.style.items).pick(ui, &groups, None, |entry| item_tile(app, &entry.id));
             });
         app.shop_picker_open = open;
         if let Some(name) = chosen {
@@ -1935,11 +1586,13 @@ pub mod sas1 {
         Sas1State, ShopAllView, TransmutePick, TransmutePicker, UpgradeMaterialPick,
         upgrade_material_for_tier, upgrade_material_level, upgrade_material_type,
     };
-    use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, tile_grid};
     use eframe::egui;
     use egui::Ui;
     use sas_parser::sas1::dialog::DialogNode;
     use sas_parser::sas1::loot_names;
+    use sas_ui::tiles::{
+        Badge, Corner, Picture, Tile, TileEntry, TileGrid, TileGroup, TileSelection, picture_button,
+    };
     use std::collections::HashMap;
 
     const COMMANDS: &[&str] = &[
@@ -2068,19 +1721,23 @@ pub mod sas1 {
         state.loot.as_ref()?.find(name)
     }
 
-    fn item_tile(
-        ui: &mut Ui,
-        state: &Sas1State,
-        item_name: &str,
-        icon_size: f32,
-    ) -> egui::Response {
-        let Some(def) = item(state, item_name) else {
-            return crate::tabs::monster_grid::placeholder_tile(ui, icon_size);
-        };
-        image_tile(ui, state, def.img, icon_size)
+    fn item_tile(state: &Sas1State, item_name: &str) -> Tile {
+        Tile::new(item(state, item_name).and_then(|def| picture(state, def.img)))
     }
 
-    fn shop_icon_groups(state: &Sas1State) -> Vec<TileGroup> {
+    fn picture(state: &Sas1State, img: i32) -> Option<Picture> {
+        crate::tabs::icon_picker::picture_for_img(state.item_atlas.as_ref(), Some(&state.image_editor), img)
+    }
+
+    fn count_badge(text: String) -> Badge {
+        Badge::new(Corner::TopLeft, text).color(egui::Color32::from_rgb(220, 220, 140))
+    }
+
+    fn cost_badge(text: String) -> Badge {
+        Badge::new(Corner::BottomRight, text).color(egui::Color32::from_rgb(255, 220, 100))
+    }
+
+    fn shop_icon_groups(state: &Sas1State) -> Vec<TileGroup<i32>> {
         let Some(atlas) = state.item_atlas.as_ref() else {
             return Vec::new();
         };
@@ -2097,34 +1754,6 @@ pub mod sas1 {
                 )
             }),
         )
-    }
-
-    fn image_tile(ui: &mut Ui, state: &Sas1State, img: i32, icon_size: f32) -> egui::Response {
-        let capacity = state.image_editor.capacity as i32;
-        if capacity > 0 && img >= capacity {
-            let local = img - capacity;
-            if let Some((_, handle)) = state
-                .image_editor
-                .icons
-                .iter()
-                .find(|(index, _)| *index == local)
-            {
-                return ui.add(egui::Button::image(
-                    egui::Image::from_texture(handle)
-                        .fit_to_exact_size(egui::vec2(icon_size, icon_size)),
-                ));
-            }
-        }
-        if let Some(atlas) = state.item_atlas.as_ref()
-            && let Some(uv) = atlas.icon_uv_for_img(img)
-        {
-            return ui.add(egui::Button::image(
-                egui::Image::from_texture(&atlas.texture)
-                    .fit_to_exact_size(egui::vec2(icon_size, icon_size))
-                    .uv(uv),
-            ));
-        }
-        crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
     }
 
     pub fn show(state: &mut Sas1State, ui: &mut Ui, config: &ResalinatedConfig) {
@@ -2394,145 +2023,40 @@ pub mod sas1 {
                 })
                 .collect();
 
-            let icon_size = config.item_icon_size;
             ui.style_mut().interaction.selectable_labels = false;
-            let mut gsel = std::mem::take(&mut state.shop_shelf_grid_sel);
-            gsel.begin(ui);
             let show_only = state.shop_show_modified;
-            gsel.display_order.clear();
-            for (line_index, _, _) in &flat {
-                if show_only
-                    && !line_changed(state, npc_index, selected_node, *line_index)
-                {
+            let mut modified = std::collections::HashSet::new();
+            let mut items: HashMap<usize, &str> = HashMap::new();
+            let mut entries = Vec::new();
+            for (line_index, gate, item_name) in &flat {
+                if line_changed(state, npc_index, selected_node, *line_index) {
+                    modified.insert(*line_index);
+                } else if show_only {
                     continue;
                 }
-                gsel.display_order.push(*line_index);
+                let title = item(state, item_name).map_or_else(|| item_name.clone(), display_title);
+                let locked = !matches!(gate, Gate::None);
+                let note = locked.then(|| (gate_label(gate), egui::Color32::from_rgb(200, 200, 120)));
+                entries.push(TileEntry::new(*line_index, title).note(note));
+                items.insert(*line_index, item_name);
             }
-            let mut many = std::collections::HashSet::new();
+            let group = TileGroup::new("", entries);
+            let mut gsel = std::mem::take(&mut state.shop_shelf_grid_sel);
             let mut single = state.shop_entry_selected;
-            egui::ScrollArea::vertical()
-                .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-                .auto_shrink([false; 2])
-                .show_viewport(ui, |ui, viewport| {
-                    let btn_w = icon_size + 2.0 * ui.spacing().button_padding.x;
-                    let cell_w = btn_w + 8.0;
-                    let cols = ((ui.available_width() / cell_w).floor() as usize).max(1);
-                    let label_h = ui.fonts_mut(|f| {
-                        f.row_height(&egui::FontId::proportional(config.grid_font_size))
-                    });
-                    let spacing_y = ui.spacing().item_spacing.y;
-                    let pad_y = 2.0 * ui.spacing().button_padding.y;
-                    let overscan = 3.0 * (icon_size + 2.0 * ui.spacing().button_padding.x);
-                    let vp_min = viewport.min.y - overscan;
-                    let vp_max = viewport.max.y + overscan;
-                    egui::Grid::new(("sas1_shop_shelf", npc_index, selected_node))
-                        .spacing([8.0, 8.0])
-                        .min_col_width(btn_w)
-                        .max_col_width(btn_w)
-                        .show(ui, |ui| {
-                            let mut vis = 0usize;
-                            let mut row_y = 0.0f32;
-                            let mut row_h = 0.0f32;
-                            for (line_index, gate, item_name) in &flat {
-                                let modified = line_changed(
-                                    state,
-                                    npc_index,
-                                    selected_node,
-                                    *line_index,
-                                );
-                                if show_only && !modified {
-                                    continue;
-                                }
-                                let display = item(state, item_name)
-                                    .and_then(|def| {
-                                        def.title
-                                            .first()
-                                            .filter(|title| !title.is_empty())
-                                            .cloned()
-                                    })
-                                    .unwrap_or_else(|| item_name.clone());
-                                let font =
-                                    egui::FontId::proportional(config.grid_font_size);
-                                let name_lines = ui
-                                    .fonts_mut(|fonts| {
-                                        fonts
-                                            .layout(
-                                                display.clone(),
-                                                font.clone(),
-                                                egui::Color32::WHITE,
-                                                btn_w,
-                                            )
-                                            .rows
-                                            .len()
-                                    })
-                                    .max(1);
-                                let gate_line =
-                                    if matches!(gate, Gate::None) { 0 } else { 1 };
-                                let cell_h = icon_size
-                                    + pad_y
-                                    + (name_lines + gate_line) as f32
-                                        * (label_h + spacing_y)
-                                    + label_h;
-                                row_h = row_h.max(cell_h);
-                                let row_visible =
-                                    row_y + row_h >= vp_min && row_y <= vp_max;
-                                if !row_visible {
-                                    ui.allocate_space(egui::vec2(btn_w, cell_h));
-                                } else {
-                                    ui.vertical(|ui| {
-                                        let is_sel = single == Some(*line_index)
-                                            || gsel.is_box_hit(line_index);
-                                        let response =
-                                            item_tile(ui, state, item_name, icon_size);
-                                        gsel.cell(response.rect, *line_index);
-                                        crate::tabs::multisel::paint_sel_outline(
-                                            ui,
-                                            response.rect,
-                                            is_sel,
-                                        );
-                                        ui.set_max_width(response.rect.width());
-                                        crate::tabs::monster_grid::wrapped_label_styled(
-                                            ui,
-                                            &display,
-                                            config.grid_font_size,
-                                            is_sel,
-                                            modified,
-                                        );
-                                        if !matches!(gate, Gate::None) {
-                                            ui.label(
-                                                egui::RichText::new(gate_label(gate))
-                                                    .size(10.0)
-                                                    .color(egui::Color32::from_rgb(
-                                                        200, 200, 120,
-                                                    )),
-                                            );
-                                        }
-                                        let cost = item(state, item_name)
-                                            .map(|def| def.value)
-                                            .unwrap_or(0.0);
-                                        let rect = response.rect;
-                                        crate::tabs::multisel::paint_badge(
-                                            ui,
-                                            rect,
-                                            &format!("{:.0}", cost),
-                                            0,
-                                            egui::Color32::from_rgb(255, 220, 100),
-                                            None,
-                                        );
-                                    });
-                                }
-                                vis += 1;
-                                if vis % cols == 0 {
-                                    ui.end_row();
-                                    row_y += row_h + spacing_y;
-                                    row_h = 0.0;
-                                }
-                            }
-                        });
-                    gsel.update_target();
-                    gsel.paint(ui);
-                    gsel.end(ui, &mut many, &mut single);
-                });
+            let selection = TileSelection {
+                gsel: &mut gsel,
+                selected: &mut single,
+                selected_many: &mut std::collections::HashSet::new(),
+            };
+            TileGrid::new(&config.style.items).fill_window().show(ui, &[group], selection, |entry| {
+                let name = items[&entry.id];
+                let cost = item(state, name).map_or(0.0, |def| def.value);
+                Tile {
+                    badges: vec![cost_badge(format!("{cost:.0}"))],
+                    modified: modified.contains(&entry.id),
+                    ..item_tile(state, name)
+                }
+            });
             state.shop_shelf_grid_sel = gsel;
             state.shop_entry_selected = single;
         });
@@ -3196,11 +2720,7 @@ pub mod sas1 {
                 locations,
                 modified,
             });
-            grouped.entry(group).or_default().push(TileEntry {
-                id,
-                display_name: display,
-                extra_lines: 0,
-            });
+            grouped.entry(group).or_default().push(TileEntry::new(id, display));
         }
         let mut titles: Vec<String> = grouped.keys().cloned().collect();
         titles.sort();
@@ -3208,11 +2728,7 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup {
-                    title,
-                    entries,
-                    ..Default::default()
-                }
+                TileGroup::new(title, entries)
             })
             .collect();
 
@@ -3260,56 +2776,20 @@ pub mod sas1 {
             .clone()
             .and_then(|name| all_entries.iter().position(|entry| entry.item == name));
         let mut many = std::collections::HashSet::new();
-        tile_grid(
-            ui,
-            config.item_icon_size,
-            config.grid_font_size,
-            config.category_font_size,
-            &groups,
-            true,
-            TileSelection {
-                gsel: &mut gsel,
-                selected: &mut selected,
-                selected_many: &mut many,
-            },
-            &mut |ui, entry, metrics, is_sel| {
-                let Some(all) = all_entries.get(entry.id) else {
-                    return crate::tabs::monster_grid::placeholder_tile(ui, config.item_icon_size);
-                };
-                let response = item_tile(ui, state, &all.item, config.item_icon_size);
-                let modified = all.modified;
-                ui.set_max_width(response.rect.width());
-                crate::tabs::monster_grid::wrapped_label_styled(
-                    ui,
-                    &entry.display_name,
-                    metrics.font_size,
-                    is_sel,
-                    modified,
-                );
-                let merchants = all.locations.len();
-                let cost = item(state, &all.item)
-                    .map(|def| def.value)
-                    .unwrap_or(0.0);
-                let rect = response.rect;
-                crate::tabs::multisel::paint_badge(
-                    ui,
-                    rect,
-                    &format!("{merchants}"),
-                    3,
-                    egui::Color32::from_rgb(220, 220, 140),
-                    None,
-                );
-                crate::tabs::multisel::paint_badge(
-                    ui,
-                    rect,
-                    &format!("{:.0}", cost),
-                    0,
-                    egui::Color32::from_rgb(255, 220, 100),
-                    None,
-                );
-                response
-            },
-        );
+        let selection = TileSelection {
+            gsel: &mut gsel,
+            selected: &mut selected,
+            selected_many: &mut many,
+        };
+        TileGrid::new(&config.style.items).show(ui, &groups, selection, |entry| {
+            let all = &all_entries[entry.id];
+            let cost = item(state, &all.item).map_or(0.0, |def| def.value);
+            Tile {
+                badges: vec![count_badge(all.locations.len().to_string()), cost_badge(format!("{cost:.0}"))],
+                modified: all.modified,
+                ..item_tile(state, &all.item)
+            }
+        });
         state.shop_all_grid_sel = gsel;
         state.shop_all_selected =
             selected.and_then(|index| all_entries.get(index).map(|entry| entry.item.clone()));
@@ -3344,11 +2824,7 @@ pub mod sas1 {
                     grouped
                         .entry(loot_names::category_name(def.category).to_string())
                         .or_default()
-                        .push(TileEntry {
-                            id,
-                            display_name: title,
-                            extra_lines: 0,
-                        });
+                        .push(TileEntry::new(id, title));
                 }
             }
         }
@@ -3358,11 +2834,7 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup {
-                    title,
-                    entries,
-                    ..Default::default()
-                }
+                TileGroup::new(title, entries)
             })
             .collect();
 
@@ -3400,66 +2872,23 @@ pub mod sas1 {
                     .clone()
                     .and_then(|name| entries.iter().position(|entry| *entry == name));
                 let mut many = std::collections::HashSet::new();
-                tile_grid(
-                    ui,
-                    config.item_icon_size,
-                    config.grid_font_size,
-                    config.category_font_size,
-                    &groups,
-                    true,
-                    TileSelection {
-                        gsel: &mut gsel,
-                        selected: &mut selected,
-                        selected_many: &mut many,
-                    },
-                    &mut |ui, entry, metrics, is_sel| {
-                        let Some(name) = entries.get(entry.id) else {
-                            return crate::tabs::monster_grid::placeholder_tile(
-                                ui,
-                                config.item_icon_size,
-                            );
-                        };
-                        let mut response = item_tile(ui, state, name, config.item_icon_size);
-                        let modified = transmute_changed(state, name);
-                        ui.set_max_width(response.rect.width());
-                        crate::tabs::monster_grid::wrapped_label_styled(
-                            ui,
-                            &entry.display_name,
-                            metrics.font_size,
-                            is_sel,
-                            modified,
+                let selection = TileSelection {
+                    gsel: &mut gsel,
+                    selected: &mut selected,
+                    selected_many: &mut many,
+                };
+                TileGrid::new(&config.style.items).show(ui, &groups, selection, |entry| {
+                    let name = &entries[entry.id];
+                    let mut tile = Tile { modified: transmute_changed(state, name), ..item_tile(state, name) };
+                    if let Some(path) = item(state, name).and_then(|def| def.upgrade_path.first()) {
+                        tile.badges = vec![count_badge(format!("x{}", path.req_count)), cost_badge(path.cost.to_string())];
+                        tile.hover = format!(
+                            "Material: {} x{}\nCatalyst: {}\nSalt: {}",
+                            path.req_loot, path.req_count, path.out_loot, path.cost
                         );
-                        if let Some(def) = item(state, name)
-                            && let Some(path) = def.upgrade_path.first()
-                        {
-                            crate::tabs::multisel::paint_badge(
-                                ui,
-                                response.rect,
-                                &format!("x{}", path.req_count),
-                                3,
-                                egui::Color32::from_rgb(220, 220, 140),
-                                None,
-                            );
-                            crate::tabs::multisel::paint_badge(
-                                ui,
-                                response.rect,
-                                &format!("{}", path.cost),
-                                0,
-                                egui::Color32::from_rgb(255, 220, 100),
-                                None,
-                            );
-                            response = response.on_hover_text(format!(
-                                "{}\nMaterial: {} x{}\nCatalyst: {}\nSalt: {}",
-                                entry.display_name,
-                                path.req_loot,
-                                path.req_count,
-                                path.out_loot,
-                                path.cost
-                            ));
-                        }
-                        response
-                    },
-                );
+                    }
+                    tile
+                });
                 state.shop_all_grid_sel = gsel;
                 state.shop_all_selected =
                     selected.and_then(|index| entries.get(index).cloned());
@@ -3607,11 +3036,7 @@ pub mod sas1 {
                     grouped
                         .entry(loot_names::category_name(def.category).to_string())
                         .or_default()
-                        .push(TileEntry {
-                            id,
-                            display_name: title,
-                            extra_lines: 0,
-                        });
+                        .push(TileEntry::new(id, title));
                 }
             }
         }
@@ -3621,11 +3046,7 @@ pub mod sas1 {
             .into_iter()
             .map(|title| {
                 let entries = grouped.remove(&title).unwrap_or_default();
-                TileGroup {
-                    title,
-                    entries,
-                    ..Default::default()
-                }
+                TileGroup::new(title, entries)
             })
             .collect();
 
@@ -3663,67 +3084,24 @@ pub mod sas1 {
                     .clone()
                     .and_then(|name| entries.iter().position(|entry| *entry == name));
                 let mut many = std::collections::HashSet::new();
-                tile_grid(
-                    ui,
-                    config.item_icon_size,
-                    config.grid_font_size,
-                    config.category_font_size,
-                    &groups,
-                    true,
-                    TileSelection {
-                        gsel: &mut gsel,
-                        selected: &mut selected,
-                        selected_many: &mut many,
-                    },
-                    &mut |ui, entry, metrics, is_sel| {
-                        let Some(name) = entries.get(entry.id) else {
-                            return crate::tabs::monster_grid::placeholder_tile(
-                                ui,
-                                config.item_icon_size,
-                            );
-                        };
-                        let mut response = item_tile(ui, state, name, config.item_icon_size);
-                        let modified = upgrade_changed(state, name);
-                        ui.set_max_width(response.rect.width());
-                        crate::tabs::monster_grid::wrapped_label_styled(
-                            ui,
-                            &entry.display_name,
-                            metrics.font_size,
-                            is_sel,
-                            modified,
-                        );
-                        if let Some(def) = item(state, name) {
-                            crate::tabs::multisel::paint_badge(
-                                ui,
-                                response.rect,
-                                &format!("T{}", def.upgrade),
-                                3,
-                                egui::Color32::from_rgb(220, 220, 140),
-                                None,
-                            );
-                            response = response.on_hover_text(format!(
-                                "{}\nMaterial type: {}",
-                                entry.display_name,
-                                upgrade_choice_label(state, def.upgrade)
-                            ));
-                        }
-                        if state.upgrade_rules.contains_key(name) {
-                            crate::tabs::multisel::paint_badge(
-                                ui,
-                                response.rect,
-                                "C",
-                                2,
-                                egui::Color32::from_rgb(120, 220, 255),
-                                None,
-                            );
-                            response = response.on_hover_text(format!(
-                                "{}\nCustom upgrade levels",
-                                entry.display_name
-                            ));
-                        }
-                        response
-                    },
-                );
+                let selection = TileSelection {
+                    gsel: &mut gsel,
+                    selected: &mut selected,
+                    selected_many: &mut many,
+                };
+                TileGrid::new(&config.style.items).show(ui, &groups, selection, |entry| {
+                    let name = &entries[entry.id];
+                    let mut tile = Tile { modified: upgrade_changed(state, name), ..item_tile(state, name) };
+                    if let Some(def) = item(state, name) {
+                        tile.badges.push(count_badge(format!("T{}", def.upgrade)));
+                        tile.hover = format!("Material type: {}", upgrade_choice_label(state, def.upgrade));
+                    }
+                    if state.upgrade_rules.contains_key(name) {
+                        tile.badges.push(Badge::new(Corner::TopRight, "C").color(egui::Color32::from_rgb(120, 220, 255)));
+                        tile.hover += "\nCustom upgrade levels";
+                    }
+                    tile
+                });
                 state.shop_all_grid_sel = gsel;
                 state.shop_all_selected =
                     selected.and_then(|index| entries.get(index).cloned());
@@ -4018,7 +3396,7 @@ pub mod sas1 {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Preview:");
-                    image_tile(ui, state, dialog.img, config.item_icon_size);
+                    picture_button(ui, picture(state, dialog.img), config.style.items.single_picture_size());
                 });
                 ui.label(
                     "Icon is an atlas index. After creating the item, edit it in the Items tab to change its other fields.",
@@ -4053,6 +3431,7 @@ pub mod sas1 {
                 Some(&state.image_editor),
                 &groups,
                 dialog.img,
+                &config.style.items,
             ) {
                 dialog.img = img;
                 dialog.picking_icon = false;
@@ -4286,8 +3665,8 @@ pub mod sas1 {
                                     continue;
                                 }
                                 ui.horizontal(|ui| {
-                                    let icon =
-                                        item_tile(ui, state, &def.name, config.item_icon_size);
+                                    let size = config.style.items.single_picture_size();
+                                    let icon = picture_button(ui, picture(state, def.img), size);
                                     if icon.clicked()
                                         || ui
                                             .selectable_label(
@@ -4417,8 +3796,8 @@ pub mod sas1 {
                                 format!("tier {}", def.flags)
                             };
                             ui.horizontal(|ui| {
-                                let icon =
-                                    image_tile(ui, state, def.img, config.item_icon_size);
+                                let size = config.style.items.single_picture_size();
+                                let icon = picture_button(ui, picture(state, def.img), size);
                                 let label = format!("{}  ({})", title, tier);
                                 if icon.clicked()
                                     || ui.selectable_label(is_current, label).clicked()

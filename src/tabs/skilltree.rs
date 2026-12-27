@@ -1,6 +1,7 @@
 //! Salt and Sanctuary skill tree tab.
 
 use crate::anim_history::ui_history_signature;
+use crate::config::ResalinatedConfig;
 use crate::sas1_resalinated::Sas1State;
 use crate::skilltree::{
     IssueLevel, MAX_SKILL_NODES, SKILLTREE_LANGUAGE_NAMES, SkillAffixExt, SkillTreeDrag,
@@ -286,7 +287,7 @@ fn fallback_sheet_name() -> String {
 }
 
 impl Sas1State {
-    pub fn show_skilltree(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub fn show_skilltree(&mut self, ui: &mut Ui, ctx: &egui::Context, config: &ResalinatedConfig) {
         if !ctx.text_edit_focused() {
             let ctrl = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
             let shift = ctx.input(|input| input.modifiers.shift);
@@ -352,7 +353,7 @@ impl Sas1State {
                     .id_salt("sas1_skilltree_inspector_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.show_skilltree_inspector(ui);
+                        self.show_skilltree_inspector(ui, config);
                     });
             });
 
@@ -1100,7 +1101,7 @@ impl Sas1State {
         }
     }
 
-    fn show_skilltree_inspector(&mut self, ui: &mut Ui) {
+    fn show_skilltree_inspector(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
         ui.horizontal(|ui| {
             ui.label("Language:");
             let current = self
@@ -1373,7 +1374,7 @@ impl Sas1State {
         }
         if self.icon_tile_picker.open {
             let texture = self.skilltree.interface_tex.clone();
-            if let Some(result) = self.icon_tile_picker.show(ui.ctx(), texture.as_ref(), 64.0) {
+            if let Some(result) = self.icon_tile_picker.show(ui.ctx(), texture.as_ref(), &config.style.items) {
                 if result.tag == "sas1_skilltree_node_img"
                     && let Some(index) = selected_node
                     && let Some(node) = self

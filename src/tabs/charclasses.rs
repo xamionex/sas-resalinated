@@ -853,7 +853,7 @@ fn show_sas1(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.ctx(),
             sas1.item_atlas.as_ref(),
             Some(&sas1.image_editor),
-            config.item_icon_size,
+            &config.style.items,
         )
     };
     if let Some(outcome) = item_outcome {
@@ -1411,7 +1411,7 @@ fn show_sas2(app: &mut ResalinatedApp, ui: &mut Ui) {
             ui.ctx(),
             item_atlas.as_ref(),
             Some(image_editor),
-            config.item_icon_size,
+            &config.style.items,
         )
     };
     if let Some(outcome) = item_outcome {

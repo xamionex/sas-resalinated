@@ -1,4 +1,4 @@
-//! Your SaS2 Monsters tab now draws its grid through the shared `tile_grid`. This keeps its behaviour pinned.
+//! Your SaS2 Monsters tab now draws its grid through the shared `TileGrid`. This keeps its behaviour pinned.
 mod support;
 use eframe::egui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef};

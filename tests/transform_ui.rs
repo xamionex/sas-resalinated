@@ -294,7 +294,7 @@ fn sas1_skill_tree_backgrounds_resize_and_rotate() {
     tree.zoom = 1.0;
     let mut rig = Rig::new(screen, state, |ui, state| {
         let ctx = ui.ctx().clone();
-        state.show_skilltree(ui, &ctx)
+        state.show_skilltree(ui, &ctx, &ResalinatedConfig::default())
     });
     image_checks(&mut rig, |state| {
         let image = &state.skilltree.catalog.as_ref().unwrap().imgs[0];

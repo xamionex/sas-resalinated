@@ -2,8 +2,7 @@
 
 use super::ResalinatedApp;
 use crate::config::{
-    default_category_font_size, default_drag_sensitivity, default_grid_font_size,
-    default_item_icon_size, default_map_max_sprites, default_sidebar_font_size, default_tabs_font_size,
+    default_drag_sensitivity, default_map_max_sprites, default_sidebar_font_size, default_tabs_font_size,
 };
 use eframe::egui;
 use rfd::FileDialog;
@@ -143,20 +142,6 @@ impl ResalinatedApp {
                 let config = &mut self.config;
                 for (label, value, range, suffix, default) in [
                     (
-                        "Item icons",
-                        &mut config.item_icon_size,
-                        32.0..=128.0,
-                        "px",
-                        default_item_icon_size(),
-                    ),
-                    (
-                        "Grid font",
-                        &mut config.grid_font_size,
-                        6.0..=24.0,
-                        "pt",
-                        default_grid_font_size(),
-                    ),
-                    (
                         "Sidebar font",
                         &mut config.sidebar_font_size,
                         6.0..=24.0,
@@ -169,13 +154,6 @@ impl ResalinatedApp {
                         6.0..=24.0,
                         "pt",
                         default_tabs_font_size(),
-                    ),
-                    (
-                        "Category font",
-                        &mut config.category_font_size,
-                        6.0..=24.0,
-                        "pt",
-                        default_category_font_size(),
                     ),
                 ] {
                     ui.label(label);
@@ -194,6 +172,7 @@ impl ResalinatedApp {
                     ui.end_row();
                 }
             });
+        ui.weak("Pictures and their names are in Settings -> Style.");
 
         ui.separator();
         ui.heading("Map");

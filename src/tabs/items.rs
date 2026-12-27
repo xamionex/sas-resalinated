@@ -1,76 +1,27 @@
 use crate::app::ResalinatedApp;
 use crate::atlas::ItemAtlas;
+use crate::image_editor::ImageEditor;
 use crate::magic_slot::MagicSlotOverrides;
 use crate::spell_weapons::WEAPON_MAGIC_SLOT_IDS;
+use crate::tabs::icon_picker::picture_for_img;
 use crate::tabs::utils::{
     CHANGED_COLOR, field_row, language_indices, language_name, language_short,
 };
 use eframe::egui;
-use egui::{Response, Ui};
+use egui::Ui;
 use sas_parser::Game;
 use sas_parser::loot_catalog::{LootCatalog, LootDef, LootField, LootFieldValue};
 use sas_parser::loot_names;
+use sas_ui::tiles::{Picture, Tile, TileEntry, TileGrid, TileGroup, TileSelection};
 use std::collections::HashMap;
 
-/// Draw one icon button.
-/// Vanilla icons come from the items atlas
-/// An icon at or beyond the vanilla capacity is a custom icon drawn from the custom-icon atlas.
-/// A missing/empty icon renders an invisible placeholder so grid columns stay aligned.
-pub fn draw_image_button(
-    ui: &mut Ui,
-    atlas: Option<&ItemAtlas>,
-    def: Option<&LootDef>,
-    icon_size: f32,
-    image_editor: &crate::image_editor::ImageEditor,
-) -> Response {
-    // Custom icon?
-    if let Some(d) = def {
-        let cap = image_editor.capacity as i32;
-        if cap > 0 && d.img >= cap {
-            let local = d.img - cap;
-            if let Some((_, handle)) = image_editor.icons.iter().find(|(i, _)| *i == local) {
-                return ui.add(egui::Button::image(
-                    egui::Image::from_texture(handle)
-                        .fit_to_exact_size(egui::vec2(icon_size, icon_size)),
-                ));
-            }
-        }
-    }
+pub const DISABLED_NOTE: (&str, egui::Color32) = ("(disabled)", egui::Color32::from_rgb(220, 120, 120));
 
-    let uv = atlas.zip(def).and_then(|(a, d)| {
-        a.icon_uv(d).or_else(|| {
-            // Some custom items carry a usable alternate image while the primary one is outside the atlas.
-            (d.alt_img > 0)
-                .then(|| a.icon_uv_for_img(d.alt_img))
-                .flatten()
-        })
-    });
-    if let (Some(uv), Some(atlas)) = (uv, atlas) {
-        ui.add(egui::Button::image(
-            egui::Image::from_texture(&atlas.texture)
-                .fit_to_exact_size(egui::vec2(icon_size, icon_size))
-                .uv(uv),
-        ))
-    } else {
-        crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
-    }
-}
-
-/// Render a word-wrapped item name. When `selected`, the name is green.
-pub fn add_item_label(ui: &mut Ui, title: &str, font_size: f32, selected: bool) {
-    let color = if selected {
-        egui::Color32::LIGHT_GREEN
-    } else {
-        ui.visuals().text_color()
-    };
-    for word in title.split_whitespace() {
-        ui.add(
-            egui::Label::new(egui::RichText::new(word).size(font_size).color(color))
-                .wrap_mode(egui::TextWrapMode::Truncate)
-                .halign(egui::Align::Center)
-                .show_tooltip_when_elided(false),
-        );
-    }
+/// The icon of an item. Vanilla icons come from the items atlas, custom ones have an index past its capacity.
+pub fn item_picture(atlas: Option<&ItemAtlas>, def: &LootDef, image_editor: &ImageEditor) -> Option<Picture> {
+    let picture = |img| picture_for_img(atlas, Some(image_editor), img);
+    // Some custom items carry a usable alternate image while the primary one is outside the atlas.
+    picture(def.img).or_else(|| (def.alt_img > 0).then(|| picture(def.alt_img)).flatten())
 }
 
 /// Display title at the selected language, falling back to English and the internal name.
@@ -566,72 +517,32 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         let mut gsel = std::mem::take(&mut app.items_grid_sel);
         let mut selected = app.selected_item_idx;
         let mut many = std::mem::take(&mut app.selected_item_idxs);
-        let groups: Vec<crate::tabs::monster_grid::TileGroup> = categories
+        let groups: Vec<TileGroup> = categories
             .into_iter()
             .map(|cat| {
-                let entries = grouped
-                    .remove(&cat)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(idx, def)| crate::tabs::monster_grid::TileEntry {
-                        id: idx,
-                        display_name: item_title(def, app.item_language),
-                        extra_lines: if app.loot_disabled.contains(&def.name) {
-                            1
-                        } else {
-                            0
-                        },
-                    })
-                    .collect();
-                crate::tabs::monster_grid::TileGroup {
-                    title: cat,
-                    entries,
-                    ..Default::default()
-                }
+                let items = grouped.remove(&cat).unwrap_or_default().into_iter();
+                let entries = items.map(|(idx, def)| {
+                    let note = app.loot_disabled.contains(&def.name).then_some(DISABLED_NOTE);
+                    TileEntry::new(idx, item_title(def, app.item_language)).note(note)
+                });
+                TileGroup::new(cat, entries.collect())
             })
             .collect();
-        crate::tabs::monster_grid::tile_grid(
-            ui,
-            app.config.item_icon_size,
-            app.config.grid_font_size,
-            app.config.category_font_size,
-            &groups,
-            true,
-            crate::tabs::monster_grid::TileSelection {
-                gsel: &mut gsel,
-                selected: &mut selected,
-                selected_many: &mut many,
-            },
-            &mut |ui, entry, metrics, is_sel| {
-                let def = app
-                    .working_catalog
-                    .as_ref()
-                    .and_then(|catalog| catalog.loot_defs.get(entry.id));
-                let response = draw_image_button(
-                    ui,
-                    app.item_atlas.as_ref(),
-                    def,
-                    metrics.icon_size,
-                    &app.image_editor,
-                );
-                ui.set_max_width(response.rect.width());
-                let modified = def.is_some_and(|def| sas2_item_modified(app, def));
-                crate::tabs::monster_grid::wrapped_label_styled(
-                    ui,
-                    &entry.display_name,
-                    metrics.font_size,
-                    is_sel,
-                    modified,
-                );
-                if def.is_some_and(|def| app.loot_disabled.contains(&def.name)) {
-                    ui.label(
-                        egui::RichText::new("(disabled)")
-                            .color(egui::Color32::from_rgb(220, 120, 120)),
-                    );
-                }
-                response
-            },
-        );
+        let selection = TileSelection {
+            gsel: &mut gsel,
+            selected: &mut selected,
+            selected_many: &mut many,
+        };
+        let catalog = app.working_catalog.as_ref();
+        TileGrid::new(&app.config.style.items).show(ui, &groups, selection, |entry| {
+            let Some(def) = catalog.and_then(|catalog| catalog.loot_defs.get(entry.id)) else {
+                return Tile::default();
+            };
+            Tile {
+                modified: sas2_item_modified(app, def),
+                ..Tile::new(item_picture(app.item_atlas.as_ref(), def, &app.image_editor))
+            }
+        });
         app.items_grid_sel = gsel;
         app.selected_item_idx = selected;
         app.selected_item_idxs = many;
@@ -1853,7 +1764,6 @@ fn show_lootdef_editor(
                                     Some(&app.image_editor),
                                     choice.img,
                                     20.0,
-                                    false,
                                 );
                             }
                             if ui.button(&current_display).clicked() {
@@ -2412,6 +2322,7 @@ fn show_lootdef_editor(
         Some(&app.image_editor),
         &game_groups,
         current_img,
+        &app.config.style.items,
     ) {
         if let Some(def) = app
             .working_catalog
@@ -2499,7 +2410,6 @@ fn show_lootdef_editor(
                                         Some(&app.image_editor),
                                         choice.img,
                                         22.0,
-                                        false,
                                     );
                                     let entry_label = format!(
                                         "{}{} ({})",
@@ -2612,18 +2522,18 @@ pub mod sas1 {
     use crate::sas1_resalinated::Sas1State;
     use crate::tabs::icon_picker;
     use crate::tabs::picker::ChoiceEntry;
-    use crate::tabs::monster_grid::{
-        TileEntry, TileGroup, TileSelection, tile_grid, wrapped_label_styled,
-    };
+    use super::DISABLED_NOTE;
     use crate::tabs::utils::{
         CHANGED_COLOR, field_row, language_indices, language_name, language_short,
     };
     use eframe::egui;
-    use egui::{Ui, vec2};
+    use egui::Ui;
     use sas_parser::Game;
     use sas_parser::sas1::catalog::{LootDef, upgrade_path_count, value_count};
     use sas_parser::sas1::loot_names;
     use sas_parser::sidecars::ItemExtFile;
+    use sas_ui::TileStyle;
+    use sas_ui::tiles::{Tile, TileEntry, TileGrid, TileGroup, TileSelection};
     use std::collections::{HashMap, HashSet};
 
     const TAG_ITEM_TYPE: &str = "sas1_item_type";
@@ -2739,7 +2649,6 @@ pub mod sas1 {
             let filter = self.item_search.trim().to_lowercase();
             let atlas = self.item_atlas.as_ref();
             let mut icons: HashMap<usize, i32> = HashMap::new();
-            let mut disabled_ids: HashSet<usize> = HashSet::new();
             let mut modified_ids: HashSet<usize> = HashSet::new();
             let mut grouped: HashMap<String, Vec<TileEntry>> = HashMap::new();
             if let Some(loot) = self.loot.as_ref() {
@@ -2753,21 +2662,14 @@ pub mod sas1 {
                         };
                         let title = localized_title(item, self.item_language);
                         icons.insert(flat_id, item.img);
-                        let disabled = self.item_disabled.contains(&item.name);
-                        if disabled {
-                            disabled_ids.insert(flat_id);
-                        }
+                        let note = self.item_disabled.contains(&item.name).then_some(DISABLED_NOTE);
                         if self.item_is_modified(item, item_ext) {
                             modified_ids.insert(flat_id);
                         }
                         grouped
                             .entry(loot_names::type_label(item.category, item.loot_type))
                             .or_default()
-                            .push(TileEntry {
-                                id: flat_id,
-                                display_name: title,
-                                extra_lines: if disabled { 1 } else { 0 },
-                            });
+                            .push(TileEntry::new(flat_id, title).note(note));
                     }
                 }
             }
@@ -2777,88 +2679,35 @@ pub mod sas1 {
                 .into_iter()
                 .map(|title| {
                     let entries = grouped.remove(&title).unwrap_or_default();
-                    TileGroup {
-                        title,
-                        entries,
-                        ..Default::default()
-                    }
+                    TileGroup::new(title, entries)
                 })
                 .collect();
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::central_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
                 .show(ui, |ui| {
-                    let icon_size = config.item_icon_size;
                     let mut gsel = std::mem::take(&mut self.item_grid_sel);
                     let mut selected = self.item_selected;
                     let mut many = std::mem::take(&mut self.item_selected_many);
-                    let custom_capacity = self.image_editor.capacity as i32;
-                    let custom_icons = &self.image_editor.icons;
-                    tile_grid(
-                        ui,
-                        icon_size,
-                        config.grid_font_size,
-                        config.category_font_size,
-                        &groups,
-                        true,
-                        TileSelection {
-                            gsel: &mut gsel,
-                            selected: &mut selected,
-                            selected_many: &mut many,
-                        },
-                        &mut |ui, entry, metrics, is_sel| {
-                            let img = icons.get(&entry.id).copied().unwrap_or(-1);
-                            let response = if custom_capacity > 0 && img >= custom_capacity {
-                                let local = img - custom_capacity;
-                                if let Some((_, handle)) =
-                                    custom_icons.iter().find(|(index, _)| *index == local)
-                                {
-                                    ui.add(egui::Button::image(
-                                        egui::Image::from_texture(handle)
-                                            .fit_to_exact_size(vec2(icon_size, icon_size)),
-                                    ))
-                                } else {
-                                    crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
-                                }
-                            } else if let Some((atlas, uv)) =
-                                atlas.and_then(|a| a.icon_uv_for_img(img).map(|uv| (a, uv)))
-                            {
-                                ui.add(egui::Button::image(
-                                    egui::Image::from_texture(&atlas.texture)
-                                        .fit_to_exact_size(vec2(icon_size, icon_size))
-                                        .uv(uv),
-                                ))
-                            } else {
-                                crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
-                            };
-                            let modified = modified_ids.contains(&entry.id);
-                            ui.set_max_width(response.rect.width());
-                            wrapped_label_styled(
-                                ui,
-                                &entry.display_name,
-                                metrics.font_size,
-                                is_sel,
-                                modified,
-                            );
-                            if disabled_ids.contains(&entry.id) {
-                                ui.label(
-                                    egui::RichText::new("(disabled)")
-                                        .color(egui::Color32::from_rgb(220, 120, 120)),
-                                );
-                            }
-                            response
-                        },
-                    );
+                    let selection = TileSelection {
+                        gsel: &mut gsel,
+                        selected: &mut selected,
+                        selected_many: &mut many,
+                    };
+                    TileGrid::new(&config.style.items).show(ui, &groups, selection, |entry| Tile {
+                        modified: modified_ids.contains(&entry.id),
+                        ..Tile::new(icon_picker::picture_for_img(atlas, Some(&self.image_editor), icons[&entry.id]))
+                    });
                     self.item_grid_sel = gsel;
                     self.item_selected = selected;
                     self.item_selected_many = many;
                 });
 
-            self.show_icon_picker(ui.ctx());
+            self.show_icon_picker(ui.ctx(), &config.style.items);
             self.show_remove_all_by_type(ui.ctx());
         }
 
-        fn show_icon_picker(&mut self, ctx: &egui::Context) {
+        fn show_icon_picker(&mut self, ctx: &egui::Context, style: &TileStyle) {
             let current = self
                 .item_selected
                 .and_then(|id| self.item_at(id))
@@ -2872,6 +2721,7 @@ pub mod sas1 {
                 Some(&self.image_editor),
                 &game_groups,
                 current,
+                style,
             ) {
                 if let Some(def) = self.item_selected.and_then(|id| self.item_at_mut(id)) {
                     def.img = img;
@@ -2879,7 +2729,7 @@ pub mod sas1 {
             }
         }
 
-        fn game_icon_groups(&self) -> Vec<TileGroup> {
+        fn game_icon_groups(&self) -> Vec<TileGroup<i32>> {
             let Some(atlas) = self.item_atlas.as_ref() else {
                 return Vec::new();
             };

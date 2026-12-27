@@ -1,8 +1,8 @@
 use crate::app::ResalinatedApp;
-use crate::tabs::monster_grid::{self, GridMetrics};
 use eframe::egui;
 use egui::Ui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterFieldValue};
+use sas_ui::tiles::{Tile, TileEntry, TileGrid, TileGroup, TileSelection};
 use std::collections::{HashMap, HashSet};
 
 /// How the monster grid is grouped.
@@ -547,135 +547,53 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     });
     ui.separator();
 
+    let groups: Vec<TileGroup> = grouped
+        .iter()
+        .map(|((_, title), indices)| {
+            let entries = indices.iter().map(|&i| TileEntry::new(i, &entries[i].display).note(entry_note(&entries[i], area)));
+            TileGroup::new(title, entries.collect())
+        })
+        .collect();
+    let pool = app.hazeburnt_spawns.get(&area);
+    let in_pool = |index: usize| pool.is_some_and(|names| names.contains(&entries[index].name));
     let mut gsel = std::mem::take(&mut app.hazeburnt_grid_sel);
-    gsel.begin(ui);
-    gsel.display_order.clear();
-    for indices in grouped.values() {
-        for &i in indices {
-            gsel.display_order.push(i);
+    let selection = TileSelection {
+        gsel: &mut gsel,
+        selected: &mut app.hazeburnt_selected_single,
+        selected_many: &mut app.hazeburnt_selected_multi,
+    };
+    let ctx = ui.ctx().clone();
+    // Green means that the monster is in this area's pool, so what is selected for Enable and Disable is orange.
+    let grid = TileGrid::new(app.config.style.monsters()).chosen_color(egui::Color32::from_rgb(230, 150, 60));
+    let shown = grid.show(ui, &groups, selection, |tile| {
+        let entry = &entries[tile.id];
+        let green = in_pool(tile.id).then_some(egui::Color32::LIGHT_GREEN);
+        let hover = format!(
+            "Click to {} Area {}'s spawn pool{}",
+            if green.is_some() { "remove from" } else { "add to" },
+            area,
+            if entry.hazeburnt {
+                ""
+            } else {
+                "\nNot hazeburnt in vanilla: spawning it from a pool gives it the hazeburnt behavior."
+            }
+        );
+        Tile {
+            name_color: green,
+            outline: green,
+            hover,
+            ..app.monster_texture_cache.tile(&ctx, &entry.char_def, &entry.texture)
+        }
+    });
+    let clicked = shown.iter().find(|tile| tile.response.clicked()).map(|tile| (tile.id, in_pool(tile.id)));
+    if let Some((index, was_in_pool)) = clicked.filter(|_| app.config.hazeburnt_toggle_on_click) {
+        let name = &entries[index].name;
+        let pool = app.hazeburnt_spawns.entry(area).or_default();
+        if was_in_pool {
+            pool.remove(name);
+        } else {
+            pool.insert(name.clone());
         }
     }
-
-    egui::ScrollArea::both()
-        .scroll_source(crate::tabs::multisel::grid_scroll_source(ui))
-        .auto_shrink([false; 2])
-        .show_viewport(ui, |ui, viewport| {
-            let metrics = GridMetrics::new(
-                ui,
-                app.config.item_icon_size,
-                app.config.grid_font_size,
-                app.config.category_font_size,
-                8.0,
-                8.0,
-            );
-            let overscan = 3.0 * (metrics.icon_size + metrics.pad_x);
-            let vp_min = viewport.min.x - overscan;
-            let vp_max = viewport.max.x + overscan;
-
-            for ((_, cat), indices) in &grouped {
-                ui.style_mut().interaction.selectable_labels = false;
-                ui.label(
-                    egui::RichText::new(cat)
-                        .strong()
-                        .size(metrics.category_font_size),
-                );
-
-                egui::Grid::new(("hazeburnt_spawns", cat))
-                    .spacing([metrics.spacing_x, metrics.spacing_y])
-                    .show(ui, |ui| {
-                        let mut x = 0.0f32;
-                        for &i in indices {
-                            let Some(entry) = entries.get(i) else { continue };
-                            let selected = app
-                                .hazeburnt_spawns
-                                .get(&area)
-                                .map(|names| names.contains(&entry.name))
-                                .unwrap_or(false);
-                            let note = entry_note(entry, area);
-                            let item_size = metrics.tile_size(
-                                &entry.display,
-                                if note.is_some() { 1 } else { 0 },
-                            );
-                            let start = x;
-                            let end = x + item_size.x;
-                            x = end + metrics.spacing_x;
-                            if end < vp_min || start > vp_max {
-                                ui.allocate_space(item_size);
-                                continue;
-                            }
-
-                            let tex = if entry.texture.is_empty() {
-                                None
-                            } else {
-                                app.monster_texture_cache.get_or_assemble(
-                                    ui.ctx(),
-                                    &entry.char_def,
-                                    &entry.texture,
-                                )
-                            };
-                            let response = ui
-                                .vertical(|ui| {
-                                    monster_grid::monster_tile(
-                                        ui,
-                                        tex.as_ref(),
-                                        &entry.display,
-                                        &metrics,
-                                        selected,
-                                        note.as_ref().map(|(t, c)| (t.as_str(), *c)),
-                                    )
-                                })
-                                .inner;
-                            gsel.cell(response.rect, i);
-                            let ui_selected = app.hazeburnt_selected_multi.contains(&i)
-                                || app.hazeburnt_selected_single == Some(i)
-                                || gsel.is_box_hit(&i);
-                            // Green border: the monster is in this area's pool.
-                            crate::tabs::multisel::paint_sel_outline(
-                                ui,
-                                response.rect,
-                                selected,
-                            );
-                            // Orange border: the tile is selected in the UI (Enable/Disable target).
-                            crate::tabs::multisel::paint_outline_colored(
-                                ui,
-                                response.rect,
-                                ui_selected.then_some(egui::Color32::from_rgb(230, 150, 60)),
-                            );
-
-                            let hover = format!(
-                                "{}\nClick to {} Area {}'s spawn pool{}",
-                                entry.display,
-                                if selected { "remove from" } else { "add to" },
-                                area,
-                                if entry.hazeburnt {
-                                    ""
-                                } else {
-                                    "\nNot hazeburnt in vanilla: spawning it from a pool gives it the hazeburnt behavior."
-                                }
-                            );
-                            if response.on_hover_text(hover).clicked()
-                                && app.config.hazeburnt_toggle_on_click
-                            {
-                                let set = app.hazeburnt_spawns.entry(area).or_default();
-                                if selected {
-                                    set.remove(&entry.name);
-                                } else {
-                                    set.insert(entry.name.clone());
-                                }
-                            }
-                        }
-                    });
-
-                ui.add_space(8.0);
-            }
-
-            gsel.update_target();
-            gsel.paint(ui);
-            gsel.end(
-                ui,
-                &mut app.hazeburnt_selected_multi,
-                &mut app.hazeburnt_selected_single,
-            );
-        });
     app.hazeburnt_grid_sel = gsel;
 }

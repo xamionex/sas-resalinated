@@ -1,10 +1,14 @@
 //! Shared popup pickers for IDs and named choices.
 
-use crate::tabs::monster_grid::{TileEntry, TileGroup, TileSelection, monster_label, tile_grid};
-use crate::tabs::multisel::GridSel;
 use eframe::egui;
 use egui::{Color32, Rect, RichText, TextureHandle};
-use std::collections::HashSet;
+use sas_ui::TileStyle;
+use sas_ui::tiles::{Picture, Tile, TileEntry, TileGrid, TileGroup};
+
+/// Icons are picked by how they look, so they are never as small as in some styles.
+pub fn icon_style(items: &TileStyle) -> TileStyle {
+    TileStyle { picture_size: items.picture_size.max(64.0), ..items.clone() }
+}
 
 /// One named choice in a `ChoicePicker`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,7 +205,7 @@ impl IconTilePicker {
         &mut self,
         ctx: &egui::Context,
         texture: Option<&TextureHandle>,
-        icon_size: f32,
+        style: &TileStyle,
     ) -> Option<ChoiceResult> {
         if !self.open {
             return None;
@@ -252,61 +256,13 @@ impl IconTilePicker {
                     ui.label("No icons match the search.");
                     return;
                 }
-                let group = TileGroup {
-                    title: format!("Icons ({})", visible.len()),
-                    entries: visible
-                        .iter()
-                        .enumerate()
-                        .map(|(index, entry)| TileEntry {
-                            id: index,
-                            display_name: entry.label.clone(),
-                            extra_lines: 0,
-                        })
-                        .collect(),
-                    ..Default::default()
-                };
-                let mut gsel = GridSel::default();
-                let mut selected = visible
-                    .iter()
-                    .position(|entry| Some(entry.value) == self.current);
-                let mut many = HashSet::new();
-                let font_size = ui
-                    .style()
-                    .text_styles
-                    .get(&egui::TextStyle::Body)
-                    .map(|font| font.size)
-                    .unwrap_or(13.0);
-                tile_grid(
-                    ui,
-                    icon_size,
-                    font_size,
-                    font_size,
-                    &[group],
-                    false,
-                    TileSelection {
-                        gsel: &mut gsel,
-                        selected: &mut selected,
-                        selected_many: &mut many,
-                    },
-                    &mut |ui, entry, metrics, is_sel| {
-                        let icon = &visible[entry.id];
-                        let response = if let Some(texture) = texture {
-                            ui.add(egui::Button::image(
-                                egui::Image::from_texture(texture)
-                                    .fit_to_exact_size(egui::vec2(icon_size, icon_size))
-                                    .uv(icon.uv),
-                            ))
-                        } else {
-                            crate::tabs::monster_grid::placeholder_tile(ui, icon_size)
-                        };
-                        ui.set_max_width(response.rect.width());
-                        monster_label(ui, &entry.display_name, metrics.font_size, is_sel);
-                        if response.clicked() {
-                            picked = Some(icon.value);
-                        }
-                        response
-                    },
-                );
+                let entries = visible.iter().enumerate().map(|(index, entry)| TileEntry::new(index, &entry.label));
+                let group = TileGroup::new(format!("Icons ({})", visible.len()), entries.collect());
+                let current = visible.iter().position(|entry| Some(entry.value) == self.current);
+                let clicked = TileGrid::new(&icon_style(style)).pick(ui, &[group], current.as_ref(), |entry| {
+                    Tile::new(texture.map(|texture| Picture::cell(texture.id(), visible[entry.id].uv)))
+                });
+                picked = clicked.map(|index| visible[index].value);
             });
         if let Some(value) = picked {
             self.open = false;
