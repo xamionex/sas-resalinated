@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.9.2
+- Salt and Sacrifice: The Flags lists in the Items and Monsters tabs show up to 10 rows too
+
 ## 2.9.1
 - Salt and Sacrifice: The Fields and Drops lists in the Monsters tab show up to 10 rows instead of 3
 
