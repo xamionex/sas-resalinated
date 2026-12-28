@@ -194,42 +194,35 @@ fn drawing_a_monster_changes_nothing() {
 }
 
 #[test]
-fn fields_and_drops_show_ten_rows_in_a_full_sidebar() {
+fn fields_flags_and_drops_show_ten_rows_in_a_full_sidebar() {
+    let is_field = |text: &str| text.split_once(": ").is_some_and(|(id, _)| id.parse::<i32>().is_ok());
+    let is_flag = |text: &str| text.starts_with('[');
+    let is_drop = |text: &str| text.starts_with("Item ") && text.ends_with(':');
     for font_size in [12.0, 18.0] {
-        let mut screen = Screen::new();
-        let mut app = app();
-        app.config.sidebar_font_size = font_size;
-        let fields = (0..67).map(|id| MonsterField { id, data_type: 0, value: MonsterFieldValue::Float(1.0) });
-        app.working_monster_catalog.as_mut().unwrap().monsters[0].fields = fields.collect();
-        app.selected_monster_idx = Some(0);
-        // A tall window to open the list, then a normal one where the sidebar has to scroll.
-        screen.size.y = 4000.0;
-        screen.settle(&mut app, &run);
-        let header = screen.texts().iter().find(|(text, _)| text.starts_with("Fields (")).unwrap().1;
-        screen.click(header, &mut app, &run);
-        for _ in 0..10 {
+        let rows = |list: &str, matches: &dyn Fn(&str) -> bool| {
+            let mut screen = Screen::new();
+            let mut app = app();
+            app.config.sidebar_font_size = font_size;
+            let fields = (0..67).map(|id| MonsterField { id, data_type: 0, value: MonsterFieldValue::Float(1.0) });
+            app.working_monster_catalog.as_mut().unwrap().monsters[0].fields = fields.collect();
+            app.selected_monster_idx = Some(0);
+            // A tall window to open the list, then a normal one where the sidebar has to scroll.
+            screen.size.y = 4000.0;
             screen.settle(&mut app, &run);
+            let header = screen.texts().iter().find(|(text, _)| text.starts_with(list)).unwrap().1;
+            if list != "Drops" {
+                screen.click(header, &mut app, &run);
+            }
+            for _ in 0..10 {
+                screen.settle(&mut app, &run);
+            }
+            screen.size.y = 900.0;
+            screen.most_visible(egui::pos2(header.x, 20.0), &mut app, &run, matches)
+        };
+        for (list, matches) in [("Fields (", &is_field as &dyn Fn(&str) -> bool), ("Flags (", &is_flag)] {
+            let shown = rows(list, matches);
+            assert!((10..=12).contains(&shown), "{list} shows {shown} rows at font size {font_size}");
         }
-        screen.size.y = 900.0;
-        screen.settle(&mut app, &run);
-        let (mut most_fields, mut most_drops) = (0, 0);
-        for _ in 0..80 {
-            // The left edge of the panel, so the lists themselves do not take the scrolling.
-            let wheel = egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -60.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: Default::default(),
-            };
-            let pointer = egui::Event::PointerMoved(egui::pos2(header.x, 20.0));
-            screen.frame(vec![pointer, wheel], &mut app, &run);
-            screen.settle(&mut app, &run);
-            let count = |matches: &dyn Fn(&str) -> bool| screen.texts().iter().filter(|(text, _)| matches(text)).count();
-            let is_field = |text: &str| text.split_once(": ").is_some_and(|(id, _)| id.parse::<i32>().is_ok());
-            most_fields = most_fields.max(count(&is_field));
-            most_drops = most_drops.max(count(&|text| text.starts_with("Item ") && text.ends_with(':')));
-        }
-        assert!((10..=12).contains(&most_fields), "{most_fields} fields at font size {font_size}");
-        assert_eq!(most_drops, 5, "font size {font_size}");
+        assert_eq!(rows("Drops", &is_drop), 5, "font size {font_size}");
     }
 }

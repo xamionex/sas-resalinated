@@ -106,12 +106,15 @@ pub(crate) fn store_width(panel: &egui::Response, saved: &mut f32) -> bool {
     changed
 }
 
-/// A list inside a scrolling sidebar that shows up to `rows` rows before it scrolls.
+/// Rows a list in a sidebar shows before it scrolls.
+const LIST_ROWS: f32 = 10.0;
+
+/// A list inside a scrolling sidebar, like the fields or flags.
 /// Without the minimum height, egui shrinks it to about 3 rows when the sidebar is full.
-pub(crate) fn row_list(ui: &Ui, rows: usize) -> egui::ScrollArea {
+pub(crate) fn row_list(ui: &Ui) -> egui::ScrollArea {
     let spacing = ui.spacing();
     let text = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * spacing.button_padding.y;
-    let height = rows as f32 * (text.max(spacing.interact_size.y) + spacing.item_spacing.y);
+    let height = LIST_ROWS * (text.max(spacing.interact_size.y) + spacing.item_spacing.y);
     egui::ScrollArea::vertical()
         .max_height(height)
         .min_scrolled_height(height)

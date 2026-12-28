@@ -6,7 +6,7 @@ use crate::spell_weapons::WEAPON_MAGIC_SLOT_IDS;
 use crate::tabs::icon_picker::picture_for_img;
 use crate::tabs::utils::{
     CHANGED_COLOR, MIN_LIST_WIDTH, field_row_wrapped, language_indices, language_name, language_short,
-    left_panel, right_panel, store_width,
+    left_panel, right_panel, row_list, store_width,
 };
 use eframe::egui;
 use egui::Ui;
@@ -2007,8 +2007,7 @@ fn show_item_dropdowns(
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
+                row_list(ui)
                     .show(ui, |ui| {
                         show_flag_checkboxes(
                             ui,

@@ -75,6 +75,23 @@ impl Screen {
         self.frame(Vec::new(), world, run);
     }
 
+    /// Scroll down with the pointer at `pos` and return the most texts that were visible at once and that `matches` accepts.
+    pub fn most_visible<W>(&mut self, pos: Pos2, world: &mut W, run: &impl Fn(&mut egui::Ui, &mut W), matches: impl Fn(&str) -> bool) -> usize {
+        let mut most = 0;
+        for _ in 0..80 {
+            let wheel = Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -60.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Default::default(),
+            };
+            self.frame(vec![Event::PointerMoved(pos), wheel], world, run);
+            self.settle(world, run);
+            most = most.max(self.texts.iter().filter(|(text, _)| matches(text)).count());
+        }
+        most
+    }
+
     /// Click across a region, row by row, until `done` returns true.
     pub fn sweep<W>(
         &mut self,

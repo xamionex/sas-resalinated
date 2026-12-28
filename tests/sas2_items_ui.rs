@@ -338,3 +338,18 @@ fn general_rows_are_left_of_the_list_and_dropdowns_right_of_it() {
         assert!(x(text) > list, "{text}");
     }
 }
+
+#[test]
+fn flags_show_ten_rows_in_a_full_sidebar() {
+    let mut app = app(vec![item("sword", 0)]);
+    let mut screen = screen(&mut app);
+    open_all(&mut screen, &mut app);
+    let header = screen.texts().iter().find(|(text, _)| text.starts_with("Flags (")).unwrap().1;
+    screen.click(header, &mut app, &run);
+    for _ in 0..10 {
+        screen.settle(&mut app, &run);
+    }
+    screen.size.y = 500.0;
+    let shown = screen.most_visible(egui::pos2(header.x, 20.0), &mut app, &run, |text| text.starts_with('['));
+    assert!((10..=12).contains(&shown), "{shown} rows");
+}
