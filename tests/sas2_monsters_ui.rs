@@ -1,7 +1,7 @@
 //! Your SaS2 Monsters tab now draws its grid through the shared `TileGrid`. This keeps its behaviour pinned.
 mod support;
 use eframe::egui;
-use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef};
+use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef, MonsterField, MonsterFieldValue};
 use sas_resalinated::app::ResalinatedApp;
 use sas_resalinated::tabs::monsters;
 use std::collections::HashSet;
@@ -191,4 +191,45 @@ fn drawing_a_monster_changes_nothing() {
     }
     let bytes = |catalog: &Option<MonsterCatalog>| catalog.as_ref().unwrap().to_bytes().unwrap();
     assert_eq!(bytes(&app.working_monster_catalog), bytes(&app.vanilla_monster_catalog));
+}
+
+#[test]
+fn fields_and_drops_show_ten_rows_in_a_full_sidebar() {
+    for font_size in [12.0, 18.0] {
+        let mut screen = Screen::new();
+        let mut app = app();
+        app.config.sidebar_font_size = font_size;
+        let fields = (0..67).map(|id| MonsterField { id, data_type: 0, value: MonsterFieldValue::Float(1.0) });
+        app.working_monster_catalog.as_mut().unwrap().monsters[0].fields = fields.collect();
+        app.selected_monster_idx = Some(0);
+        // A tall window to open the list, then a normal one where the sidebar has to scroll.
+        screen.size.y = 4000.0;
+        screen.settle(&mut app, &run);
+        let header = screen.texts().iter().find(|(text, _)| text.starts_with("Fields (")).unwrap().1;
+        screen.click(header, &mut app, &run);
+        for _ in 0..10 {
+            screen.settle(&mut app, &run);
+        }
+        screen.size.y = 900.0;
+        screen.settle(&mut app, &run);
+        let (mut most_fields, mut most_drops) = (0, 0);
+        for _ in 0..80 {
+            // The left edge of the panel, so the lists themselves do not take the scrolling.
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -60.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Default::default(),
+            };
+            let pointer = egui::Event::PointerMoved(egui::pos2(header.x, 20.0));
+            screen.frame(vec![pointer, wheel], &mut app, &run);
+            screen.settle(&mut app, &run);
+            let count = |matches: &dyn Fn(&str) -> bool| screen.texts().iter().filter(|(text, _)| matches(text)).count();
+            let is_field = |text: &str| text.split_once(": ").is_some_and(|(id, _)| id.parse::<i32>().is_ok());
+            most_fields = most_fields.max(count(&is_field));
+            most_drops = most_drops.max(count(&|text| text.starts_with("Item ") && text.ends_with(':')));
+        }
+        assert!((10..=12).contains(&most_fields), "{most_fields} fields at font size {font_size}");
+        assert_eq!(most_drops, 5, "font size {font_size}");
+    }
 }

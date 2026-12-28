@@ -106,6 +106,17 @@ pub(crate) fn store_width(panel: &egui::Response, saved: &mut f32) -> bool {
     changed
 }
 
+/// A list inside a scrolling sidebar that shows up to `rows` rows before it scrolls.
+/// Without the minimum height, egui shrinks it to about 3 rows when the sidebar is full.
+pub(crate) fn row_list(ui: &Ui, rows: usize) -> egui::ScrollArea {
+    let spacing = ui.spacing();
+    let text = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * spacing.button_padding.y;
+    let height = rows as f32 * (text.max(spacing.interact_size.y) + spacing.item_spacing.y);
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+}
+
 /// Helper to draw a labeled horizontal row with change-tracking color.
 pub(crate) fn field_row(ui: &mut Ui, label: &str, changed: bool, content: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| field_row_content(ui, label, changed, content));

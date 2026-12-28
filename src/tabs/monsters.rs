@@ -5,8 +5,12 @@ use crate::tabs::icon_picker;
 use crate::tabs::items::DISABLED_NOTE;
 use crate::tabs::picker::ChoiceEntry;
 use crate::tabs::utils::{
-    CHANGED_COLOR, MIN_LIST_WIDTH, field_row, field_row_wrapped, left_panel, right_panel, store_width,
+    CHANGED_COLOR, MIN_LIST_WIDTH, field_row, field_row_wrapped, left_panel, right_panel, row_list,
+    store_width,
 };
+
+/// Rows the Drops and Fields lists show before they scroll.
+const LIST_ROWS: usize = 10;
 use eframe::egui;
 use egui::Ui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef, MonsterFieldValue};
@@ -2249,8 +2253,7 @@ fn show_monster_dropdowns(
                         if !has_drops {
                             ui.label("No drop fields on this monster yet.");
                         } else {
-                            egui::ScrollArea::vertical()
-                                .max_height(280.0)
+                            row_list(ui, LIST_ROWS)
                                 .show(ui, |ui| {
                                     for (ti, (type_id, prob_id, count_id)) in
                                         tiers.iter().enumerate()
@@ -2395,8 +2398,7 @@ fn show_monster_dropdowns(
                 }
 
                 let mut remove_field: Option<usize> = None;
-                egui::ScrollArea::vertical()
-                    .max_height(280.0)
+                row_list(ui, LIST_ROWS)
                     .show(ui, |ui| {
                         for (field_index, field) in def.fields.iter_mut().enumerate() {
                             if hidden.contains(&field.id) {
