@@ -667,6 +667,17 @@ impl ResalinatedApp {
         self.edit_folder_name.trim().is_empty() || self.edit_meta.name.trim().is_empty()
     }
 
+    /// Saved name of the preset being edited, or None when no installed preset is open.
+    fn editing_preset_name(&self) -> Option<&str> {
+        let preset = self
+            .preset_manager
+            .installed_presets()
+            .iter()
+            .find(|preset| preset.folder_name == self.edit_folder_name)?;
+        let name = preset.meta.name.trim();
+        Some(if name.is_empty() { &preset.folder_name } else { name })
+    }
+
     /// Apply a tab bar click, intercepting editor tabs while the preset guard is active.
     pub(crate) fn apply_tab_bar_request(&mut self, requested: Tab) {
         if requested == self.active_tab {
@@ -4638,14 +4649,11 @@ impl eframe::App for ResalinatedApp {
                 self.config_save_timer = 0.1;
             }
 
-            // Game folder status line for the game that is currently open.
+            if let Some(name) = self.editing_preset_name() {
+                ui.label(format!("Editing Preset: {name}"));
+            }
             let current_game = self.active_game.unwrap_or(self.edition.default_game());
-            if let Some(game_path) = self.config.game_path(current_game) {
-                ui.label(format!(
-                    "{} game folder: {}",
-                    current_game.label(),
-                    game_path.display()
-                ));
+            if self.config.game_path(current_game).is_some() {
                 self.show_mod_status(ui, current_game);
             } else {
                 ui.colored_label(
@@ -6059,7 +6067,9 @@ mod tests {
         app.sas1.root = Some(game.clone());
         app.sas1.load(&game, false).unwrap();
         app.refresh_sas1_vanilla_preset();
+        assert_eq!(app.editing_preset_name(), None);
         app.load_preset("ModeTest");
+        assert_eq!(app.editing_preset_name(), Some("Mode Test"));
         assert_eq!(app.edit_folder_name, "ModeTest");
         assert_eq!(
             app.sas1.skilltree
