@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.0
+- The Items and Monsters tabs have two sidebars now: name, type and other general things on the left, stats, fields and all the dropdowns on the right
+- The dropdowns in the Spells tab have their own sidebar on the right too
+- Show the name of the preset you are editing at the top, instead of the game folder
+- Salt and Sacrifice: Item fields that were hidden in 2.7.1 are back, marked as unused
+- Fix the name box of items and monsters losing focus after typing one letter
+
 ## 2.8.0
 - Add Style to the Settings menu, which changes how items and monsters look. Pick from five types: Classic, Cards, Icons, Slots and List
 - Styles can be changed further with your own rows, names, frames and sizes, and monsters can have a style of their own
