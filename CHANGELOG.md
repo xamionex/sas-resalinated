@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.9.1
+- Salt and Sacrifice: The Fields and Drops lists in the Monsters tab show up to 10 rows instead of 3
+
 ## 2.9.0
 - The Items and Monsters tabs have two sidebars now: name, type and other general things on the left, stats, fields and all the dropdowns on the right
 - The dropdowns in the Spells tab have their own sidebar on the right too
