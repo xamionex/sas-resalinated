@@ -74,14 +74,53 @@ pub fn language_indices(game: Game, show_unused: bool, total_slots: usize) -> Ve
     }
 }
 
+/// Room the side panels leave for the list between them.
+pub(crate) const MIN_LIST_WIDTH: f32 = 200.0;
+const MIN_PANEL_WIDTH: f32 = 250.0;
+
+/// The left panel of a tab with a list in the middle. `saved` is the stored width, 0 when there is none.
+pub(crate) fn left_panel(id: &'static str, ui: &Ui, saved: f32) -> egui::Panel {
+    let max = (ui.available_width() * 0.4).max(MIN_PANEL_WIDTH);
+    egui::Panel::left(id)
+        .resizable(true)
+        .default_size(if saved > 0.0 { saved } else { 320.0 })
+        .size_range(MIN_PANEL_WIDTH..=max)
+}
+
+/// The right panel of the same tab. Call it after the left one was shown.
+pub(crate) fn right_panel(id: &'static str, ui: &Ui, saved: f32) -> egui::Panel {
+    let max = (ui.available_width() - MIN_LIST_WIDTH).max(MIN_PANEL_WIDTH);
+    egui::Panel::right(id)
+        .resizable(true)
+        .default_size(if saved > 0.0 { saved } else { ui.available_width() * 0.47 })
+        .size_range(MIN_PANEL_WIDTH..=max)
+}
+
+/// Store the width of a panel after the user resized it. True when it changed.
+pub(crate) fn store_width(panel: &egui::Response, saved: &mut f32) -> bool {
+    let width = panel.rect.width();
+    let changed = (width - *saved).abs() > 0.1;
+    if changed {
+        *saved = width;
+    }
+    changed
+}
+
 /// Helper to draw a labeled horizontal row with change-tracking color.
 pub(crate) fn field_row(ui: &mut Ui, label: &str, changed: bool, content: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        if changed {
-            ui.colored_label(CHANGED_COLOR, label);
-        } else {
-            ui.label(label);
-        }
-        content(ui);
-    });
+    ui.horizontal(|ui| field_row_content(ui, label, changed, content));
+}
+
+/// A `field_row` that continues on the next line when the panel is too narrow.
+pub(crate) fn field_row_wrapped(ui: &mut Ui, label: &str, changed: bool, content: impl FnOnce(&mut Ui)) {
+    ui.horizontal_wrapped(|ui| field_row_content(ui, label, changed, content));
+}
+
+fn field_row_content(ui: &mut Ui, label: &str, changed: bool, content: impl FnOnce(&mut Ui)) {
+    if changed {
+        ui.colored_label(CHANGED_COLOR, label);
+    } else {
+        ui.label(label);
+    }
+    content(ui);
 }

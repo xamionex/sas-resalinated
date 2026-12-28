@@ -57,7 +57,7 @@ fn run(ui: &mut egui::Ui, app: &mut ResalinatedApp) {
 fn pickable(screen: &mut Screen, app: &mut ResalinatedApp) -> HashSet<usize> {
     let mut seen = HashSet::new();
     for y in (150..520).step_by(14) {
-        for x in (10..520).step_by(16) {
+        for x in (340..850).step_by(16) {
             screen.click(egui::pos2(x as f32, y as f32), app, &run);
             if let Some(selected) = app.selected_monster_idx {
                 seen.insert(selected);
@@ -162,4 +162,33 @@ fn dragging_the_hitbox_top_edge_changes_only_the_height() {
     let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
     screen.frame(vec![undo], &mut app, &run);
     assert_eq!(size(&app), (100, 200, 20));
+}
+
+#[test]
+fn general_rows_are_left_of_the_list_and_dropdowns_right_of_it() {
+    let mut screen = Screen::new();
+    screen.size.y = 3000.0;
+    let mut app = app();
+    app.selected_monster_idx = Some(0);
+    screen.settle(&mut app, &run);
+    let x = |text: &str| screen.text(text).unwrap_or_else(|| panic!("{text} is not drawn")).x;
+    let list = x("Search:");
+    for text in ["Name:", "Definition:", "Type:", "Localization", "Clone"] {
+        assert!(x(text) < list, "{text}");
+    }
+    for text in ["Stats", "Defenses", "Behavior", "Hitbox and Render", "Animations", "Sounds", "Drops", "Unused"] {
+        assert!(x(text) > list, "{text}");
+    }
+}
+
+#[test]
+fn drawing_a_monster_changes_nothing() {
+    let mut screen = Screen::new();
+    let mut app = app();
+    for index in 0..3 {
+        app.selected_monster_idx = Some(index);
+        screen.settle(&mut app, &run);
+    }
+    let bytes = |catalog: &Option<MonsterCatalog>| catalog.as_ref().unwrap().to_bytes().unwrap();
+    assert_eq!(bytes(&app.working_monster_catalog), bytes(&app.vanilla_monster_catalog));
 }

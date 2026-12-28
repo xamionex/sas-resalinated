@@ -26,9 +26,17 @@ pub struct ResalinatedConfig {
     #[serde(default)]
     pub sas2_game_path: Option<PathBuf>,
 
-    /// Right panel width in the Items tab (editing area).
+    /// Left panel width in the Items tab (name, type, cost and icon).
+    #[serde(default)]
+    pub items_general_panel_width: f32,
+
+    /// Right panel width in the Items tab (stats, fields and other dropdowns).
     #[serde(default)]
     pub items_details_panel_width: f32,
+
+    /// The same for the Monsters tab.
+    #[serde(default)]
+    pub monsters_general_panel_width: f32,
 
     #[serde(default)]
     pub monsters_details_panel_width: f32,
@@ -172,8 +180,10 @@ impl Default for ResalinatedConfig {
         Self {
             sas1_game_path: None,
             sas2_game_path: None,
+            items_general_panel_width: 0.0,
             items_details_panel_width: 0.0,
             manager_left_panel_width: 0.0,
+            monsters_general_panel_width: 0.0,
             monsters_details_panel_width: 0.0,
             style: Default::default(),
             sidebar_font_size: default_sidebar_font_size(),

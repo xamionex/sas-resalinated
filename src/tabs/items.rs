@@ -5,7 +5,8 @@ use crate::magic_slot::MagicSlotOverrides;
 use crate::spell_weapons::WEAPON_MAGIC_SLOT_IDS;
 use crate::tabs::icon_picker::picture_for_img;
 use crate::tabs::utils::{
-    CHANGED_COLOR, field_row, language_indices, language_name, language_short,
+    CHANGED_COLOR, MIN_LIST_WIDTH, field_row_wrapped, language_indices, language_name, language_short,
+    left_panel, right_panel, store_width,
 };
 use eframe::egui;
 use egui::Ui;
@@ -72,14 +73,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     }
     let icon_capacity = app.image_editor.capacity as i32;
 
-    let full_width = ui.available_width();
-    let min_size = 250.0;
-    let panel_width = if app.config.items_details_panel_width > 0.0 {
-        app.config.items_details_panel_width.max(min_size)
-    } else {
-        full_width * 0.5
-    };
-
     // Build magic items list once for the dropdown picker
     let mut magic_items: Vec<MagicItemChoice> = app
         .working_catalog
@@ -134,170 +127,31 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         })
         .unwrap_or_default();
 
-    // Right panel: item editor
-    let right_panel = egui::Panel::right("item_details")
-        .resizable(true)
-        .default_size(panel_width)
-        .min_size(min_size)
-        .max_size(full_width * 0.8)
-        .size_range(min_size..=full_width * 0.8)
+    // Left panel: what every item has, like its name, type, cost and icon.
+    let left = left_panel("item_general", ui, app.config.items_general_panel_width)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-
-            // Multi-selection: edit the common fields of every selected item.
-            let multi: Vec<usize> = app.selected_item_idxs.iter().copied().collect();
-            if multi.len() > 1 {
-                ui.heading("Edit Selected Items");
-                ui.label(format!("{} items selected", multi.len()));
-                ui.add_space(4.0);
-
-                // Cost / Token cost apply to every selected item. The name does not, because every item needs its own.
-                let first_cost = app
-                    .working_catalog
-                    .as_ref()
-                    .and_then(|c| c.loot_defs.get(multi[0]))
-                    .map(|d| d.cost)
-                    .unwrap_or(0.0);
-                let first_token = app
-                    .working_catalog
-                    .as_ref()
-                    .and_then(|c| c.loot_defs.get(multi[0]))
-                    .map(|d| d.token_cost)
-                    .unwrap_or(0);
-
-                let mut cost = first_cost;
-                let mut token_cost = first_token;
-                let cost_changed = ui
-                    .horizontal(|ui| {
-                        ui.label("Cost:");
-                        ui.add(egui::DragValue::new(&mut cost).speed(1.0)).changed()
-                    })
-                    .inner;
-                let token_changed = ui
-                    .horizontal(|ui| {
-                        ui.label("Token cost:");
-                        ui.add(egui::DragValue::new(&mut token_cost)).changed()
-                    })
-                    .inner;
-
-                if cost_changed || token_changed {
-                    if let Some(cat) = app.working_catalog.as_mut() {
-                        for &idx in &multi {
-                            if let Some(d) = cat.loot_defs.get_mut(idx) {
-                                if cost_changed {
-                                    d.cost = cost;
-                                }
-                                if token_changed {
-                                    d.token_cost = token_cost;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Mass-edit fields shared by all selected items.
-                let shared_fields: Vec<(i32, String)> = {
-                    let defs: Vec<&LootDef> = multi
-                        .iter()
-                        .filter_map(|&idx| {
-                            app.working_catalog
-                                .as_ref()
-                                .and_then(|c| c.loot_defs.get(idx))
-                        })
-                        .collect();
-                    shared_field_ids(&defs)
-                        .into_iter()
-                        .map(|id| {
-                            (
-                                id,
-                                loot_names::get_field_name(defs[0].type_, id).to_string(),
-                            )
-                        })
-                        .collect()
-                };
-                if !shared_fields.is_empty() {
-                    ui.separator();
-                    ui.label(egui::RichText::new("Shared Fields").strong());
-                    for (fid, fname) in &shared_fields {
-                        // Show the value from the first item as the editable seed.
-                        let first_val = app
-                            .working_catalog
-                            .as_ref()
-                            .and_then(|c| c.loot_defs.get(multi[0]))
-                            .and_then(|d| d.fields.iter().find(|f| f.id == *fid))
-                            .map(|f| f.value.clone());
-                        let Some(first_val) = first_val else { continue };
-                        let mut changed = false;
-                        let mut new_val = first_val.clone();
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}:", fname));
-                            match &mut new_val {
-                                LootFieldValue::Float(v) => {
-                                    changed = ui.add(egui::DragValue::new(v)).changed();
-                                }
-                                LootFieldValue::Int(v) => {
-                                    changed = ui.add(egui::DragValue::new(v)).changed();
-                                }
-                                LootFieldValue::Bool(v) => {
-                                    changed = ui.checkbox(v, "").changed();
-                                }
-                                LootFieldValue::String(v) => {
-                                    changed = ui.text_edit_singleline(v).changed();
-                                }
-                            }
-                        });
-                        if changed {
-                            if let Some(cat) = app.working_catalog.as_mut() {
-                                for &idx in &multi {
-                                    if let Some(d) = cat.loot_defs.get_mut(idx) {
-                                        if let Some(f) = d.fields.iter_mut().find(|f| f.id == *fid)
-                                        {
-                                            f.value = new_val.clone();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                ui.add_space(4.0);
-                if ui.button("Remove all selected").clicked() {
-                    let mut to_remove = multi.clone();
-                    to_remove.sort_unstable();
-                    to_remove.reverse();
-                    if let Some(cat) = app.working_catalog.as_mut() {
-                        for idx in &to_remove {
-                            if *idx < cat.loot_defs.len() {
-                                let name = cat.loot_defs[*idx].name.clone();
-                                cat.loot_defs.remove(*idx);
-                                app.loot_disabled.remove(&name);
-                                app.shop_additions.remove(&name);
-                                app.craft_additions.remove(&name);
-                            }
-                        }
-                        cat.by_name.clear();
-                        for (i, d) in cat.loot_defs.iter().enumerate() {
-                            cat.by_name.insert(d.name.clone(), i);
-                        }
-                        cat.black_starstone_index =
-                            cat.loot_defs.iter().position(|d| d.name == "black_pearl");
-                        cat.gray_starstone_index =
-                            cat.loot_defs.iter().position(|d| d.name == "gray_pearl");
-                    }
-                    app.selected_item_idxs.clear();
-                    app.selected_item_idx = None;
-                }
-                ui.separator();
-                // With a multi-selection active, hide the single-item editor so it doesn't give the false impression that changes apply to one item.
-                return;
+            if app.selected_item_idxs.len() > 1 {
+                show_multi_general(app, ui);
+            } else {
+                show_item_general(app, ui, icon_capacity);
             }
-
-            show_lootdef_editor(app, ui, &magic_items, &copy_candidates, icon_capacity);
         });
 
-    let actual_width = right_panel.response.rect.width();
-    if (actual_width - app.config.items_details_panel_width).abs() > 0.1 {
-        app.config.items_details_panel_width = actual_width;
+    // Right panel: the dropdowns with stats, fields, flags and bonuses.
+    let right = right_panel("item_details", ui, app.config.items_details_panel_width)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if app.selected_item_idxs.len() > 1 {
+                show_shared_fields(app, ui);
+            } else {
+                show_item_dropdowns(app, ui, &magic_items, &copy_candidates);
+            }
+        });
+
+    if store_width(&left.response, &mut app.config.items_general_panel_width)
+        | store_width(&right.response, &mut app.config.items_details_panel_width)
+    {
         app.config_save_timer = 0.25;
     }
 
@@ -308,10 +162,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .inner_margin(egui::Margin::same(2)),
         )
         .show(ui, |ui| {
-        ui.set_min_width(200.0);
+        ui.set_min_width(MIN_LIST_WIDTH);
 
         // Search & checkbox
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Search:");
             ui.text_edit_singleline(&mut app.search_filter);
             crate::tabs::multisel::mouse_help_button(ui, &[]);
@@ -319,7 +173,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         ui.checkbox(&mut app.show_only_changed_items, "Show Only Changed Items");
 
         // Create / clone items.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("New Item").clicked() {
                 create_blank_item(app);
             }
@@ -647,6 +501,152 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             app.items_remove_all_open = false;
         }
     }
+}
+
+/// The left panel while several items are selected.
+fn show_multi_general(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let multi: Vec<usize> = app.selected_item_idxs.iter().copied().collect();
+    ui.heading("Edit Selected Items");
+    ui.label(format!("{} items selected", multi.len()));
+    ui.add_space(4.0);
+
+    // Cost / Token cost apply to every selected item. The name does not, because every item needs its own.
+    let first_cost = app
+        .working_catalog
+        .as_ref()
+        .and_then(|c| c.loot_defs.get(multi[0]))
+        .map(|d| d.cost)
+        .unwrap_or(0.0);
+    let first_token = app
+        .working_catalog
+        .as_ref()
+        .and_then(|c| c.loot_defs.get(multi[0]))
+        .map(|d| d.token_cost)
+        .unwrap_or(0);
+
+    let mut cost = first_cost;
+    let mut token_cost = first_token;
+    let cost_changed = ui
+        .horizontal(|ui| {
+            ui.label("Cost:");
+            ui.add(egui::DragValue::new(&mut cost).speed(1.0)).changed()
+        })
+        .inner;
+    let token_changed = ui
+        .horizontal(|ui| {
+            ui.label("Token cost:");
+            ui.add(egui::DragValue::new(&mut token_cost)).changed()
+        })
+        .inner;
+
+    if cost_changed || token_changed {
+        if let Some(cat) = app.working_catalog.as_mut() {
+            for &idx in &multi {
+                if let Some(d) = cat.loot_defs.get_mut(idx) {
+                    if cost_changed {
+                        d.cost = cost;
+                    }
+                    if token_changed {
+                        d.token_cost = token_cost;
+                    }
+                }
+            }
+        }
+    }
+
+    ui.add_space(4.0);
+    if ui.button("Remove all selected").clicked() {
+        let mut to_remove = multi.clone();
+        to_remove.sort_unstable();
+        to_remove.reverse();
+        if let Some(cat) = app.working_catalog.as_mut() {
+            for idx in &to_remove {
+                if *idx < cat.loot_defs.len() {
+                    let name = cat.loot_defs[*idx].name.clone();
+                    cat.loot_defs.remove(*idx);
+                    app.loot_disabled.remove(&name);
+                    app.shop_additions.remove(&name);
+                    app.craft_additions.remove(&name);
+                }
+            }
+            cat.by_name.clear();
+            for (i, d) in cat.loot_defs.iter().enumerate() {
+                cat.by_name.insert(d.name.clone(), i);
+            }
+            cat.black_starstone_index =
+                cat.loot_defs.iter().position(|d| d.name == "black_pearl");
+            cat.gray_starstone_index =
+                cat.loot_defs.iter().position(|d| d.name == "gray_pearl");
+        }
+        app.selected_item_idxs.clear();
+        app.selected_item_idx = None;
+    }
+}
+
+/// The right panel while several items are selected: the fields all of them have.
+fn show_shared_fields(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let multi: Vec<usize> = app.selected_item_idxs.iter().copied().collect();
+    let defs: Vec<&LootDef> = app
+        .working_catalog
+        .iter()
+        .flat_map(|catalog| multi.iter().filter_map(|&idx| catalog.loot_defs.get(idx)))
+        .collect();
+    let type_ = defs.first().map_or(0, |def| def.type_);
+    let shared_fields: Vec<(i32, &str)> = shared_field_ids(&defs)
+        .into_iter()
+        .map(|id| (id, loot_names::get_field_name(type_, id)))
+        .collect();
+    if shared_fields.is_empty() {
+        ui.label("The selected items have no fields in common.");
+        return;
+    }
+    ui.label(egui::RichText::new("Shared Fields").strong());
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            for (fid, fname) in &shared_fields {
+                // Show the value from the first item as the editable seed.
+                let first_val = app
+                    .working_catalog
+                    .as_ref()
+                    .and_then(|c| c.loot_defs.get(multi[0]))
+                    .and_then(|d| d.fields.iter().find(|f| f.id == *fid))
+                    .map(|f| f.value.clone());
+                let Some(first_val) = first_val else { continue };
+                let mut changed = false;
+                let mut new_val = first_val.clone();
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}:", fname));
+                    match &mut new_val {
+                        LootFieldValue::Float(v) => {
+                            changed = ui.add(egui::DragValue::new(v)).changed();
+                        }
+                        LootFieldValue::Int(v) => {
+                            changed = ui.add(egui::DragValue::new(v)).changed();
+                        }
+                        LootFieldValue::Bool(v) => {
+                            changed = ui.checkbox(v, "").changed();
+                        }
+                        LootFieldValue::String(v) => {
+                            changed = ui.text_edit_singleline(v).changed();
+                        }
+                    }
+                    unused_mark(ui, type_, *fid);
+                });
+                if changed {
+                    if let Some(cat) = app.working_catalog.as_mut() {
+                        for &idx in &multi {
+                            if let Some(d) = cat.loot_defs.get_mut(idx) {
+                                if let Some(f) = d.fields.iter_mut().find(|f| f.id == *fid)
+                                {
+                                    f.value = new_val.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
 }
 
 /// Return a name not already used by any loot def (appends _1, _2, ... on collision).
@@ -1048,7 +1048,7 @@ enum FieldGroup {
     Weight,
     /// Everything without a dropdown of its own.
     Fields,
-    /// Not shown, because nothing in the game reads it.
+    /// Listed with the fields and marked, because nothing in the game reads it.
     Unused,
 }
 
@@ -1091,6 +1091,24 @@ fn field_ids(def: &LootDef, group: FieldGroup) -> Vec<i32> {
         .collect()
 }
 
+/// Ids of the fields without a dropdown of their own, also the ones the game never reads.
+fn listed_field_ids(def: &LootDef) -> Vec<i32> {
+    def.fields
+        .iter()
+        .map(|field| field.id)
+        .filter(|id| matches!(field_group(def.type_, *id), FieldGroup::Fields | FieldGroup::Unused))
+        .collect()
+}
+
+/// Marks a field that does nothing in the game.
+fn unused_mark(ui: &mut Ui, type_: i32, id: i32) {
+    if field_group(type_, id) == FieldGroup::Unused {
+        ui.weak("(unused)").on_hover_text(
+            "The game never reads this field.\nTo change the cost or cooldown of weapon magic, use the multipliers under Magic.",
+        );
+    }
+}
+
 /// Ids of the fields that can be edited for all of `defs` at once.
 /// Only items of one type share fields, because the same id is something else in another type.
 /// The kind of value has to match too. An item can keep the fields of its old type, and a wrong kind of value makes the saved file unreadable.
@@ -1104,7 +1122,6 @@ fn shared_field_ids(defs: &[&LootDef]) -> Vec<i32> {
     first
         .fields
         .iter()
-        .filter(|field| field_group(first.type_, field.id) != FieldGroup::Unused)
         .filter(|field| {
             others.iter().all(|def| {
                 def.fields
@@ -1203,62 +1220,53 @@ fn sas2_field_row(
     );
 }
 
-/// 'magic_items': (internal_name, display_title) pairs for all magic-type items in the catalog.
-/// 'copy_candidates': (name, display, type, subtype) for "Copy logic from".
-fn show_lootdef_editor(
-    app: &mut ResalinatedApp,
+/// The selected item and its vanilla version, or a note why there is none.
+fn selected_item<'a>(
     ui: &mut Ui,
-    magic_items: &[MagicItemChoice],
-    copy_candidates: &[(String, String, i32, i32)],
-    icon_capacity: i32,
-) {
-    // Get the selected item index
-    let Some(idx) = app.selected_item_idx else {
+    index: Option<usize>,
+    working: Option<&'a mut LootCatalog>,
+    vanilla: Option<&LootCatalog>,
+) -> Option<(&'a mut LootDef, Option<LootDef>)> {
+    let Some(index) = index else {
         ui.label("Select an item to edit.");
+        return None;
+    };
+    let Some(def) = working.and_then(|catalog| catalog.loot_defs.get_mut(index)) else {
+        ui.label("Invalid selection.");
+        return None;
+    };
+    let vanilla = vanilla
+        .and_then(|catalog| Some(&catalog.loot_defs[*catalog.by_name.get(&def.name)?]))
+        .cloned();
+    Some((def, vanilla))
+}
+
+fn use_sidebar_font(ui: &mut Ui, size: f32) {
+    ui.style_mut().override_text_style = Some(egui::TextStyle::Body);
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(size));
+}
+
+/// The left panel: what every item has, whatever its type.
+fn show_item_general(app: &mut ResalinatedApp, ui: &mut Ui, icon_capacity: i32) {
+    let Some((def, vanilla)) = selected_item(
+        ui,
+        app.selected_item_idx,
+        app.working_catalog.as_mut(),
+        app.vanilla_catalog.as_ref(),
+    ) else {
         return;
     };
-
-    let known_names = crate::tabs::shop::item_names(app);
-
-    // Get working catalog and mutable def
-    let working_catalog = match app.working_catalog.as_mut() {
-        Some(c) => c,
-        None => {
-            ui.label("No working catalog.");
-            return;
-        }
-    };
-    let def = match working_catalog.loot_defs.get_mut(idx) {
-        Some(d) => d,
-        None => {
-            ui.label("Invalid selection.");
-            return;
-        }
-    };
-
-    // Get vanilla def for comparison
-    let vanilla = app
-        .vanilla_catalog
-        .as_ref()
-        .and_then(|vc| vc.by_name.get(&def.name).map(|&i| &vc.loot_defs[i]))
-        .cloned();
-
-    // The type of the selected item, used by the copy-logic picker (rendered after the editor).
-    let selected_type = def.type_;
-    let selected_sub = def.sub_type;
     let selected_name = def.name.clone();
-
     let mut reset_requested = false;
     let mut clone_requested = false;
 
     egui::ScrollArea::vertical()
+        .id_salt("item_general_scroll")
         .auto_shrink([false; 2])
         .show(ui, |ui| {
-            ui.style_mut().override_text_style = Some(egui::TextStyle::Body);
-            ui.style_mut().text_styles.insert(
-                egui::TextStyle::Body,
-                egui::FontId::proportional(app.config.sidebar_font_size),
-            );
+            use_sidebar_font(ui, app.config.sidebar_font_size);
             let mut language = app
                 .item_language
                 .min(def.title.len().saturating_sub(1));
@@ -1274,7 +1282,7 @@ fn show_lootdef_editor(
             });
             let has_bonus = app.item_ext.items.contains_key(&def.name);
             let modified = vanilla.is_none() || changed || has_bonus;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if modified {
                     ui.heading(
                         egui::RichText::new(current_title)
@@ -1299,7 +1307,7 @@ fn show_lootdef_editor(
 
             ui.separator();
 
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Name:",
                 vanilla.as_ref().map(|v| def.name != v.name).unwrap_or(true),
@@ -1313,7 +1321,7 @@ fn show_lootdef_editor(
                 },
             );
 
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Texture:",
                 vanilla
@@ -1355,7 +1363,7 @@ fn show_lootdef_editor(
                 .and_then(|vanilla| vanilla.title.get(language))
                 .cloned();
             if let Some(title) = def.title.get_mut(language) {
-                field_row(
+                field_row_wrapped(
                     ui,
                     "Title:",
                     vanilla_title
@@ -1376,7 +1384,7 @@ fn show_lootdef_editor(
                 .and_then(|vanilla| vanilla.description.get(language))
                 .cloned();
             if let Some(desc) = def.description.get_mut(language) {
-                field_row(
+                field_row_wrapped(
                     ui,
                     "Description:",
                     vanilla_desc
@@ -1397,7 +1405,7 @@ fn show_lootdef_editor(
 
             // Type (editable dropdown) and subtype.
             let type_before = def.type_;
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Type:",
                 vanilla
@@ -1438,7 +1446,7 @@ fn show_lootdef_editor(
                 let template = type_field_template(app.vanilla_catalog.as_ref(), def.type_);
                 apply_type_template(def, template);
             }
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Subtype:",
                 vanilla
@@ -1474,46 +1482,16 @@ fn show_lootdef_editor(
                 },
             );
 
-            // Craft / equipment menu: independent of Shops. Adds this item to crafting menus.
-            ui.collapsing("Craft / Equipment menu", |ui| {
-                let name = def.name.clone();
-                let mut craftable = app.craft_additions.contains_key(&name);
-                if ui
-                    .checkbox(&mut craftable, "Add to craft / equipment menu")
-                    .changed()
-                {
-                    if craftable {
-                        app.craft_additions.entry(name.clone()).or_default();
-                    } else {
-                        app.craft_additions.remove(&name);
-                    }
-                }
-                if let Some(material) = app.craft_additions.get_mut(&name) {
-                    ui.horizontal(|ui| {
-                        ui.label("Craft material (optional):");
-                        crate::tabs::upgrade_materials::name_field(ui, material, &known_names, "item name");
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "If the item already has a recipe it appears as-is. \
-                            Otherwise set a material (an item's internal name) to craft it from. \
-                            Applies after Apply Changes.",
-                        )
-                        ,
-                    );
-                }
-            });
-
             if def.type_ == 0
                 && let Some(field) = def.fields.iter_mut().find(|field| field.id == 6)
             {
-                field_row(ui, "Weight:", false, |ui| {
+                field_row_wrapped(ui, "Weight:", false, |ui| {
                     if let LootFieldValue::Float(value) = &mut field.value {
                         ui.add(egui::DragValue::new(value).speed(0.01));
                     }
                 });
             }
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Cost:",
                 vanilla
@@ -1533,7 +1511,7 @@ fn show_lootdef_editor(
                 },
             );
 
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Token Cost:",
                 vanilla
@@ -1542,11 +1520,8 @@ fn show_lootdef_editor(
                     .unwrap_or(true),
                 |ui| {
                     ui.add(egui::DragValue::new(&mut def.token_cost));
-                    ui.label(
-                        egui::RichText::new(
-                            "When > 0, the item costs this many tokens instead of silver.",
-                        )
-                        ,
+                    ui.label("(?)").on_hover_text(
+                        "When > 0, the item costs this many tokens instead of silver.",
                     );
                     if let Some(v) = &vanilla {
                         if def.token_cost != v.token_cost && ui.button("Reset").clicked() {
@@ -1556,7 +1531,7 @@ fn show_lootdef_editor(
                 },
             );
 
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Icon:",
                 vanilla.as_ref().map(|v| def.img != v.img).unwrap_or(true),
@@ -1597,7 +1572,7 @@ fn show_lootdef_editor(
                 },
             );
 
-            field_row(
+            field_row_wrapped(
                 ui,
                 "Alt Icon:",
                 vanilla
@@ -1635,8 +1610,67 @@ fn show_lootdef_editor(
                 },
             );
 
+            if def.name != selected_name {
+                crate::tabs::item_bonus_sas2::rename(&mut app.item_ext, &selected_name, &def.name);
+                if let Some(binding) = app.spell_defs.spells.remove(&selected_name) {
+                    app.spell_defs.spells.insert(def.name.clone(), binding);
+                }
+            }
             ui.separator();
+            if ui
+                .button("Clone")
+                .on_hover_text("Duplicate this item under a unique name")
+                .clicked()
+            {
+                clone_requested = true;
+            }
+        });
 
+    // Apply the deferred reset now that `def`'s borrow has been released by the ScrollArea closure.
+    // `app.working_catalog` and `app.magic_slot_overrides` are disjoint fields, so both can be borrowed here without conflict.
+    if reset_requested {
+        if let Some(vdef) = vanilla.as_ref() {
+            let name = def.name.clone();
+            *def = vdef.clone();
+            app.magic_slot_overrides.remove(&name);
+            app.item_ext.items.remove(&name);
+        }
+    }
+
+    if clone_requested {
+        clone_selected_item(app);
+    }
+}
+
+/// The right panel: the dropdowns of the item, which depend on its type, and the pickers of both panels.
+/// 'copy_candidates': (name, display, type, subtype) for "Copy logic from".
+fn show_item_dropdowns(
+    app: &mut ResalinatedApp,
+    ui: &mut Ui,
+    magic_items: &[MagicItemChoice],
+    copy_candidates: &[(String, String, i32, i32)],
+) {
+    let known_names = crate::tabs::shop::item_names(app);
+    let Some((def, vanilla)) = selected_item(
+        ui,
+        app.selected_item_idx,
+        app.working_catalog.as_mut(),
+        app.vanilla_catalog.as_ref(),
+    ) else {
+        return;
+    };
+    let idx = app.selected_item_idx.unwrap_or_default();
+
+    // Used by the copy pickers, which are drawn after the dropdowns.
+    let selected_type = def.type_;
+    let selected_sub = def.sub_type;
+    let selected_name = def.name.clone();
+
+    egui::ScrollArea::vertical()
+        .id_salt("item_dropdowns_scroll")
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            use_sidebar_font(ui, app.config.sidebar_font_size);
             // Copy logic (fields + flags) from another item, to give a new item working logic.
             if ui
                 .button("Copy logic from...")
@@ -1649,6 +1683,37 @@ fn show_lootdef_editor(
                 app.copy_picker_search.clear();
                 app.copy_picker_focus = true;
             }
+
+            ui.separator();
+            // Craft / equipment menu: independent of Shops. Adds this item to crafting menus.
+            ui.collapsing("Craft / Equipment menu", |ui| {
+                let name = def.name.clone();
+                let mut craftable = app.craft_additions.contains_key(&name);
+                if ui
+                    .checkbox(&mut craftable, "Add to craft / equipment menu")
+                    .changed()
+                {
+                    if craftable {
+                        app.craft_additions.entry(name.clone()).or_default();
+                    } else {
+                        app.craft_additions.remove(&name);
+                    }
+                }
+                if let Some(material) = app.craft_additions.get_mut(&name) {
+                    ui.horizontal(|ui| {
+                        ui.label("Craft material (optional):");
+                        crate::tabs::upgrade_materials::name_field(ui, material, &known_names, "item name");
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "If the item already has a recipe it appears as-is. \
+                            Otherwise set a material (an item's internal name) to craft it from. \
+                            Applies after Apply Changes.",
+                        )
+                        ,
+                    );
+                }
+            });
 
             let drag_speed = app.config.drag_value_sensitivity;
             show_field_group(ui, "Stats", FieldGroup::Stats, def, vanilla.as_ref(), drag_speed);
@@ -1864,7 +1929,7 @@ fn show_lootdef_editor(
                 });
             }
 
-            let other_ids = field_ids(def, FieldGroup::Fields);
+            let other_ids = listed_field_ids(def);
             if !other_ids.is_empty() {
                 ui.separator();
                 egui::CollapsingHeader::new(format!("Fields ({})", other_ids.len()))
@@ -1874,6 +1939,7 @@ fn show_lootdef_editor(
                         for id in other_ids {
                             ui.horizontal(|ui| {
                                 sas2_field_row(ui, def, vanilla.as_ref(), id, drag_speed);
+                                unused_mark(ui, def.type_, id);
                                 if ui
                                     .small_button("x")
                                     .on_hover_text("Remove this field")
@@ -2025,38 +2091,12 @@ fn show_lootdef_editor(
                 );
             }
 
-            if def.name != selected_name {
-                crate::tabs::item_bonus_sas2::rename(&mut app.item_ext, &selected_name, &def.name);
-                if let Some(binding) = app.spell_defs.spells.remove(&selected_name) {
-                    app.spell_defs.spells.insert(def.name.clone(), binding);
-                }
-            }
             // Consumables run a bound script when used, so this is the same binding the Spells tab edits.
             if def.type_ == 3 {
                 crate::tabs::spells::show_use_effect(ui, &mut app.spell_defs, &mut app.spell_scripts, &def.name);
             }
             crate::tabs::item_bonus_sas2::show(ui, &mut app.item_ext, &def.name, def.type_, def.sub_type);
-
-            ui.separator();
-            if ui
-                .button("Clone")
-                .on_hover_text("Duplicate this item under a unique name")
-                .clicked()
-            {
-                clone_requested = true;
-            }
         });
-
-    // Apply the deferred reset now that `def`'s borrow has been released by the ScrollArea closure.
-    // `app.working_catalog` and `app.magic_slot_overrides` are disjoint fields, so both can be borrowed here without conflict.
-    if reset_requested {
-        if let Some(vdef) = vanilla.as_ref() {
-            let name = def.name.clone();
-            *def = vdef.clone();
-            app.magic_slot_overrides.remove(&name);
-            app.item_ext.items.remove(&name);
-        }
-    }
 
     // "Copy logic from" picker: a searchable popup of same-type items (def borrow released here).
     if app.copy_picker_open {
@@ -2455,10 +2495,6 @@ fn show_lootdef_editor(
                 }
             });
     }
-
-    if clone_requested {
-        clone_selected_item(app);
-    }
 }
 
 /// Render the full flag list as checkboxes, one per defined flag index.
@@ -2524,7 +2560,8 @@ pub mod sas1 {
     use crate::tabs::picker::ChoiceEntry;
     use super::DISABLED_NOTE;
     use crate::tabs::utils::{
-        CHANGED_COLOR, field_row, language_indices, language_name, language_short,
+        CHANGED_COLOR, field_row, field_row_wrapped, language_indices, language_name, language_short,
+        left_panel, right_panel,
     };
     use eframe::egui;
     use egui::Ui;
@@ -2630,19 +2667,25 @@ pub mod sas1 {
                 }
             });
 
-            let full_width = ui.available_width();
-            egui::Panel::right("sas1_res_item_details")
-                .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
-                .resizable(true)
-                .default_size(full_width * 0.42)
-                .min_size(280.0)
-                .max_size(full_width * 0.8)
+            let frame = egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2));
+            left_panel("sas1_res_item_general", ui, 0.0)
+                .frame(frame)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     if self.item_selected_many.len() > 1 {
-                        self.show_items_multi_edit(ui, config);
+                        self.show_multi_general(ui, config);
                     } else {
-                        self.show_item_details(ui, config, item_ext);
+                        self.show_item_general(ui, config, item_ext);
+                    }
+                });
+            right_panel("sas1_res_item_details", ui, 0.0)
+                .frame(frame)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if self.item_selected_many.len() > 1 {
+                        self.show_multi_values(ui);
+                    } else {
+                        self.show_item_dropdowns(ui, item_ext);
                     }
                 });
 
@@ -3074,7 +3117,8 @@ pub mod sas1 {
             }
         }
 
-        fn show_item_details(
+        /// The left panel: what every item has, whatever its category.
+        fn show_item_general(
             &mut self,
             ui: &mut Ui,
             config: &ResalinatedConfig,
@@ -3099,12 +3143,12 @@ pub mod sas1 {
             let mut open_icon_picker: Option<icon_picker::IconPickerMode> = None;
 
             egui::ScrollArea::vertical()
-                .id_salt("sas1_res_item_details_scroll")
+                .id_salt("sas1_res_item_general_scroll")
                 .auto_shrink([false; 2])
                 .show(ui, |ui| {
                     let changed = vanilla.as_ref().is_some_and(|vanilla| vanilla != &def);
                     let modified = is_vanilla.is_none() || changed;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let title = localized_title(&def, self.item_language);
                         if modified {
                             ui.heading(
@@ -3124,17 +3168,14 @@ pub mod sas1 {
                             {
                                 reset = true;
                             }
+                        } else {
+                            // In the title row, because a line of its own would move the rows below while the name is typed.
+                            ui.colored_label(egui::Color32::LIGHT_BLUE, "New item (not in the vanilla catalog)");
                         }
                     });
-                    if is_vanilla.is_none() {
-                        ui.colored_label(
-                            egui::Color32::LIGHT_BLUE,
-                            "New item (not in the vanilla catalog)",
-                        );
-                    }
 
                     ui.separator();
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Name:",
                         vanilla
@@ -3151,7 +3192,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Texture:",
                         vanilla
@@ -3195,7 +3236,7 @@ pub mod sas1 {
                         .and_then(|vanilla| vanilla.title.get(language))
                         .cloned();
                     if let Some(title) = def.title.get_mut(language) {
-                        field_row(
+                        field_row_wrapped(
                             ui,
                             "Title",
                             vanilla_title
@@ -3217,7 +3258,7 @@ pub mod sas1 {
                         .and_then(|vanilla| vanilla.desc.get(language))
                         .cloned();
                     if let Some(desc) = def.desc.get_mut(language) {
-                        field_row(
+                        field_row_wrapped(
                             ui,
                             "Description",
                             vanilla_desc.as_ref().is_some_and(|vanilla| vanilla != desc),
@@ -3256,7 +3297,7 @@ pub mod sas1 {
                             move_to = Some(category);
                         }
                     });
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Type:",
                         vanilla
@@ -3292,7 +3333,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Upgrade material:",
                         vanilla
@@ -3328,7 +3369,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Upgrade Scale:",
                         vanilla
@@ -3345,7 +3386,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Flags:",
                         vanilla
@@ -3388,7 +3429,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Weight:",
                         vanilla
@@ -3405,7 +3446,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Special:",
                         vanilla
@@ -3443,7 +3484,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Icon:",
                         vanilla
@@ -3478,7 +3519,7 @@ pub mod sas1 {
                             }
                         },
                     );
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Value:",
                         vanilla
@@ -3512,7 +3553,7 @@ pub mod sas1 {
                 );
                     }
 
-                    field_row(
+                    field_row_wrapped(
                         ui,
                         "Durability:",
                         vanilla
@@ -3531,6 +3572,80 @@ pub mod sas1 {
                     );
 
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Clone").clicked() {
+                            clone = true;
+                        }
+                        if is_vanilla.is_none()
+                            && ui
+                                .button("Delete item")
+                                .on_hover_text("Permanently remove this new item from the catalog")
+                                .clicked()
+                        {
+                            delete = true;
+                        }
+                    });
+                });
+
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                match result.tag {
+                    TAG_ITEM_TYPE => def.loot_type = result.value,
+                    TAG_ITEM_UPGRADE => def.upgrade = result.value,
+                    _ => {}
+                }
+            }
+
+            if delete {
+                self.delete_selected_item();
+                return;
+            }
+            if reset {
+                self.reset_selected_item();
+                return;
+            }
+            if let Some(mode) = open_icon_picker {
+                match mode {
+                    icon_picker::IconPickerMode::Game => self.icon_picker.open_game(),
+                    icon_picker::IconPickerMode::Custom => self.icon_picker.open_custom(),
+                }
+            }
+
+            let final_name = def.name.clone();
+            if final_name != source_name
+                && let Some(ext) = item_ext.items.remove(&source_name)
+                && (!ext.fields.is_empty() || !ext.affixes.is_empty())
+            {
+                item_ext.items.insert(final_name, ext);
+            }
+            if let Some(item) = self.item_at_mut(flat_id) {
+                *item = def;
+            }
+            if let Some(target) = move_to {
+                self.move_selected_item(target);
+                return;
+            }
+            if clone {
+                self.clone_selected_item();
+            }
+        }
+
+        /// The right panel: stats, upgrade paths and the fields of the loader mod.
+        fn show_item_dropdowns(&mut self, ui: &mut Ui, item_ext: &mut ItemExtFile) {
+            let Some(flat_id) = self.item_selected else {
+                ui.label("Select an item.");
+                return;
+            };
+            let Some(mut def) = self.item_at(flat_id).cloned() else {
+                ui.label("Item no longer exists.");
+                return;
+            };
+            let vanilla = self.vanilla_item(&def.name).cloned();
+            let source_name = def.name.clone();
+
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_item_dropdowns_scroll")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
                     let values_reset = vanilla
                         .as_ref()
                         .is_some_and(|vanilla| vanilla.category == def.category);
@@ -3631,88 +3746,35 @@ pub mod sas1 {
                             "Item extension modified",
                         );
                     }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Clone").clicked() {
-                            clone = true;
-                        }
-                        if is_vanilla.is_none()
-                            && ui
-                                .button("Delete item")
-                                .on_hover_text("Permanently remove this new item from the catalog")
-                                .clicked()
-                        {
-                            delete = true;
-                        }
-                    });
                 });
 
-            if let Some(result) = self.choice_picker.show(ui.ctx()) {
-                match result.tag {
-                    TAG_ITEM_TYPE => def.loot_type = result.value,
-                    TAG_ITEM_UPGRADE => def.upgrade = result.value,
-                    _ => {}
-                }
-            }
-
-            if delete {
-                self.delete_selected_item();
-                return;
-            }
-            if reset {
-                self.reset_selected_item();
-                return;
-            }
-            if let Some(mode) = open_icon_picker {
-                match mode {
-                    icon_picker::IconPickerMode::Game => self.icon_picker.open_game(),
-                    icon_picker::IconPickerMode::Custom => self.icon_picker.open_custom(),
-                }
-            }
-
-            let final_name = def.name.clone();
-            if final_name != source_name
-                && let Some(ext) = item_ext.items.remove(&source_name)
-                && (!ext.fields.is_empty() || !ext.affixes.is_empty())
-            {
-                item_ext.items.insert(final_name, ext);
-            }
-            if let Some((category, position)) = self.item_position(flat_id)
-                && let Some(loot) = self.loot.as_mut()
-                && position < loot.categories[category].items.len()
-            {
-                loot.categories[category].items[position] = def;
-            }
-            if let Some(target) = move_to {
-                self.move_selected_item(target);
-                return;
-            }
-            if clone {
-                self.clone_selected_item();
+            if let Some(item) = self.item_at_mut(flat_id) {
+                *item = def;
             }
         }
 
-        fn show_items_multi_edit(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+        /// The selected items that still exist and the first of them, or None with fewer than two.
+        fn multi_selection(&self) -> Option<(Vec<usize>, LootDef)> {
             let mut indices: Vec<usize> = self.item_selected_many.iter().copied().collect();
             indices.sort_unstable();
             indices.retain(|id| self.item_at(*id).is_some());
             if indices.len() < 2 {
-                ui.label("Select at least two items to edit them together.");
-                return;
+                return None;
             }
-            let Some(first) = self.item_at(indices[0]).cloned() else {
+            let first = self.item_at(indices[0])?.clone();
+            Some((indices, first))
+        }
+
+        /// The left panel while several items are selected.
+        fn show_multi_general(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+            let Some((indices, first)) = self.multi_selection() else {
+                ui.label("Select at least two items to edit them together.");
                 return;
             };
             let first_category = self
                 .item_position(indices[0])
                 .map(|(category, _)| category)
                 .unwrap_or(0);
-            let same_category = indices.iter().all(|id| {
-                self.item_position(*id)
-                    .map(|(category, _)| category == first_category)
-                    .unwrap_or(false)
-            });
-
             ui.heading(format!("{} items selected", indices.len()));
             ui.label("Changes apply to every selected item.");
 
@@ -3887,37 +3949,6 @@ pub mod sas1 {
                 }
             }
 
-            if same_category {
-                let mut values = first.values.clone();
-                let mut values_changed = false;
-                ui.separator();
-                ui.label("Values");
-                egui::Grid::new("sas1_res_multi_values")
-                    .num_columns(4)
-                    .show(ui, |ui| {
-                        for (index, value) in values.iter_mut().enumerate() {
-                            ui.label(loot_names::value_label(first.category, index));
-                            values_changed |=
-                                ui.add(egui::DragValue::new(value).speed(0.01)).changed();
-                            if (index + 1) % 2 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                if values_changed {
-                    for &id in &indices {
-                        if let Some(item) = self.item_at_mut(id) {
-                            item.values.clone_from(&values);
-                        }
-                    }
-                }
-            } else {
-                ui.separator();
-                ui.label(
-                "Values can only be edited together when every selected item has the same category.",
-            );
-            }
-
             ui.separator();
             let mut move_all = None;
             ui.horizontal(|ui| {
@@ -4001,6 +4032,45 @@ pub mod sas1 {
                 }
                 self.item_selected = None;
                 self.item_selected_many.clear();
+            }
+        }
+
+        /// The right panel while several items are selected.
+        fn show_multi_values(&mut self, ui: &mut Ui) {
+            let Some((indices, first)) = self.multi_selection() else {
+                return;
+            };
+            let same_category = indices
+                .iter()
+                .filter_map(|id| self.item_at(*id))
+                .all(|item| item.category == first.category);
+            if same_category {
+                let mut values = first.values.clone();
+                let mut values_changed = false;
+                ui.label("Values");
+                egui::Grid::new("sas1_res_multi_values")
+                    .num_columns(4)
+                    .show(ui, |ui| {
+                        for (index, value) in values.iter_mut().enumerate() {
+                            ui.label(loot_names::value_label(first.category, index));
+                            values_changed |=
+                                ui.add(egui::DragValue::new(value).speed(0.01)).changed();
+                            if (index + 1) % 2 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                if values_changed {
+                    for &id in &indices {
+                        if let Some(item) = self.item_at_mut(id) {
+                            item.values.clone_from(&values);
+                        }
+                    }
+                }
+            } else {
+                ui.label(
+                "Values can only be edited together when every selected item has the same category.",
+            );
             }
         }
     }
@@ -4107,7 +4177,7 @@ mod tests {
     }
 
     #[test]
-    fn only_fields_the_game_never_reads_are_hidden() {
+    fn only_fields_the_game_never_reads_are_marked_unused() {
         use FieldGroup::Unused;
         assert_eq!(names(0, Unused), ["Upgrade Scale"]);
         assert_eq!(
@@ -4171,7 +4241,7 @@ mod tests {
         let text = || LootFieldValue::String("iron".into());
         let armor = item(0, vec![(0, number()), (2, number())]);
         let weapon = item(1, vec![(0, number()), (2, text()), (17, number())]);
-        assert_eq!(shared_field_ids(&[&weapon, &weapon]), [0, 2]);
+        assert_eq!(shared_field_ids(&[&weapon, &weapon]), [0, 2, 17]);
         assert!(shared_field_ids(&[&armor, &weapon]).is_empty());
         assert!(shared_field_ids(&[&weapon, &weapon, &armor]).is_empty());
         assert!(shared_field_ids(&[]).is_empty());

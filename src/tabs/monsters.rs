@@ -4,7 +4,9 @@ use crate::tabs::hitbox::{Hitbox, HitboxEditor};
 use crate::tabs::icon_picker;
 use crate::tabs::items::DISABLED_NOTE;
 use crate::tabs::picker::ChoiceEntry;
-use crate::tabs::utils::{CHANGED_COLOR, field_row};
+use crate::tabs::utils::{
+    CHANGED_COLOR, MIN_LIST_WIDTH, field_row, field_row_wrapped, left_panel, right_panel, store_width,
+};
 use eframe::egui;
 use egui::Ui;
 use sas_parser::monster_catalog::{MonsterCatalog, MonsterDef, MonsterFieldValue};
@@ -199,19 +201,87 @@ fn sas2_monster_modified(vanilla: Option<&MonsterCatalog>, def: &MonsterDef) -> 
     def.to_bytes().ok() != vanilla.monsters[index as usize].to_bytes().ok()
 }
 
+/// The selected monster and its vanilla version, or a note why there is none.
+fn selected_monster<'a>(
+    ui: &mut Ui,
+    index: Option<usize>,
+    working: Option<&'a mut MonsterCatalog>,
+    vanilla: Option<&MonsterCatalog>,
+) -> Option<(&'a mut MonsterDef, Option<MonsterDef>)> {
+    let Some(index) = index else {
+        ui.label("Select a monster to edit.");
+        return None;
+    };
+    let Some(def) = working.and_then(|catalog| catalog.monsters.get_mut(index)) else {
+        ui.label("Invalid selection.");
+        return None;
+    };
+    let vanilla = vanilla
+        .and_then(|catalog| Some(&catalog.monsters[*catalog.by_name.get(&def.name)? as usize]))
+        .cloned();
+    Some((def, vanilla))
+}
+
+/// The left panel while several monsters are selected.
+fn show_multi_general(app: &mut ResalinatedApp, ui: &mut Ui) {
+    let multi: Vec<usize> = app.selected_monster_idxs.iter().copied().collect();
+    ui.heading("Edit Selected Monsters");
+    ui.label(format!("{} monsters selected", multi.len()));
+    ui.add_space(4.0);
+
+    // Cost applies to every selected monster. The name does not, because every monster needs its own.
+    let first_cost = app
+        .working_monster_catalog
+        .as_ref()
+        .and_then(|c| c.monsters.get(multi[0]))
+        .map(|d| d.cost)
+        .unwrap_or(0.0);
+
+    let mut cost = first_cost;
+    let cost_changed = ui
+        .horizontal(|ui| {
+            ui.label("Cost:");
+            ui.add(egui::DragValue::new(&mut cost).speed(1.0)).changed()
+        })
+        .inner;
+
+    if cost_changed {
+        if let Some(cat) = app.working_monster_catalog.as_mut() {
+            for &idx in &multi {
+                if let Some(d) = cat.monsters.get_mut(idx) {
+                    d.cost = cost;
+                }
+            }
+        }
+    }
+    ui.add_space(4.0);
+    if ui.button("Remove all selected").clicked() {
+        let mut to_remove = multi.clone();
+        to_remove.sort_unstable();
+        to_remove.reverse();
+        if let Some(cat) = app.working_monster_catalog.as_mut() {
+            for idx in &to_remove {
+                if *idx < cat.monsters.len() {
+                    let name = cat.monsters[*idx].name.clone();
+                    cat.monsters.remove(*idx);
+                    app.monster_disabled.remove(&name);
+                }
+            }
+            cat.by_name.clear();
+            for (i, d) in cat.monsters.iter().enumerate() {
+                cat.by_name.insert(d.name.clone(), i as i32);
+            }
+        }
+        app.selected_monster_idxs.clear();
+        app.selected_monster_idx = None;
+    }
+}
+
 pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
     if app.working_monster_catalog.is_none() {
         crate::tabs::utils::not_loaded(ui, "No monster catalog loaded.");
         return;
     }
-
-    let full_width = ui.available_width();
-    let min_size = 250.0;
-    let panel_width = if app.config.monsters_details_panel_width > 0.0 {
-        app.config.monsters_details_panel_width.max(min_size)
-    } else {
-        full_width * 0.5
-    };
 
     // Candidates for "Copy logic from" (name, display, type, subtype).
     let copy_candidates: Vec<(String, String, i32, i32)> = app
@@ -250,129 +320,78 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         }
     });
 
-    // Right panel: editor
-    let right_panel = egui::Panel::right("monster_details")
-        .resizable(true)
-        .default_size(panel_width)
-        .min_size(min_size)
-        .max_size(full_width * 0.8)
-        .size_range(min_size..=full_width * 0.8)
+    // Left panel: what every monster has, like its name, type and title.
+    let left = left_panel("monster_general", ui, app.config.monsters_general_panel_width)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-
-            // Multi-selection: edit the common fields of every selected monster.
-            let multi: Vec<usize> = app.selected_monster_idxs.iter().copied().collect();
-            if multi.len() > 1 {
-                ui.heading("Edit Selected Monsters");
-                ui.label(format!("{} monsters selected", multi.len()));
-                ui.add_space(4.0);
-
-                // Cost applies to every selected monster. The name does not, because every monster needs its own.
-                let first_cost = app
-                    .working_monster_catalog
-                    .as_ref()
-                    .and_then(|c| c.monsters.get(multi[0]))
-                    .map(|d| d.cost)
-                    .unwrap_or(0.0);
-
-                let mut cost = first_cost;
-                let cost_changed = ui
-                    .horizontal(|ui| {
-                        ui.label("Cost:");
-                        ui.add(egui::DragValue::new(&mut cost).speed(1.0)).changed()
-                    })
-                    .inner;
-
-                if cost_changed {
-                    if let Some(cat) = app.working_monster_catalog.as_mut() {
-                        for &idx in &multi {
-                            if let Some(d) = cat.monsters.get_mut(idx) {
-                                d.cost = cost;
-                            }
-                        }
-                    }
-                }
-                ui.add_space(4.0);
-                if ui.button("Remove all selected").clicked() {
-                    let mut to_remove = multi.clone();
-                    to_remove.sort_unstable();
-                    to_remove.reverse();
-                    if let Some(cat) = app.working_monster_catalog.as_mut() {
-                        for idx in &to_remove {
-                            if *idx < cat.monsters.len() {
-                                let name = cat.monsters[*idx].name.clone();
-                                cat.monsters.remove(*idx);
-                                app.monster_disabled.remove(&name);
-                            }
-                        }
-                        cat.by_name.clear();
-                        for (i, d) in cat.monsters.iter().enumerate() {
-                            cat.by_name.insert(d.name.clone(), i as i32);
-                        }
-                    }
-                    app.selected_monster_idxs.clear();
-                    app.selected_monster_idx = None;
-                }
-                ui.separator();
-                // With a multi-selection active, hide the single-monster editor so it doesn't give the false impression that changes apply to one monster.
+            if app.selected_monster_idxs.len() > 1 {
+                show_multi_general(app, ui);
                 return;
             }
-
-            if let Some(idx) = app.selected_monster_idx {
-                let vanilla_def = app
-                    .vanilla_monster_catalog
-                    .as_ref()
-                    .and_then(|vc| {
-                        app.working_monster_catalog
-                            .as_ref()
-                            .unwrap()
-                            .monsters
-                            .get(idx)
-                            .and_then(|def| {
-                                vc.by_name.get(&def.name).map(|&i| &vc.monsters[i as usize])
-                            })
-                    })
-                    .cloned();
-                let mut clone_requested = false;
-                if let Some(def) = app
-                    .working_monster_catalog
-                    .as_mut()
-                    .unwrap()
-                    .monsters
-                    .get_mut(idx)
-                {
-                    show_monsterdef_editor(
-                        ui,
-                        def,
-                        vanilla_def.as_ref(),
-                        hitbox_preview.as_ref(),
-                        &mut app.hitbox_editor,
-                        &mut app.monster_field_mults,
-                        &mut request_copy_picker,
-                        &mut app.drops_clipboard,
-                        &mut app.drops_copy_picker_open,
-                        &mut app.copy_picker_search,
-                        &mut app.copy_picker_focus,
-                        &mut app.drop_item_picker_target,
-                        &mut app.drop_item_picker_focus,
-                        &mut picker_requests,
-                        &mut app.monster_text_picker,
-                        &mut clone_requested,
-                        &mut app.monster_language,
-                        app.config.show_unused_language_slots,
-                        app.config.drag_value_sensitivity,
-                        app.config.sidebar_font_size,
-                    );
-                } else {
-                    ui.label("Invalid selection.");
-                }
-                if clone_requested {
-                    clone_selected_monster(app);
-                }
-            } else {
-                ui.label("Select a monster to edit.");
+            let mut clone_requested = false;
+            if let Some((def, vanilla)) = selected_monster(
+                ui,
+                app.selected_monster_idx,
+                app.working_monster_catalog.as_mut(),
+                app.vanilla_monster_catalog.as_ref(),
+            ) {
+                show_monster_general(
+                    ui,
+                    def,
+                    vanilla.as_ref(),
+                    &mut picker_requests,
+                    &mut clone_requested,
+                    &mut app.monster_language,
+                    app.config.show_unused_language_slots,
+                    app.config.sidebar_font_size,
+                );
+            }
+            if clone_requested {
+                clone_selected_monster(app);
             }
         });
+
+    // Right panel: the dropdowns with stats, hitbox, drops, fields and flags.
+    let right = right_panel("monster_details", ui, app.config.monsters_details_panel_width)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if app.selected_monster_idxs.len() > 1 {
+                ui.label("Select a single monster to edit its stats.");
+                return;
+            }
+            if let Some((def, vanilla)) = selected_monster(
+                ui,
+                app.selected_monster_idx,
+                app.working_monster_catalog.as_mut(),
+                app.vanilla_monster_catalog.as_ref(),
+            ) {
+                show_monster_dropdowns(
+                    ui,
+                    def,
+                    vanilla.as_ref(),
+                    hitbox_preview.as_ref(),
+                    &mut app.hitbox_editor,
+                    &mut app.monster_field_mults,
+                    &mut request_copy_picker,
+                    &mut app.drops_clipboard,
+                    &mut app.drops_copy_picker_open,
+                    &mut app.copy_picker_search,
+                    &mut app.copy_picker_focus,
+                    &mut app.drop_item_picker_target,
+                    &mut app.drop_item_picker_focus,
+                    &mut picker_requests,
+                    &mut app.monster_text_picker,
+                    app.config.drag_value_sensitivity,
+                    app.config.sidebar_font_size,
+                );
+            }
+        });
+
+    if store_width(&left.response, &mut app.config.monsters_general_panel_width)
+        | store_width(&right.response, &mut app.config.monsters_details_panel_width)
+    {
+        app.config_save_timer = 0.25;
+    }
 
     if picker_requests.type_picker {
         let current = app
@@ -742,12 +761,6 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
 
     show_monster_text_picker(app, ui.ctx());
 
-    let actual_width = right_panel.response.rect.width();
-    if (actual_width - app.config.monsters_details_panel_width).abs() > 0.1 {
-        app.config.monsters_details_panel_width = actual_width;
-        app.config_save_timer = 0.25;
-    }
-
     // Central panel: search + list
     egui::CentralPanel::default()
         .frame(
@@ -755,10 +768,10 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
                 .inner_margin(egui::Margin::same(2)),
         )
         .show(ui, |ui| {
-        ui.set_min_width(200.0);
+        ui.set_min_width(MIN_LIST_WIDTH);
 
         // search & checkbox
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Search:");
             ui.text_edit_singleline(&mut app.monster_search_filter);
             crate::tabs::multisel::mouse_help_button(ui, &[]);
@@ -769,7 +782,7 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
         );
 
         // Create / clone monsters.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("New Monster").clicked() {
                 create_blank_monster(app);
             }
@@ -1620,36 +1633,29 @@ const SAS2_EYE_NAMES: [&str; 10] = [
     "Yellow",
 ];
 
-fn show_monsterdef_editor(
+fn use_sidebar_font(ui: &mut Ui, size: f32) {
+    ui.style_mut().override_text_style = Some(egui::TextStyle::Body);
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(size));
+}
+
+/// The left panel: what every monster has, whatever its type.
+fn show_monster_general(
     ui: &mut Ui,
     def: &mut MonsterDef,
     vanilla: Option<&MonsterDef>,
-    hitbox_preview: Option<&HitboxPreview>,
-    hitbox_editor: &mut HitboxEditor,
-    field_mults: &mut HashMap<String, HashMap<i32, f32>>,
-    request_copy_picker: &mut bool,
-    drops_clipboard: &mut Option<crate::magic_slot::DropsClipboard>,
-    drops_copy_picker_open: &mut bool,
-    copy_picker_search: &mut String,
-    copy_picker_focus: &mut bool,
-    drop_item_picker_target: &mut Option<i32>,
-    drop_item_picker_focus: &mut bool,
     picker_requests: &mut MonsterDefPickerRequests,
-    pick_text: &mut Option<(i32, crate::app::MonsterTextPickerKind)>,
     clone_requested: &mut bool,
     language: &mut usize,
     show_unused_languages: bool,
-    drag_speed: f32,
     sidebar_font_size: f32,
 ) {
     egui::ScrollArea::vertical()
+        .id_salt("monster_general_scroll")
         .auto_shrink([false; 2])
         .show(ui, |ui| {
-            ui.style_mut().override_text_style = Some(egui::TextStyle::Body);
-            ui.style_mut().text_styles.insert(
-                egui::TextStyle::Body,
-                egui::FontId::proportional(sidebar_font_size),
-            );
+            use_sidebar_font(ui, sidebar_font_size);
             let language_slot = (*language).min(def.titles.len().saturating_sub(1));
             let current_title = def
                 .titles
@@ -1662,7 +1668,7 @@ fn show_monsterdef_editor(
                 def.to_bytes().ok() != vanilla_def.to_bytes().ok()
             });
             let modified = vanilla.is_none() || changed;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if modified {
                     ui.heading(
                         egui::RichText::new(current_title)
@@ -1686,129 +1692,125 @@ fn show_monsterdef_editor(
             });
             ui.separator();
 
-            egui::CollapsingHeader::new("Identity")
-                .default_open(true)
-                .show(ui, |ui| {
-                    field_row(
-                        ui,
-                        "Name:",
-                        vanilla.map(|v| def.name != v.name).unwrap_or(true),
-                        |ui| {
-                            ui.text_edit_singleline(&mut def.name);
-                            if let Some(v) = vanilla
-                                && def.name != v.name
-                                && ui.button("Reset").clicked()
-                            {
-                                def.name = v.name.clone();
-                            }
-                        },
+            field_row_wrapped(
+                ui,
+                "Name:",
+                vanilla.map(|v| def.name != v.name).unwrap_or(true),
+                |ui| {
+                    ui.text_edit_singleline(&mut def.name);
+                    if let Some(v) = vanilla
+                        && def.name != v.name
+                        && ui.button("Reset").clicked()
+                    {
+                        def.name = v.name.clone();
+                    }
+                },
+            );
+            field_row_wrapped(
+                ui,
+                "Texture:",
+                vanilla
+                    .map(|v| def.texture != v.texture)
+                    .unwrap_or(true),
+                |ui| {
+                    ui.text_edit_singleline(&mut def.texture);
+                    if let Some(v) = vanilla
+                        && def.texture != v.texture
+                        && ui.button("Reset").clicked()
+                    {
+                        def.texture = v.texture.clone();
+                    }
+                },
+            );
+            field_row_wrapped(
+                ui,
+                "Definition:",
+                vanilla.map(|v| def.def != v.def).unwrap_or(true),
+                |ui| {
+                    ui.text_edit_singleline(&mut def.def);
+                    if let Some(v) = vanilla
+                        && def.def != v.def
+                        && ui.button("Reset").clicked()
+                    {
+                        def.def = v.def.clone();
+                    }
+                },
+            );
+            field_row_wrapped(
+                ui,
+                "Type:",
+                vanilla.map(|v| def.type_ != v.type_).unwrap_or(true),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut def.type_));
+                        if ui
+                            .small_button("Pick")
+                            .on_hover_text("Pick a monster type")
+                            .clicked()
+                        {
+                            picker_requests.type_picker = true;
+                        }
+                        ui.label(monster_names::get_monster_type_name(def.type_));
+                    });
+                    if let Some(v) = vanilla
+                        && def.type_ != v.type_
+                        && ui.button("Reset").clicked()
+                    {
+                        def.type_ = v.type_;
+                    }
+                },
+            );
+            field_row_wrapped(
+                ui,
+                "Subtype:",
+                vanilla.map(|v| def.sub_type != v.sub_type).unwrap_or(true),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut def.sub_type));
+                        if ui
+                            .small_button("Pick")
+                            .on_hover_text("Pick a subtype used by a monster")
+                            .clicked()
+                        {
+                            picker_requests.subtype_picker = true;
+                        }
+                    });
+                    if let Some(v) = vanilla
+                        && def.sub_type != v.sub_type
+                        && ui.button("Reset").clicked()
+                    {
+                        def.sub_type = v.sub_type;
+                    }
+                },
+            );
+            field_row_wrapped(
+                ui,
+                "Img:",
+                vanilla.map(|v| def.img != v.img).unwrap_or(true),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut def.img));
+                        if ui
+                            .small_button("Pick icon")
+                            .on_hover_text(
+                                "Pick the icon drawn while this monster is held for a heart/grab",
+                            )
+                            .clicked()
+                        {
+                            picker_requests.icon_picker = true;
+                        }
+                    });
+                    ui.label("(?)").on_hover_text(
+                        "Icon drawn while this monster is held for a heart/grab. Uses the item atlas.",
                     );
-                    field_row(
-                        ui,
-                        "Texture:",
-                        vanilla
-                            .map(|v| def.texture != v.texture)
-                            .unwrap_or(true),
-                        |ui| {
-                            ui.text_edit_singleline(&mut def.texture);
-                            if let Some(v) = vanilla
-                                && def.texture != v.texture
-                                && ui.button("Reset").clicked()
-                            {
-                                def.texture = v.texture.clone();
-                            }
-                        },
-                    );
-                    field_row(
-                        ui,
-                        "Definition:",
-                        vanilla.map(|v| def.def != v.def).unwrap_or(true),
-                        |ui| {
-                            ui.text_edit_singleline(&mut def.def);
-                            if let Some(v) = vanilla
-                                && def.def != v.def
-                                && ui.button("Reset").clicked()
-                            {
-                                def.def = v.def.clone();
-                            }
-                        },
-                    );
-                    field_row(
-                        ui,
-                        "Type:",
-                        vanilla.map(|v| def.type_ != v.type_).unwrap_or(true),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut def.type_));
-                                if ui
-                                    .small_button("Pick")
-                                    .on_hover_text("Pick a monster type")
-                                    .clicked()
-                                {
-                                    picker_requests.type_picker = true;
-                                }
-                                ui.label(monster_names::get_monster_type_name(def.type_));
-                            });
-                            if let Some(v) = vanilla
-                                && def.type_ != v.type_
-                                && ui.button("Reset").clicked()
-                            {
-                                def.type_ = v.type_;
-                            }
-                        },
-                    );
-                    field_row(
-                        ui,
-                        "Subtype:",
-                        vanilla.map(|v| def.sub_type != v.sub_type).unwrap_or(true),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut def.sub_type));
-                                if ui
-                                    .small_button("Pick")
-                                    .on_hover_text("Pick a subtype used by a monster")
-                                    .clicked()
-                                {
-                                    picker_requests.subtype_picker = true;
-                                }
-                            });
-                            if let Some(v) = vanilla
-                                && def.sub_type != v.sub_type
-                                && ui.button("Reset").clicked()
-                            {
-                                def.sub_type = v.sub_type;
-                            }
-                        },
-                    );
-                    field_row(
-                        ui,
-                        "Img:",
-                        vanilla.map(|v| def.img != v.img).unwrap_or(true),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut def.img));
-                                if ui
-                                    .small_button("Pick icon")
-                                    .on_hover_text(
-                                        "Pick the icon drawn while this monster is held for a heart/grab",
-                                    )
-                                    .clicked()
-                                {
-                                    picker_requests.icon_picker = true;
-                                }
-                            });
-                            ui.label("(?)").on_hover_text(
-                                "Icon drawn while this monster is held for a heart/grab. Uses the item atlas.",
-                            );
-                            if let Some(v) = vanilla
-                                && def.img != v.img
-                                && ui.button("Reset").clicked()
-                            {
-                                def.img = v.img;
-                            }
-                        },
-                    );
-                });
+                    if let Some(v) = vanilla
+                        && def.img != v.img
+                        && ui.button("Reset").clicked()
+                    {
+                        def.img = v.img;
+                    }
+                },
+            );
 
             ui.separator();
             ui.label("Localization");
@@ -1890,6 +1892,41 @@ fn show_monsterdef_editor(
             }
 
             ui.separator();
+            if ui
+                .button("Clone")
+                .on_hover_text("Duplicate this monster under a unique name")
+                .clicked()
+            {
+                *clone_requested = true;
+            }
+        });
+}
+
+/// The right panel: the dropdowns of the monster, which depend on its type.
+fn show_monster_dropdowns(
+    ui: &mut Ui,
+    def: &mut MonsterDef,
+    vanilla: Option<&MonsterDef>,
+    hitbox_preview: Option<&HitboxPreview>,
+    hitbox_editor: &mut HitboxEditor,
+    field_mults: &mut HashMap<String, HashMap<i32, f32>>,
+    request_copy_picker: &mut bool,
+    drops_clipboard: &mut Option<crate::magic_slot::DropsClipboard>,
+    drops_copy_picker_open: &mut bool,
+    copy_picker_search: &mut String,
+    copy_picker_focus: &mut bool,
+    drop_item_picker_target: &mut Option<i32>,
+    drop_item_picker_focus: &mut bool,
+    picker_requests: &mut MonsterDefPickerRequests,
+    pick_text: &mut Option<(i32, crate::app::MonsterTextPickerKind)>,
+    drag_speed: f32,
+    sidebar_font_size: f32,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("monster_dropdowns_scroll")
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            use_sidebar_font(ui, sidebar_font_size);
             if def.type_ == 1 {
                 egui::CollapsingHeader::new("Stats")
                     .default_open(true)
@@ -2612,14 +2649,6 @@ fn show_monsterdef_editor(
                 );
             });
 
-            ui.separator();
-            if ui
-                .button("Clone")
-                .on_hover_text("Duplicate this monster under a unique name")
-                .clicked()
-            {
-                *clone_requested = true;
-            }
         });
 }
 
@@ -2634,6 +2663,7 @@ pub mod sas1 {
     use crate::sas1_resalinated::Sas1State;
     use super::{TAG_SAS1_MONSTER_TYPE, sas1_monster_type_entries};
     use crate::tabs::hitbox::Hitbox;
+    use crate::tabs::utils::{left_panel, right_panel};
     use eframe::egui;
     use egui::{Ui, vec2};
     use sas_parser::sas1::catalog::MonsterDef;
@@ -3022,19 +3052,25 @@ pub mod sas1 {
             });
             ui.add_space(4.0);
 
-            let full_width = ui.available_width();
-            egui::Panel::right("sas1_res_monster_details")
-                .frame(egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2)))
-                .resizable(true)
-                .default_size(full_width * 0.4)
-                .min_size(250.0)
-                .max_size(full_width * 0.8)
+            let frame = egui::Frame::side_top_panel(&ui.style()).inner_margin(egui::Margin::same(2));
+            left_panel("sas1_res_monster_general", ui, 0.0)
+                .frame(frame)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     if self.monster_selected_many.len() > 1 {
-                        self.show_monsters_multi_edit(ui);
+                        self.show_multi_monster_general(ui);
                     } else {
-                        self.show_monster_details(ui, config);
+                        self.show_monster_general(ui, config);
+                    }
+                });
+            right_panel("sas1_res_monster_details", ui, 0.0)
+                .frame(frame)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if self.monster_selected_many.len() > 1 {
+                        self.show_multi_stats(ui);
+                    } else {
+                        self.show_monster_dropdowns(ui);
                     }
                 });
 
@@ -3625,7 +3661,8 @@ pub mod sas1 {
             }
         }
 
-        fn show_monster_details(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
+        /// The left panel: what every monster has, whatever its type.
+        fn show_monster_general(&mut self, ui: &mut Ui, config: &ResalinatedConfig) {
             let Some(index) = self.monster_selected else {
                 ui.label("Select a monster.");
                 return;
@@ -3641,12 +3678,14 @@ pub mod sas1 {
                 .and_then(|catalog| is_vanilla.and_then(|position| catalog.monsters.get(position)))
                 .cloned();
             let mut def = source;
-            let mut pick_drop: Option<usize> = None;
             let mut reset = false;
             let mut delete = false;
             let mut clone = false;
 
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_monster_general_scroll")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
             let title = def
                 .title
                 .get(self.monster_language)
@@ -3656,7 +3695,7 @@ pub mod sas1 {
                 .unwrap_or_else(|| def.name.clone());
             let changed = vanilla.as_ref().is_some_and(|vanilla| vanilla != &def);
             let modified = is_vanilla.is_none() || changed;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if modified {
                     ui.heading(
                         egui::RichText::new(title)
@@ -3673,29 +3712,24 @@ pub mod sas1 {
                     {
                         reset = true;
                     }
+                } else {
+                    // In the title row, because a line of its own would move the rows below while the name is typed.
+                    ui.colored_label(egui::Color32::LIGHT_BLUE, "New monster (not in the vanilla catalog)");
                 }
             });
-            if is_vanilla.is_none() {
-                ui.colored_label(egui::Color32::LIGHT_BLUE, "New monster (not in the vanilla catalog)");
-            }
 
-            egui::CollapsingHeader::new("Identity")
-                .default_open(true)
-                .show(ui, |ui| {
-                    egui::Grid::new("sas1_res_monster_identity")
-                        .num_columns(3)
-                        .show(ui, |ui| {
-                            string_row(ui, "Name", &mut def.name, vanilla.as_ref().map(|v| &v.name));
-                            string_row(ui, "Texture", &mut def.texture, vanilla.as_ref().map(|v| &v.texture));
-                            string_row(ui, "Definition", &mut def.def, vanilla.as_ref().map(|v| &v.def));
-                            monster_type_row(
-                                ui,
-                                &mut def.monster_type,
-                                vanilla.as_ref().map(|v| v.monster_type),
-                                &mut self.choice_picker,
-                            );
-                        });
-                });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                string_row(ui, "Name", &mut def.name, vanilla.as_ref().map(|v| &v.name));
+                string_row(ui, "Texture", &mut def.texture, vanilla.as_ref().map(|v| &v.texture));
+                string_row(ui, "Definition", &mut def.def, vanilla.as_ref().map(|v| &v.def));
+                monster_type_row(
+                    ui,
+                    &mut def.monster_type,
+                    vanilla.as_ref().map(|v| v.monster_type),
+                    &mut self.choice_picker,
+                );
+            });
 
             ui.separator();
             ui.label("Localization");
@@ -3722,7 +3756,6 @@ pub mod sas1 {
                     }
                 }
             });
-            self.monster_language = language;
             ui.horizontal(|ui| {
                 ui.label("Language");
                 egui::ComboBox::from_id_salt("sas1_monster_language")
@@ -3753,17 +3786,77 @@ pub mod sas1 {
                 .and_then(|vanilla| vanilla.title.get(language))
                 .cloned();
             if let Some(title) = def.title.get_mut(language) {
-                string_row(ui, "Title", title, vanilla_title.as_ref());
+                ui.horizontal_wrapped(|ui| string_row(ui, "Title", title, vanilla_title.as_ref()));
             }
             let vanilla_desc = vanilla
                 .as_ref()
                 .and_then(|vanilla| vanilla.desc.get(language))
                 .cloned();
             if let Some(desc) = def.desc.get_mut(language) {
-                multiline_row(ui, "Description", desc, vanilla_desc.as_ref());
+                ui.horizontal_wrapped(|ui| multiline_row(ui, "Description", desc, vanilla_desc.as_ref()));
             }
 
             ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Clone").clicked() {
+                    clone = true;
+                }
+                if is_vanilla.is_none()
+                    && ui
+                        .button("Delete monster")
+                        .on_hover_text("Permanently remove this new monster from the catalog")
+                        .clicked()
+                {
+                    delete = true;
+                }
+            });
+        });
+
+            if let Some(result) = self.choice_picker.show(ui.ctx()) {
+                if result.tag == TAG_SAS1_MONSTER_TYPE {
+                    def.monster_type = result.value;
+                }
+            }
+
+            if delete {
+                self.delete_selected_monster();
+                return;
+            }
+            if reset {
+                self.reset_selected_monster();
+                return;
+            }
+            if let Some(catalog) = self.monsters.as_mut()
+                && index < catalog.monsters.len()
+            {
+                catalog.monsters[index] = def;
+            }
+            if clone {
+                self.clone_selected_monster();
+            }
+        }
+
+        /// The right panel: stats, hitbox, equipment, animations, sounds, drops and flags.
+        fn show_monster_dropdowns(&mut self, ui: &mut Ui) {
+            let Some(index) = self.monster_selected else {
+                ui.label("Select a monster.");
+                return;
+            };
+            let Some(mut def) = self.monster_at(index).cloned() else {
+                ui.label("Monster no longer exists.");
+                return;
+            };
+            let vanilla = self
+                .vanilla_monster_index
+                .get(&def.name)
+                .and_then(|&position| self.vanilla_monsters.as_ref()?.monsters.get(position))
+                .cloned();
+            let mut pick_drop: Option<usize> = None;
+
+            egui::ScrollArea::vertical()
+                .id_salt("sas1_res_monster_dropdowns_scroll")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
             egui::CollapsingHeader::new("Stats")
                 .default_open(true)
                 .show(ui, |ui| {
@@ -3988,71 +4081,85 @@ pub mod sas1 {
                     "Salt and Sanctuary stores the fields above as named fields; there are no generic field slots.",
                 );
             });
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Clone").clicked() {
-                    clone = true;
-                }
-                if is_vanilla.is_none()
-                    && ui
-                        .button("Delete monster")
-                        .on_hover_text("Permanently remove this new monster from the catalog")
-                        .clicked()
-                {
-                    delete = true;
-                }
-            });
         });
 
-            if let Some(result) = self.choice_picker.show(ui.ctx()) {
-                if result.tag == TAG_SAS1_MONSTER_TYPE {
-                    def.monster_type = result.value;
-                }
-            }
-
-            if delete {
-                self.delete_selected_monster();
-                return;
-            }
-            if reset {
-                self.reset_selected_monster();
-                return;
-            }
-            if let Some(catalog) = self.monsters.as_mut()
-                && index < catalog.monsters.len()
-            {
-                catalog.monsters[index] = def;
+            if let Some(monster) = self.monsters.as_mut().and_then(|catalog| catalog.monsters.get_mut(index)) {
+                *monster = def;
             }
             if let Some(drop_index) = pick_drop {
                 self.drop_picker_target = Some(drop_index);
                 self.drop_picker_search.clear();
                 self.drop_picker_focus = true;
             }
-            if clone {
-                self.clone_selected_monster();
+        }
+
+        /// The selected monsters that still exist and the first of them, or None with fewer than two.
+        fn multi_monsters(&self) -> Option<(Vec<usize>, MonsterDef)> {
+            let mut indices: Vec<usize> = self.monster_selected_many.iter().copied().collect();
+            indices.sort_unstable();
+            indices.retain(|&index| self.monster_at(index).is_some());
+            if indices.len() < 2 {
+                return None;
+            }
+            let first = self.monster_at(indices[0])?.clone();
+            Some((indices, first))
+        }
+
+        /// The left panel while several monsters are selected.
+        fn show_multi_monster_general(&mut self, ui: &mut Ui) {
+            let Some((indices, first)) = self.multi_monsters() else {
+                ui.label("Select at least two monsters to edit them together.");
+                return;
+            };
+            ui.heading(format!("{} monsters selected", indices.len()));
+            ui.label("Changes apply to every selected monster.");
+            let mut monster_type = first.monster_type;
+            ui.horizontal(|ui| {
+                ui.label("Type");
+                if ui.add(egui::DragValue::new(&mut monster_type)).changed()
+                    && let Some(catalog) = self.monsters.as_mut()
+                {
+                    for &index in &indices {
+                        catalog.monsters[index].monster_type = monster_type;
+                    }
+                }
+            });
+
+            let deletable: Vec<usize> = indices
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    self.monster_at(index).is_some_and(|monster| {
+                        !self.vanilla_monster_index.contains_key(&monster.name)
+                    })
+                })
+                .collect();
+            if !deletable.is_empty()
+                && ui
+                    .button(format!("Delete selected ({})", deletable.len()))
+                    .on_hover_text("Permanently remove the selected new monsters from the catalog")
+                    .clicked()
+            {
+                let mut selected = deletable;
+                selected.sort_unstable();
+                selected.reverse();
+                if let Some(catalog) = self.monsters.as_mut() {
+                    for index in selected {
+                        if index < catalog.monsters.len() {
+                            catalog.monsters.remove(index);
+                        }
+                    }
+                }
+                self.monster_selected = None;
+                self.monster_selected_many.clear();
             }
         }
 
-        fn show_monsters_multi_edit(&mut self, ui: &mut Ui) {
-            let mut indices: Vec<usize> = self.monster_selected_many.iter().copied().collect();
-            indices.sort_unstable();
-            let count = self
-                .monsters
-                .as_ref()
-                .map(|catalog| catalog.monsters.len())
-                .unwrap_or(0);
-            indices.retain(|&index| index < count);
-            if indices.len() < 2 {
-                ui.label("Select at least two monsters to edit them together.");
-                return;
-            }
-            let Some(first) = self.monster_at(indices[0]).cloned() else {
+        /// The right panel while several monsters are selected.
+        fn show_multi_stats(&mut self, ui: &mut Ui) {
+            let Some((indices, first)) = self.multi_monsters() else {
                 return;
             };
-
-            ui.heading(format!("{} monsters selected", indices.len()));
-            ui.label("Changes apply to every selected monster.");
 
             let mut hp = first.hp;
             let mut attack = first.attack;
@@ -4063,7 +4170,6 @@ pub mod sas1 {
             let mut run_speed = first.run_speed;
             let mut poise_attack = first.poise_attack;
             let mut flags = first.flags;
-            let mut monster_type = first.monster_type;
             let mut change_hp = false;
             let mut change_attack = false;
             let mut change_defense = false;
@@ -4073,7 +4179,6 @@ pub mod sas1 {
             let mut change_run_speed = false;
             let mut change_poise_attack = false;
             let mut change_flags = false;
-            let mut change_type = false;
 
             egui::Grid::new("sas1_res_multi_monsters")
                 .num_columns(4)
@@ -4112,8 +4217,6 @@ pub mod sas1 {
                     ui.end_row();
                     ui.label("Flags");
                     change_flags = ui.add(egui::DragValue::new(&mut flags)).changed();
-                    ui.label("Type");
-                    change_type = ui.add(egui::DragValue::new(&mut monster_type)).changed();
                     ui.end_row();
                 });
 
@@ -4126,7 +4229,6 @@ pub mod sas1 {
                 || change_run_speed
                 || change_poise_attack
                 || change_flags
-                || change_type
             {
                 if let Some(catalog) = self.monsters.as_mut() {
                     for &index in &indices {
@@ -4158,41 +4260,9 @@ pub mod sas1 {
                             if change_flags {
                                 monster.flags = flags;
                             }
-                            if change_type {
-                                monster.monster_type = monster_type;
-                            }
                         }
                     }
                 }
-            }
-
-            let deletable: Vec<usize> = indices
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    self.monster_at(index).is_some_and(|monster| {
-                        !self.vanilla_monster_index.contains_key(&monster.name)
-                    })
-                })
-                .collect();
-            if !deletable.is_empty()
-                && ui
-                    .button(format!("Delete selected ({})", deletable.len()))
-                    .on_hover_text("Permanently remove the selected new monsters from the catalog")
-                    .clicked()
-            {
-                let mut selected = deletable;
-                selected.sort_unstable();
-                selected.reverse();
-                if let Some(catalog) = self.monsters.as_mut() {
-                    for index in selected {
-                        if index < catalog.monsters.len() {
-                            catalog.monsters.remove(index);
-                        }
-                    }
-                }
-                self.monster_selected = None;
-                self.monster_selected_many.clear();
             }
         }
 

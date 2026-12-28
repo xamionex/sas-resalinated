@@ -38,8 +38,8 @@ fn layout(type_: i32) -> Vec<(i32, i32)> {
     }
 }
 
-/// Fields the game never reads, so the sidebar leaves them out.
-fn hidden(type_: i32) -> &'static [i32] {
+/// Fields the game never reads, so the sidebar marks them.
+fn unused(type_: i32) -> &'static [i32] {
     match type_ {
         0 => &[14],
         1 => &[17, 18, 19, 20, 21, 24, 25, 26, 28, 29, 30, 33, 34, 35],
@@ -176,9 +176,9 @@ fn shows(line: &[String], id: i32, data_type: i32) -> bool {
 #[test]
 fn every_item_type_has_its_own_dropdowns() {
     let expected: [(i32, &[&str]); 9] = [
-        (0, &["Stats", "Crafting Loot", "Upgrade"]),
-        (1, &["Stats", "Crafting Loot", "Magic", "Upgrade"]),
-        (2, &["Stats", "Crafting Loot", "Upgrade"]),
+        (0, &["Stats", "Crafting Loot", "Fields (1)", "Upgrade"]),
+        (1, &["Stats", "Crafting Loot", "Magic", "Fields (14)", "Upgrade"]),
+        (2, &["Stats", "Crafting Loot", "Fields (5)", "Upgrade"]),
         (3, &["Fields (10)", "Upgrade"]),
         (4, &["Fields (3)"]),
         (5, &[]),
@@ -202,13 +202,11 @@ fn every_row_shows_the_field_its_label_names() {
         for (id, data_type) in layout(type_) {
             let name = get_field_name(type_, id);
             let rows = lines(&screen, name);
-            if hidden(type_).contains(&id) {
-                assert!(rows.is_empty(), "type {type_}: {name} does nothing, so it is not shown");
-                continue;
-            }
             // Magic items have a Cost field besides the Cost of every item, so the value tells the rows apart.
-            let shown = rows.iter().filter(|row| shows(row, id, data_type)).count();
-            assert_eq!(shown, 1, "type {type_}: {name} shows its value once: {rows:?}");
+            let shown: Vec<_> = rows.iter().filter(|row| shows(row, id, data_type)).collect();
+            assert_eq!(shown.len(), 1, "type {type_}: {name} shows its value once: {rows:?}");
+            let marked = shown[0].iter().any(|text| text == "(unused)");
+            assert_eq!(marked, unused(type_).contains(&id), "type {type_}: {name} is marked when the game never reads it");
         }
     }
 }
@@ -315,12 +313,28 @@ fn a_shared_field_changes_every_selected_item_and_can_be_saved() {
 }
 
 #[test]
-fn several_selected_weapons_share_only_fields_that_do_something() {
+fn several_selected_weapons_share_every_field() {
     let mut app = app(vec![item("sword", 1), item("axe", 1)]);
     app.selected_item_idxs = [0, 1].into();
     let screen = screen(&mut app);
     for (id, _) in layout(1) {
         let name = get_field_name(1, id);
-        assert_eq!(lines(&screen, name).len(), usize::from(!hidden(1).contains(&id)), "{name}");
+        let rows = lines(&screen, name);
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(rows[0].iter().any(|text| text == "(unused)"), unused(1).contains(&id), "{name}");
+    }
+}
+
+#[test]
+fn general_rows_are_left_of_the_list_and_dropdowns_right_of_it() {
+    let mut app = app(vec![item("sword", 1)]);
+    let screen = screen(&mut app);
+    let x = |text: &str| screen.text(text).unwrap_or_else(|| panic!("{text} is not drawn")).x;
+    let list = x("Search:");
+    for text in ["Name:", "Type:", "Cost:", "Icon:", "Clone"] {
+        assert!(x(text) < list, "{text}");
+    }
+    for text in ["Craft / Equipment menu", "Stats", "Magic", "Fields (14)", "Upgrade"] {
+        assert!(x(text) > list, "{text}");
     }
 }

@@ -256,7 +256,7 @@ fn items_without_an_atlas_icon_still_draw_and_click() {
     let found = screen.sweep(
         &mut w,
         &run,
-        10..520,
+        340..850,
         110..500,
         (14, 12),
         |world| world.state.item_selected == Some(3),
@@ -280,7 +280,7 @@ fn clicking_an_item_tile_selects_it_across_categories() {
 
     let mut seen = HashSet::new();
     for y in (110..500).step_by(12) {
-        for x in (10..520).step_by(14) {
+        for x in (340..850).step_by(14) {
             screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
             if let Some(selected) = w.state.item_selected {
                 seen.insert(selected);
@@ -300,7 +300,7 @@ fn clicking_an_item_tile_selects_it_across_categories() {
     let found = screen.sweep(
         &mut w,
         &run,
-        10..520,
+        340..850,
         40..400,
         (14, 12),
         |world| world.state.item_selected == Some(4),
@@ -318,7 +318,7 @@ fn icon_picker_modal_blocks_grid_clicks() {
     // Find a point that selects an item while the picker is closed.
     let mut hit = None;
     'search: for y in (110..260).step_by(10) {
-        for x in (10..300).step_by(10) {
+        for x in (340..630).step_by(10) {
             screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
             if w.state.item_selected.is_some() {
                 hit = Some(egui::pos2(x as f32, y as f32));
@@ -352,7 +352,7 @@ fn clicking_a_monster_tile_selects_it() {
     screen.settle(&mut w, &run);
     let mut seen = HashSet::new();
     for y in (150..600).step_by(12) {
-        for x in (10..520).step_by(14) {
+        for x in (340..850).step_by(14) {
             screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
             if let Some(selected) = w.state.monster_selected {
                 seen.insert(selected);
@@ -373,7 +373,7 @@ fn the_monster_search_filters_the_tiles() {
     screen.settle(&mut w, &run);
     let mut seen = HashSet::new();
     for y in (150..600).step_by(12) {
-        for x in (10..520).step_by(14) {
+        for x in (340..850).step_by(14) {
             screen.click(egui::pos2(x as f32, y as f32), &mut w, &run);
             if let Some(selected) = w.state.monster_selected {
                 seen.insert(selected);
@@ -502,15 +502,9 @@ fn pick_icon_button_opens_the_shared_picker() {
     w.state.item_selected = Some(0);
     screen.settle(&mut w, &run);
 
-    let found = screen.sweep(
-        &mut w,
-        &run,
-        900..1100,
-        440..570,
-        (5, 5),
-        |world| world.state.icon_picker.open,
-    );
-    assert!(found, "the Pick icon button must open the shared picker");
+    let button = screen.text("Pick icon").expect("the Pick icon button is drawn");
+    screen.click(button, &mut w, &run);
+    assert!(w.state.icon_picker.open, "the Pick icon button must open the shared picker");
 }
 
 #[test]
@@ -592,4 +586,28 @@ fn extended_fields_show_only_what_works() {
         w.item_ext.items.values().all(|ext| ext.fields.is_empty()),
         "drawing stores nothing"
     );
+}
+
+#[test]
+fn typing_a_new_name_keeps_the_text_box_focused() {
+    for tab in [Tab::Items, Tab::Monsters] {
+        let mut screen = Screen::new();
+        let mut w = world(&screen);
+        w.tab = tab;
+        w.state.item_selected = Some(0);
+        w.state.monster_selected = Some(0);
+        w.state.vanilla_loot_index.insert("sword_a".into(), (0, 0));
+        w.state.vanilla_monster_index.insert("drowned".into(), 0);
+        screen.settle(&mut w, &run);
+        let name = screen.text(if tab == Tab::Items { "sword_a" } else { "drowned" }).unwrap();
+        screen.click(name, &mut w, &run);
+        for letter in ["x", "y", "z"] {
+            screen.frame(vec![egui::Event::Text(letter.into())], &mut w, &run);
+        }
+        let name = match tab {
+            Tab::Items => &w.state.loot.as_ref().unwrap().categories[0].items[0].name,
+            _ => &w.state.monsters.as_ref().unwrap().monsters[0].name,
+        };
+        assert!(name.contains("xyz"), "{name}");
+    }
 }

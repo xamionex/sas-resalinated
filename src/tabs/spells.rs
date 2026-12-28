@@ -344,23 +344,32 @@ pub fn show(app: &mut ResalinatedApp, ui: &mut Ui) {
             });
         });
 
+    if let Some(name) = &app.spells_ui.selected
+        && !rows.iter().any(|row| row.name == *name)
+    {
+        app.spells_ui.selected = None;
+    }
+    // The dropdowns are on the right, everything else about the spell is in the middle.
     egui::Panel::right("spells_details_panel")
         .resizable(true)
-        .default_size(560.0)
+        .default_size(ui.available_width() * 0.5)
+        .size_range(250.0..=(ui.available_width() - 250.0).max(250.0))
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                 if let Some(name) = app.spells_ui.selected.clone() {
-                    if rows.iter().any(|r| r.name == name) {
-                        show_spell_details(app, ui, game, &name);
-                    } else {
-                        app.spells_ui.selected = None;
-                        ui.label("Select a spell.");
-                    }
-                } else {
-                    ui.label("Select a spell or create a new one.");
+                    show_spell_dropdowns(app, ui, game, &name);
                 }
             });
         });
+    egui::CentralPanel::default().show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            if let Some(name) = app.spells_ui.selected.clone() {
+                show_spell_general(app, ui, game, &name);
+            } else {
+                ui.label("Select a spell or create a new one.");
+            }
+        });
+    });
 
     match action {
         Some("new") => {
@@ -487,10 +496,48 @@ fn clone_spell(app: &mut ResalinatedApp, game: Game, src_name: &str) -> Result<S
     Ok(new_name)
 }
 
-fn show_spell_details(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &str) {
+/// The right panel: the item and the definition of the spell.
+fn show_spell_dropdowns(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &str) {
+    egui::CollapsingHeader::new("Base spell item").default_open(true).show(ui, |ui| {
+        show_base_item(ui, app, game, name);
+    });
+    ui.separator();
+
+    let mut def = app
+        .spell_defs
+        .spells
+        .get(name)
+        .cloned()
+        .unwrap_or_default();
+    let before = def.clone();
+    egui::CollapsingHeader::new("Extended spell definition").default_open(true).show(ui, |ui| {
+        show_extended_def(
+            ui,
+            game,
+            &mut def,
+            name,
+            &mut app.spell_scripts,
+            &mut app.spells_ui,
+        );
+        if game == Game::Sas1 {
+            show_projectile(ui, &mut app.projectile_rules.file, name);
+        }
+    });
+    if def != before {
+        def.prune_defaults();
+        if def.is_default() {
+            app.spell_defs.spells.remove(name);
+        } else {
+            app.spell_defs.spells.insert(name.to_string(), def);
+        }
+    }
+}
+
+/// The middle: icon, weapons and script of the spell.
+fn show_spell_general(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &str) {
     let mut removed = false;
     let mut revert = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.heading(name);
         if is_vanilla_spell(app, game, name) {
             let modified = spell_modified(app, game, name);
@@ -523,41 +570,6 @@ fn show_spell_details(app: &mut ResalinatedApp, ui: &mut Ui, game: Game, name: &
                 show_weapon_slots_section(app, ui, name);
             });
     }
-    ui.separator();
-    ui.collapsing("Base spell item", |ui| {
-        show_base_item(ui, app, game, name);
-    });
-    ui.separator();
-
-    let mut def = app
-        .spell_defs
-        .spells
-        .get(name)
-        .cloned()
-        .unwrap_or_default();
-    let before = def.clone();
-    ui.collapsing("Extended spell definition", |ui| {
-        show_extended_def(
-            ui,
-            game,
-            &mut def,
-            name,
-            &mut app.spell_scripts,
-            &mut app.spells_ui,
-        );
-        if game == Game::Sas1 {
-            show_projectile(ui, &mut app.projectile_rules.file, name);
-        }
-    });
-    if def != before {
-        def.prune_defaults();
-        if def.is_default() {
-            app.spell_defs.spells.remove(name);
-        } else {
-            app.spell_defs.spells.insert(name.to_string(), def);
-        }
-    }
-
     ui.separator();
     let current = app
         .spell_defs
