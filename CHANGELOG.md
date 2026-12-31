@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.9.3
+- Salt and Sanctuary: Fix weapons, armor, shields and monsters being invisible in the game when they use a texture you duplicated in the Textures tab
+
 ## 2.9.2
 - Salt and Sacrifice: The Flags lists in the Items and Monsters tabs show up to 10 rows too
 
