@@ -68,7 +68,7 @@ namespace SaS1Resalter
             }
         }
 
-        private static string ResolveOverridePath(string assetName)
+        internal static string ResolveOverridePath(string assetName)
         {
             if (string.IsNullOrEmpty(assetName)) return null;
             var name = assetName.Replace('\\', '/');

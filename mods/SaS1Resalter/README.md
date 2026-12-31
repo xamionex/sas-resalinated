@@ -157,6 +157,8 @@ If an override is missing, the original game file is used. Game files are never 
   weapons, armor, shields, monsters and scripts can draw custom PNG textures. Entries without
   `sprite_reference` stay script-VFX textures.
 - `textures/<name>.png` overrides a texture by name.
+- Weapon, armor, shield and monster sheets that a preset adds to `texturesheet/data/master.zcm` load
+  from `textures/<name>.png` too. They need no entry in `rules/texturelist.json`.
 - Map sheets that a preset adds to `texturesheet/data/master.zcm` load from `textures/<name>.png`. Without
   that image their sprites are invisible and the loader logs a warning.
 - `textures/custom_items.png` provides icons for custom items. It is a 32-column atlas of 128
